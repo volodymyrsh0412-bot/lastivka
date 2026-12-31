@@ -908,7 +908,10 @@ class Messenger(
         synchronized(lock) {
             val g = store.group(g0.id) ?: g0
             if (g.left) throw IOException("left_group")
-            if (g.outPickle.isEmpty() || g.outCount > 500) {
+            val current = g.members.map { it.id }.toSet()
+            // Хтось вийшов або його видалили: новий ключ, щоб він не міг читати далі.
+            val someoneLeft = g.outMembers.split(",").any { it.isNotEmpty() && it !in current }
+            if (g.outPickle.isEmpty() || g.outCount > 500 || someoneLeft) {
                 val n = crypto.groupNew()
                 g.outPickle = n.pickle; g.outSession = n.sessionId; g.outMembers = ""; g.outCount = 0
                 store.saveInboundGroupSession(n.sessionId, userId, g.id, crypto.groupInbound(n.sessionKey).second)

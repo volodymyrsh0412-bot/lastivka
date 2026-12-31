@@ -232,12 +232,11 @@ class MessengerTest {
         assertEquals("Всім привіт", b.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
         assertEquals("Всім привіт", c.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
         val bm = b.sendText(g.id, "Привіт від Богдана")
-        println("DBG b status=" + b.store.message(g.id, bm.msgId)?.status + " outbox=" + b.store.outbox().size + " bgroup=" + b.store.group(g.id)?.toJson())
         a.sync(); c.sync()
-        println("DBG a msgs=" + a.messages(g.id).map { it.kind + ":" + it.text })
         assertEquals("Привіт від Богдана", a.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
         assertEquals("Привіт від Богдана", c.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
-        // видалили Віру: вона більше не отримує
+        // видалили Віру: вона більше не отримує, а ключ групи змінюється
+        val oldSession = a.store.group(g.id)!!.outSession
         a.groupRemove(g.id, c.userId)
         c.sync(); b.sync()
         assertTrue(c.store.group(g.id)!!.left)
@@ -245,6 +244,7 @@ class MessengerTest {
         b.sync(); c.sync()
         assertEquals("без Віри", b.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
         assertTrue(c.messages(g.id).none { it.text == "без Віри" })
+        assertTrue(oldSession != a.store.group(g.id)!!.outSession)
         // запрошення в групу посиланням
         val link = a.groupInvite(g.id)
         val d = phone("Дмитро")
@@ -254,6 +254,39 @@ class MessengerTest {
         a.sendText(g.id, "вітаємо Дмитра")
         d.sync()
         assertEquals("вітаємо Дмитра", d.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+    }
+
+    @Test fun groupAdminsAndRules() {
+        val a = phone("Власниця"); val b = phone("Учасник"); val c = phone("Ще один")
+        friends(a, b); friends(a, c)
+        val g = a.createGroup("Клуб", listOf(b.userId, c.userId))
+        b.sync(); c.sync()
+        // звичайний учасник не може видаляти інших і робити посилання
+        assertFailsWith<ApiException> { b.groupRemove(g.id, c.userId) }
+        assertFailsWith<ApiException> { b.groupInvite(g.id) }
+        // лише адміністратори пишуть
+        a.groupUpdate(g.id, JSONObject().put("only_admins_write", true))
+        b.sync()
+        b.sendText(g.id, "можна?")
+        assertEquals(MsgStatus.FAILED, b.messages(g.id).last { it.kind == MsgKind.TEXT }.status)
+        // Учасник став адміністратором і тепер може писати й видаляти
+        a.groupSetRole(g.id, b.userId, true)
+        b.sync()
+        b.sendText(g.id, "тепер можу")
+        a.sync()
+        assertEquals("тепер можу", a.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        b.groupRemove(g.id, c.userId)
+        c.sync()
+        assertTrue(c.store.group(g.id)!!.left)
+        // скасоване посилання більше не пускає
+        val link = a.groupInvite(g.id)
+        a.groupUninvite(g.id)
+        val d = phone("Чужий")
+        assertFailsWith<ApiException> { d.acceptInvite(link.substringAfter("#")) }
+        // вийти з групи
+        b.groupLeave(g.id)
+        a.sync()
+        assertTrue(a.store.group(g.id)!!.members.none { it.id == b.userId })
     }
 
     @Test fun deletedAccountLeavesNothing() {
