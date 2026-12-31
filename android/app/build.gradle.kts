@@ -15,6 +15,8 @@ import java.util.zip.ZipOutputStream
 plugins { kotlin("jvm") }
 
 val buildNumber = (findProperty("lastivka.build") as String).toInt()
+// Які частини програми увімкнено: 1 — версія 1, 2 — фото й файли, 3 — групи.
+val featureLevel = ((findProperty("lastivka.level") as String?) ?: "3").toInt()
 val serverUrl = findProperty("lastivka.server") as String
 val googleApiKey = (findProperty("lastivka.googleApiKey") as String?) ?: ""
 val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
@@ -67,7 +69,7 @@ tasks.withType<Test>().configureEach {
 
 val buildInfo by tasks.registering {
     val out = gen.map { it.dir("info") }
-    inputs.property("build", buildNumber); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert)
+    inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert)
     outputs.dir(out)
     doLast {
         val f = out.get().file("ua/lastivka/app/BuildInfo.kt").asFile
@@ -77,6 +79,7 @@ val buildInfo by tasks.registering {
             /** Створено під час збірки. Адреса сервера задається лише в android/gradle.properties. */
             object BuildInfo {
                 const val BUILD = $buildNumber
+                const val LEVEL = $featureLevel
                 const val SERVER = "$serverUrl"
                 const val GOOGLE_API_KEY = "$googleApiKey"
                 const val NIKA_CERT = "$nikaCert"

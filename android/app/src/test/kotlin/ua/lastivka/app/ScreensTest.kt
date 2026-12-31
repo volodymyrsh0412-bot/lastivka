@@ -60,14 +60,20 @@ class ScreensTest {
         val g = GroupInfo("grouprodyna", "Родина")
         g.members.addAll(listOf(GroupMember("demo1234", "Володимир", "owner"), GroupMember("irynaaaa", "Ірина", "admin"), GroupMember("petroooo", "Петро", "member")))
         s.saveGroup(g)
-        fun msg(id: String, sender: String, text: String, ago: Long, out: Boolean, kind: String = MsgKind.TEXT, status: Int = MsgStatus.READ, media: Media? = null, read: Boolean = true) =
-            s.addMessage(Message(chatId = "irynaaaa", msgId = id, sender = sender, ts = now - ago, kind = kind, text = text, outgoing = out, status = status, media = media, readAt = if (read) now else 0))
+        fun msg(id: String, sender: String, text: String, ago: Long, out: Boolean, kind: String = MsgKind.TEXT, status: Int = MsgStatus.READ, media: Media? = null, read: Boolean = true, chat: String = "irynaaaa", reply: String = "", fwd: Boolean = false, react: String = "") =
+            s.addMessage(Message(chatId = chat, msgId = id, sender = sender, ts = now - ago, kind = kind, text = text, outgoing = out, status = status, media = media, readAt = if (read) now else 0, replyTo = reply, forwarded = fwd).also { if (react.isNotEmpty()) it.reactions.put(if (out) "irynaaaa" else "demo1234", react) })
         msg("1", "irynaaaa", "Привіт! Як справи?", 40 * 60_000, false)
         msg("2", "demo1234", "Привіт, усе добре. Пишу тобі з Ластівки 🙂", 38 * 60_000, true)
         msg("3", "irynaaaa", "Чудово, тут усе зашифровано.", 30 * 60_000, false)
         msg("4", "demo1234", "Так, навіть сервер не бачить тексту.", 29 * 60_000, true, status = MsgStatus.DELIVERED)
         msg("5", "irynaaaa", "", 6 * 60_000, false, MsgKind.VOICE, media = Media(duration = 14_000, size = 58_000), read = false)
         msg("6", "irynaaaa", "Послухай, будь ласка", 5 * 60_000, false, read = false)
+        // Версія 2: фото, файл, відповідь, переслане, реакція (чат з Петром)
+        msg("p1", "petroooo", "Наш сад навесні", 90 * 60_000, false, MsgKind.PHOTO, media = Media(size = 240_000, mime = "image/jpeg", name = "sad.jpg", width = 1600, height = 1200), chat = "petroooo", react = "❤️")
+        msg("p2", "demo1234", "Дуже гарно!", 85 * 60_000, true, chat = "petroooo", reply = "p1")
+        msg("p3", "petroooo", "", 60 * 60_000, false, MsgKind.FILE, media = Media(size = 1_800_000, mime = "application/pdf", name = "Розклад автобусів.pdf"), chat = "petroooo")
+        msg("p4", "demo1234", "Завтра похолодання до мінус десяти", 20 * 60_000, true, chat = "petroooo", fwd = true)
+        msg("p5", "petroooo", "До зустрічі!", 10 * 60_000, false, chat = "petroooo")
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -114,6 +120,7 @@ class ScreensTest {
         clickTab(main, 2); shot(main, "${p}04-druzi")
         clickTab(main, 3); shot(main, "${p}05-nalashtuvannia")
         shot(open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "${p}06-chat")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "petroooo")), "${p}06b-chat-foto-faily")
         shot(open(ChatActivity::class.java, Intent().putExtra("chat", "grouprodyna")), "${p}07-grupa-chat")
         shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")), "${p}08-pro-grupu")
         shot(open(ContactActivity::class.java, Intent().putExtra("user", "irynaaaa")), "${p}09-kod-bezpeky")

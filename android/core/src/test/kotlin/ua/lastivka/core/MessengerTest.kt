@@ -137,6 +137,47 @@ class MessengerTest {
         assertTrue(bytes.contentEquals(local.readBytes()))
     }
 
+    @Test fun photoFileForwardAndBigFileByLink() {
+        val a = phone("Оля"); val b = phone("Богдан"); val c = phone("Віра")
+        friends(a, b); friends(b, c)
+        val photo = File.createTempFile("foto", ".jpg").apply { writeBytes(ByteArray(150_000) { (it * 7 % 256).toByte() }) }
+        val doc = File.createTempFile("dok", ".pdf").apply { writeBytes(ByteArray(2_000_000) { (it % 13).toByte() }) }
+        a.sendMedia(b.userId, MsgKind.PHOTO, photo, "image/jpeg", "foto.jpg", width = 1600, height = 1200, caption = "Наш сад")
+        a.sendMedia(b.userId, MsgKind.FILE, doc, "application/pdf", "dohovir.pdf")
+        b.sync()
+        val gotPhoto = b.messages(a.userId).last { it.kind == MsgKind.PHOTO }
+        assertEquals("Наш сад", gotPhoto.text)
+        assertEquals(1600, gotPhoto.media!!.width)
+        // фото завантажується саме, документ — лише за кнопкою
+        assertTrue(photo.readBytes().contentEquals(File(gotPhoto.media!!.local).readBytes()))
+        val gotDoc = b.messages(a.userId).last { it.kind == MsgKind.FILE }
+        assertEquals("", gotDoc.media!!.local)
+        assertTrue(doc.readBytes().contentEquals(b.downloadMedia(gotDoc).readBytes()))
+        assertEquals("dohovir.pdf", gotDoc.media!!.name)
+
+        // пересилання: Віра отримує те саме фото з позначкою «переслано»
+        assertNotNull(b.forward(gotPhoto, c.userId))
+        c.sync()
+        val fwd = c.messages(b.userId).last { it.kind == MsgKind.PHOTO }
+        assertTrue(fwd.forwarded)
+        assertTrue(photo.readBytes().contentEquals(File(fwd.media!!.local).readBytes()))
+
+        // великий файл лежить на Диску відправника: на сервер іде лише посилання і ключ
+        val content = ByteArray(1_000_000) { (it % 97).toByte() }
+        val key = Crypto.newFileKey(); val iv = Crypto.random(12)
+        val onDrive = java.io.ByteArrayOutputStream().also { o -> javax.crypto.CipherOutputStream(o, Crypto.fileCipher(key, iv, true)).use { it.write(content) } }.toByteArray()
+        a.sendPreparedMedia(b.userId, MsgKind.VIDEO, ua.lastivka.core.model.Media(key = Crypto.b64(key), iv = Crypto.b64(iv), size = 300L * 1024 * 1024, mime = "video/mp4", name = "vesillia.mp4", drive = "drive-file-id"))
+        b.sync()
+        val gotBig = b.messages(a.userId).last { it.kind == MsgKind.VIDEO }
+        assertEquals("drive-file-id", gotBig.media!!.drive)
+        assertEquals(300L * 1024 * 1024, gotBig.media!!.size)
+        assertFailsWith<java.io.IOException> { b.downloadMedia(gotBig) }
+        // Богдан завантажив файл із Диска (тут — з пам'яті) і розшифрував
+        assertTrue(content.contentEquals(b.decryptMediaFrom(gotBig, onDrive.inputStream()).readBytes()))
+        b.confirmDriveDownload(gotBig)
+        a.sync()
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

@@ -151,7 +151,7 @@ class ChatActivity : BaseActivity() {
         val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)); minimumHeight = ui.dp(64) }
         val white = 0xFFFFFFFF.toInt()
         bar.addView(ui.icon(R.drawable.ic_arrow_back, getString(R.string.back), white) { finish() })
-        val col = ui.vertical().also { headerInfo = it }.apply { setPadding(ui.dp(8), 0, 0, 0); isFocusable = true; background = ui.ripple(null, white); isClickable = true
+        val col = ui.vertical().also { headerInfo = it }.apply { setPadding(ui.dp(8), 0, 0, 0); minimumHeight = ui.dp(48); gravity = Gravity.CENTER_VERTICAL; isFocusable = true; background = ui.ripple(null, white); isClickable = true
             setOnClickListener { openInfo() } }
         col.addView(TextView(this).apply { text = m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
@@ -352,7 +352,7 @@ class ChatActivity : BaseActivity() {
     // ---------- вкладення (версія 2)
 
     private fun attach() {
-        if (BuildInfo.BUILD < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
+        if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite()) return
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file))) { i ->
             val type = if (i == 0) "image/*" else "*/*"
@@ -378,7 +378,7 @@ class ChatActivity : BaseActivity() {
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             a.add(getString(R.string.forward) to { forward(msg) })
             if (msg.outgoing && msg.kind == MsgKind.TEXT) a.add(getString(R.string.edit) to { startEdit(msg) })
-            if (BuildInfo.BUILD >= 2) a.add(getString(R.string.react) to { react(msg) })
+            if (BuildInfo.LEVEL >= 2) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
         }
         a.add(getString(R.string.delete_for_me) to { confirm(getString(R.string.delete_for_me), getString(R.string.delete_q), getString(R.string.delete)) { bg { m.deleteForMe(msg) } } })

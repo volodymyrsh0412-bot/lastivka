@@ -69,7 +69,7 @@ class ContactActivity : BaseActivity() {
 class GroupCreateActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (BuildInfo.BUILD < 3) { info(getString(R.string.new_group), getString(R.string.later_versions)); finish(); return }
+        if (BuildInfo.LEVEL < 3) { info(getString(R.string.new_group), getString(R.string.later_versions)); finish(); return }
         val chosen = HashSet<String>()
         screen(getString(R.string.new_group)) {
             val name = ui.input(getString(R.string.group_name)).apply { contentDescription = getString(R.string.group_name) }
