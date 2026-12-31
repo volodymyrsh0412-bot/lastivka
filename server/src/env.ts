@@ -1,0 +1,26 @@
+import type { Directory } from "./directory";
+import type { Mailbox } from "./mailbox";
+import type { Group } from "./group";
+import type { Blob } from "./blob";
+
+export interface Env {
+  DIRECTORY: DurableObjectNamespace<Directory>;
+  MAILBOX: DurableObjectNamespace<Mailbox>;
+  GROUP: DurableObjectNamespace<Group>;
+  BLOB: DurableObjectNamespace<Blob>;
+  /** "eu" — зберігати дані лише в Євросоюзі. Порожньо — без обмеження (для тестів на комп'ютері). */
+  JURISDICTION?: string;
+  /** Скільки нульових бітів має мати доказ роботи під час створення акаунта. */
+  POW_BITS?: string;
+  /** Скільки нових акаунтів на добу з однієї адреси. */
+  REGISTER_PER_IP?: string;
+  /** Посилання на сторінку завантаження програми. */
+  DOWNLOAD_URL?: string;
+  /** Відбиток ключа підпису програми для assetlinks.json (SHA-256, через двокрапку). */
+  APK_CERT_SHA256?: string;
+  /** Секрети (задаються через wrangler secret, у код не кладуться). */
+  FCM_SERVICE_ACCOUNT?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  ADMIN_TOKEN?: string;
+}

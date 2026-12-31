@@ -1,0 +1,14 @@
+# збірки і тимчасові файли
+crypto/target/
+android/.gradle/
+android/build/
+android/*/build/
+android/app/jniLibs/
+server/node_modules/
+server/.wrangler/
+*.apk
+*.jks
+*.keystore
+google-services.json
+local.properties
+.dev.vars

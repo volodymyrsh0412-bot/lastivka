@@ -1,0 +1,974 @@
+package ua.lastivka.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import ua.lastivka.core.crypto.Crypto
+import ua.lastivka.core.crypto.CryptoException
+import ua.lastivka.core.model.Chat
+import ua.lastivka.core.model.ChatKind
+import ua.lastivka.core.model.Contact
+import ua.lastivka.core.model.GroupInfo
+import ua.lastivka.core.model.Media
+import ua.lastivka.core.model.Message
+import ua.lastivka.core.model.MsgKind
+import ua.lastivka.core.model.MsgStatus
+import ua.lastivka.core.net.Api
+import ua.lastivka.core.net.ApiException
+import ua.lastivka.core.store.OlmSession
+import ua.lastivka.core.store.Store
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** Події для екранів і сповіщень. */
+sealed class Event {
+    object ChatsChanged : Event()
+    object ContactsChanged : Event()
+    data class MessagesChanged(val chatId: String) : Event()
+    data class Incoming(val chat: Chat, val message: Message, val senderName: String) : Event()
+    data class FriendRequest(val user: String, val name: String) : Event()
+    data class FriendAdded(val user: String, val name: String, val via: String) : Event()
+    data class LoginAlert(val deviceName: String) : Event()
+    object DeviceReplaced : Event()
+    data class KeyChanged(val user: String, val name: String) : Event()
+    data class GroupChanged(val group: String) : Event()
+    object Connection : Event()
+}
+
+/**
+ * Ядро «Ластівки»: акаунт, друзі, шифрування, надсилання й отримання.
+ * Не залежить від Android, тому перевіряється тестами на комп'ютері.
+ */
+class Messenger(
+    val store: Store,
+    val api: Api,
+    pickleKey: ByteArray,
+    val filesDir: File,
+    val inviteBase: String = api.baseUrl,
+) {
+    val crypto = Crypto(pickleKey)
+    private val listeners = CopyOnWriteArrayList<(Event) -> Unit>()
+    private val lock = Any()
+    @Volatile var online = false
+        private set
+
+    init {
+        api.token = store.get("token")
+        filesDir.mkdirs()
+    }
+
+    fun addListener(l: (Event) -> Unit) { listeners.add(l) }
+    fun removeListener(l: (Event) -> Unit) { listeners.remove(l) }
+    private fun emit(e: Event) { for (l in listeners) try { l(e) } catch (x: Exception) { /* екран закрито */ } }
+
+    // ---------------------------------------------------------------- акаунт
+
+    val userId: String get() = store.get("user_id") ?: ""
+    val myName: String get() = store.get("name") ?: ""
+    val handle: String get() = store.get("handle") ?: ""
+    val isRegistered: Boolean get() = store.get("token") != null
+    val myEd25519: String get() = store.get("ed25519") ?: ""
+    var replaced: Boolean
+        get() = store.get("replaced") == "1"
+        private set(v) = store.put("replaced", if (v) "1" else null)
+
+    fun setting(key: String, def: String): String = settings().optString(key, def)
+    fun settingBool(key: String, def: Boolean): Boolean = settings().optBoolean(key, def)
+    fun settings(): JSONObject = store.get("settings")?.let { JSONObject(it) } ?: JSONObject()
+    fun setSetting(key: String, value: Any) { val s = settings(); s.put(key, value); store.put("settings", s.toString()) }
+
+    /** Кнопка «Почати»: акаунт створюється на телефоні, без пошти й номера. */
+    fun register(name: String, deviceName: String = "Телефон") {
+        val ch = api.get("/v1/register/challenge")
+        val challenge = ch.getString("challenge")
+        val nonce = Crypto.proofOfWork(challenge, ch.getInt("bits"))
+        val acc = crypto.newAccount()
+        val sig = crypto.sign(acc.pickle, "lastivka-register:$challenge:${acc.curve25519}")
+        val r = api.post("/v1/register", JSONObject().put("name", name).put("ed25519", acc.ed25519).put("curve25519", acc.curve25519)
+            .put("challenge", challenge).put("nonce", nonce).put("sig", sig).put("device", deviceName))
+        store.transaction {
+            store.put("account", acc.pickle)
+            store.put("ed25519", acc.ed25519)
+            store.put("curve25519", acc.curve25519)
+            store.put("user_id", r.getString("user_id"))
+            store.put("handle", r.getString("handle"))
+            store.put("device_id", r.getString("device_id"))
+            store.put("name", name)
+            store.put("token", r.getString("token"))
+        }
+        api.token = r.getString("token")
+        ensureKeys(force = true)
+    }
+
+    /** Тримає на сервері запас одноразових ключів, щоб друзі могли почати розмову. */
+    fun ensureKeys(force: Boolean = false, replace: Boolean = false) {
+        synchronized(lock) {
+            val count = if (force || replace) 0 else api.get("/v1/keys/count").getInt("count")
+            if (count >= 20 && !replace) return
+            val keys = crypto.oneTimeKeys(store.get("account")!!, 50, newFallback = replace)
+            api.post("/v1/keys", JSONObject().put("otks", keys.otks).put("fallback", keys.fallback).put("replace", replace))
+            store.put("account", keys.pickle)
+        }
+    }
+
+    fun refreshMe(): JSONObject {
+        val r = api.get("/v1/me")
+        val s = r.getJSONObject("settings")
+        store.put("name", s.optString("name", myName))
+        store.put("handle", s.optString("handle", handle))
+        store.put("server_settings", s.toString())
+        return r
+    }
+
+    fun serverSettings(): JSONObject = store.get("server_settings")?.let { JSONObject(it) } ?: JSONObject()
+
+    fun updateProfile(p: JSONObject): JSONObject {
+        val r = api.put("/v1/me", p).getJSONObject("settings")
+        store.put("server_settings", r.toString())
+        if (p.has("name")) store.put("name", p.getString("name"))
+        if (p.has("handle")) store.put("handle", r.optString("handle"))
+        return r
+    }
+
+    // ---------------------------------------------------------------- головний пароль
+
+    fun setMasterPassword(password: String, hint: String) {
+        val v = Crypto.loginVerifier(userId, password)
+        api.post("/v1/password", JSONObject().put("verifier", v).put("hint", hint))
+        store.put("has_password", "1")
+        store.put("password_hint", hint)
+    }
+
+    val hasMasterPassword: Boolean get() = store.get("has_password") == "1"
+
+    /** Перевірка пароля на цьому телефоні: телефон не знає пароля, тож перевіряє через копію ключа. */
+    fun checkMasterPassword(password: String): Boolean {
+        val stored = store.get("password_check") ?: return false
+        return Crypto.loginVerifier(userId, password) == stored
+    }
+
+    fun rememberPasswordCheck(password: String) { store.put("password_check", Crypto.loginVerifier(userId, password)) }
+
+    /**
+     * Вхід на новому телефоні: ім'я в Ластівці + головний пароль.
+     * Після цього треба відновити копію, інакше листування не повернеться (нові ключі).
+     */
+    fun loginInfo(handle: String): JSONObject = api.post("/v1/login/info", JSONObject().put("handle", handle))
+
+    fun login(handle: String?, googleTicket: String?, password: String, deviceName: String): JSONObject {
+        val userIdForKey = if (handle != null) loginInfo(handle).getString("user_id") else store.get("pending_google_user") ?: throw IOException("no_user")
+        val verifier = Crypto.loginVerifier(userIdForKey, password)
+        val body = JSONObject().put("verifier", verifier).put("device", deviceName)
+        if (handle != null) body.put("handle", handle) else body.put("google_ticket", googleTicket)
+        val r = api.post("/v1/login", body)
+        store.transaction {
+            store.put("user_id", r.getString("user_id"))
+            store.put("token", r.getString("token"))
+            store.put("device_id", r.getString("device_id"))
+            store.put("has_password", "1")
+            store.put("password_check", verifier)
+            val p = r.optJSONObject("profile")
+            if (p != null) { store.put("name", p.optString("name")); store.put("handle", p.optString("handle")) }
+        }
+        api.token = r.getString("token")
+        replaced = false
+        return r
+    }
+
+    /** Після входу без копії: нові ключі. Друзі побачать, що ключ безпеки змінився. */
+    fun startFreshKeys() {
+        val acc = crypto.newAccount()
+        store.put("account", acc.pickle)
+        store.put("ed25519", acc.ed25519)
+        store.put("curve25519", acc.curve25519)
+        api.put("/v1/me/keys", JSONObject().put("ed25519", acc.ed25519).put("curve25519", acc.curve25519))
+        ensureKeys(replace = true)
+        refreshContacts()
+    }
+
+    fun devices(): JSONObject = api.get("/v1/devices")
+    fun answerLogin(allow: Boolean): JSONObject = api.post("/v1/devices/answer", JSONObject().put("allow", allow))
+
+    // ---------------------------------------------------------------- запрошення та друзі
+
+    data class Invite(val code: String, val link: String)
+
+    /** Особисте посилання: для однієї людини, діє 7 днів. Сервер бачить лише відбиток. */
+    fun createInvite(): Invite {
+        val code = Crypto.b64url(Crypto.random(18))
+        val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
+        api.post("/v1/invites", JSONObject().put("hash", hash))
+        return Invite(code, "${inviteBase.trimEnd('/')}/i#$code")
+    }
+
+    fun acceptInvite(code: String): JSONObject {
+        val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
+        val r = api.post("/v1/invites/accept", JSONObject().put("hash", hash))
+        if (r.optString("kind") == "group") onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
+        else refreshContacts()
+        return r
+    }
+
+    fun inviteInfo(code: String): JSONObject = api.get("/v1/invites/" + Crypto.b64url(Crypto.sha256(code.toByteArray())))
+
+    fun refreshContacts() {
+        val list = api.get("/v1/friends").getJSONArray("contacts")
+        val seen = HashSet<String>()
+        for (i in 0 until list.length()) {
+            val c = list.getJSONObject(i)
+            val id = c.getString("user")
+            seen.add(id)
+            val existing = store.contact(id)
+            val contact = existing ?: Contact(id, c.optString("name"), c.optString("state"))
+            contact.state = c.optString("state")
+            if (c.optString("name").isNotEmpty()) contact.name = c.optString("name")
+            store.saveContact(contact)
+            if (contact.state == "friend") {
+                try { fetchProfile(id) } catch (e: IOException) { /* пізніше */ }
+                ensureDirectChat(id)
+            }
+        }
+        for (c in store.contacts()) if (c.id !in seen && c.state != "deleted" && c.state != "none") { c.state = "none"; store.saveContact(c) }
+        emit(Event.ContactsChanged)
+    }
+
+    /** Профіль друга з сервера. Якщо ключ змінився, програма про це каже. */
+    fun fetchProfile(id: String): Contact {
+        val p = api.get("/v1/users/$id").getJSONObject("profile")
+        val c = store.contact(id) ?: Contact(id, p.optString("name"), "none")
+        val ed = p.optString("ed25519")
+        val cv = p.optString("curve25519")
+        if (c.ed25519.isNotEmpty() && (c.ed25519 != ed || c.curve25519 != cv)) {
+            c.keyChanged = true
+            c.verified = false
+            addSystemMessage(id, "Ключ безпеки змінився. Можливо, ${c.name} перевстановив програму або має новий телефон. Перевірте код безпеки.")
+            emit(Event.KeyChanged(id, c.name))
+        }
+        c.ed25519 = ed
+        c.curve25519 = cv
+        c.name = p.optString("name", c.name)
+        c.about = p.optString("about")
+        c.handle = p.optString("handle", "")
+        c.lastSeen = p.optLong("last_seen", 0)
+        store.saveContact(c)
+        store.chat(id)?.let { if (it.title != c.name) { it.title = c.name; store.saveChat(it) } }
+        return c
+    }
+
+    fun search(q: String): JSONArray = api.get("/v1/search?q=" + java.net.URLEncoder.encode(q, "UTF-8")).getJSONArray("results")
+
+    fun requestFriend(user: String) { api.post("/v1/friends/request", JSONObject().put("user", user)); refreshContacts() }
+    fun respondFriend(user: String, accept: Boolean) { api.post("/v1/friends/respond", JSONObject().put("user", user).put("accept", accept)); refreshContacts() }
+    fun removeFriend(user: String) { api.post("/v1/friends/remove", JSONObject().put("user", user)); refreshContacts() }
+
+    fun block(user: String, blocked: Boolean) {
+        api.post("/v1/block", JSONObject().put("user", user).put("blocked", blocked))
+        val c = store.contact(user) ?: Contact(user, "", "none")
+        c.state = if (blocked) "blocked" else "none"
+        store.saveContact(c)
+        emit(Event.ContactsChanged)
+    }
+
+    fun report(user: String, reason: String) { api.post("/v1/report", JSONObject().put("user", user).put("reason", reason)) }
+
+    fun markVerified(user: String, verified: Boolean) {
+        val c = store.contact(user) ?: return
+        c.verified = verified
+        if (verified) c.keyChanged = false
+        store.saveContact(c)
+        emit(Event.ContactsChanged)
+    }
+
+    fun safetyCode(user: String): String {
+        val c = store.contact(user) ?: throw IOException("no_contact")
+        if (c.ed25519.isEmpty()) fetchProfile(user)
+        return Crypto.safetyCode(myEd25519, store.contact(user)!!.ed25519)
+    }
+
+    // ---------------------------------------------------------------- чати
+
+    fun ensureDirectChat(user: String): Chat {
+        store.chat(user)?.let { return it }
+        val c = Chat(user, ChatKind.DIRECT, store.contact(user)?.name ?: "")
+        store.saveChat(c)
+        emit(Event.ChatsChanged)
+        return c
+    }
+
+    /** Список чатів: закріплені перші, далі за часом останнього повідомлення. */
+    fun chatList(): List<Chat> = store.chats().sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.lastTs })
+
+    fun chatTitle(chatId: String): String {
+        store.chat(chatId)?.title?.takeIf { it.isNotEmpty() }?.let { return it }
+        return store.contact(chatId)?.name ?: store.group(chatId)?.name ?: ""
+    }
+
+    fun nameOf(user: String): String = when (user) {
+        userId -> myName
+        else -> store.contact(user)?.name?.takeIf { it.isNotEmpty() }
+            ?: store.groups().asSequence().flatMap { it.members.asSequence() }.firstOrNull { it.id == user }?.name ?: "Невідомий"
+    }
+
+    fun setPinned(chatId: String, pinned: Boolean) { store.chat(chatId)?.let { it.pinned = pinned; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setMuted(chatId: String, muted: Boolean) { store.chat(chatId)?.let { it.muted = muted; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setDraft(chatId: String, draft: String) { store.chat(chatId)?.let { if (it.draft != draft) { it.draft = draft; store.saveChat(it) } } }
+
+    fun clearChat(chatId: String) {
+        store.clearChat(chatId)
+        store.chat(chatId)?.let { it.lastText = ""; it.lastKind = ""; it.unread = 0; store.saveChat(it) }
+        emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+    }
+
+    fun messages(chatId: String): List<Message> = store.messages(chatId)
+
+    private fun touchChat(m: Message, incoming: Boolean) {
+        val chat = store.chat(m.chatId) ?: Chat(m.chatId, if (store.group(m.chatId) != null) ChatKind.GROUP else ChatKind.DIRECT, chatTitle(m.chatId))
+        if (m.ts >= chat.lastTs || chat.lastText.isEmpty()) {
+            chat.lastText = previewText(m)
+            chat.lastKind = m.kind
+            chat.lastTs = maxOf(m.ts, chat.lastTs)
+            chat.lastOutgoing = m.outgoing
+        }
+        if (incoming && m.kind != MsgKind.SYSTEM) chat.unread++
+        store.saveChat(chat)
+    }
+
+    fun previewText(m: Message): String = when {
+        m.deleted -> "Повідомлення видалено"
+        m.kind == MsgKind.VOICE -> "голосове"
+        m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) "фото, ${m.text}" else "фото"
+        m.kind == MsgKind.VIDEO -> "відео"
+        m.kind == MsgKind.FILE -> "файл ${m.media?.name ?: ""}".trim()
+        m.kind == MsgKind.UNDECRYPTABLE -> "не вдалося розшифрувати"
+        else -> m.text
+    }
+
+    fun addSystemMessage(chatId: String, text: String, ts: Long = System.currentTimeMillis()) {
+        if (store.chat(chatId) == null && store.contact(chatId) == null && store.group(chatId) == null) return
+        val m = Message(chatId = chatId, msgId = "sys-" + UUID.randomUUID(), sender = "system", ts = ts, kind = MsgKind.SYSTEM, text = text, status = MsgStatus.RECEIVED)
+        store.addMessage(m)
+        touchChat(m, false)
+        emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+    }
+
+    // ---------------------------------------------------------------- надсилання
+
+    private fun newMsgId() = UUID.randomUUID().toString()
+
+    private fun basePayload(kind: String, id: String, ts: Long) = JSONObject().put("v", 1).put("k", kind).put("id", id).put("ts", ts)
+
+    /** Текстове повідомлення. Повертається одразу, а надсилання йде у фоні через чергу. */
+    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false): Message {
+        val id = newMsgId()
+        val ts = System.currentTimeMillis()
+        val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = MsgKind.TEXT, text = text, outgoing = true,
+            status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded)
+        val p = basePayload("text", id, ts).put("text", text)
+        if (replyTo.isNotEmpty()) p.put("reply", replyTo)
+        if (forwarded) p.put("fwd", true)
+        queueChatMessage(m, p)
+        return m
+    }
+
+    /** Голосове, фото, файл: файл шифрується на телефоні, на сервер іде лише шифротекст. */
+    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false): Message {
+        val id = newMsgId()
+        val ts = System.currentTimeMillis()
+        val local = File(filesDir, "media/$id-${safeName(name)}")
+        local.parentFile.mkdirs()
+        if (source.absolutePath != local.absolutePath) source.copyTo(local, overwrite = true)
+        val media = Media(size = local.length(), mime = mime, name = name, duration = durationMs, local = local.absolutePath, width = width, height = height)
+        val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = caption, outgoing = true, status = MsgStatus.SENDING, media = media, forwarded = forwarded)
+        store.addMessage(m)
+        touchChat(m, false)
+        emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+        try {
+            uploadMedia(media)
+            store.updateMessage(m)
+            val p = basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
+            if (forwarded) p.put("fwd", true)
+            queueChatMessage(m, p, alreadyStored = true)
+        } catch (e: Exception) {
+            m.status = MsgStatus.FAILED
+            store.updateMessage(m)
+            emit(Event.MessagesChanged(chatId))
+        }
+        return m
+    }
+
+    private fun safeName(n: String) = n.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(60).ifEmpty { "file" }
+
+    /** Шифрує файл AES-256-GCM і кладе на сервер. */
+    fun uploadMedia(media: Media) {
+        val key = Crypto.newFileKey()
+        val iv = Crypto.random(12)
+        val enc = File(filesDir, "tmp/${UUID.randomUUID()}.enc")
+        enc.parentFile.mkdirs()
+        try {
+            File(media.local).inputStream().use { input ->
+                javax.crypto.CipherOutputStream(enc.outputStream(), Crypto.fileCipher(key, iv, true)).use { input.copyTo(it) }
+            }
+            val r = api.uploadBlob(enc)
+            media.blob = r.getString("id")
+            media.key = Crypto.b64(key)
+            media.iv = Crypto.b64(iv)
+        } finally {
+            enc.delete()
+        }
+    }
+
+    /** Завантажує і розшифровує вкладення. Повертає файл на телефоні. */
+    fun downloadMedia(m: Message): File {
+        val media = m.media ?: throw IOException("no_media")
+        if (media.local.isNotEmpty() && File(media.local).exists()) return File(media.local)
+        val out = File(filesDir, "media/${m.msgId}-${safeName(media.name.ifEmpty { m.kind })}")
+        out.parentFile.mkdirs()
+        val tmp = File(out.path + ".part")
+        val input = if (media.drive.isNotEmpty()) throw IOException("drive_needed") else api.downloadBlob(media.blob)
+        input.use { i ->
+            javax.crypto.CipherInputStream(i, Crypto.fileCipher(Crypto.unb64(media.key), Crypto.unb64(media.iv), false)).use { ci ->
+                tmp.outputStream().use { ci.copyTo(it) }
+            }
+        }
+        if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }
+        media.local = out.absolutePath
+        media.onDrive = false
+        store.updateMessage(m)
+        emit(Event.MessagesChanged(m.chatId))
+        return out
+    }
+
+    private fun queueChatMessage(m: Message, payload: JSONObject, alreadyStored: Boolean = false) {
+        if (!alreadyStored) {
+            store.addMessage(m)
+            touchChat(m, false)
+            emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
+        }
+        val group = store.group(m.chatId)
+        try {
+            if (group != null) queueGroup(group, m.msgId, payload) else queueDirect(m.chatId, m.msgId, payload)
+        } catch (e: Exception) {
+            m.status = MsgStatus.FAILED
+            store.updateMessage(m)
+            emit(Event.MessagesChanged(m.chatId))
+            return
+        }
+        flushOutboxQuietly()
+    }
+
+    /** Шифрує для друга і кладе в чергу. Шифрування один раз, тож повтор не створить дубля. */
+    private fun queueDirect(peer: String, msgId: String, payload: JSONObject) {
+        synchronized(lock) {
+            val enc = encryptFor(peer, payload.toString())
+            store.addOutgoing(peer, msgId, JSONObject().put("type", enc.type).put("body", enc.body).toString())
+        }
+    }
+
+    private fun sendControl(peer: String, payload: JSONObject) {
+        try { queueDirect(peer, newMsgId(), payload); flushOutboxQuietly() } catch (e: Exception) { /* не критично */ }
+    }
+
+    private fun encryptFor(peer: String, plaintext: String): Crypto.Encrypted {
+        var session = store.sessions(peer).firstOrNull()
+        if (session == null) {
+            val c = store.contact(peer)?.takeIf { it.ed25519.isNotEmpty() } ?: fetchProfile(peer)
+            val claim = api.post("/v1/keys/claim", JSONObject().put("user", peer))
+            val otk = claim.getJSONObject("otk")
+            if (claim.optString("ed25519") != c.ed25519 && c.ed25519.isNotEmpty()) fetchProfile(peer)
+            val contact = store.contact(peer)!!
+            if (!crypto.verify(contact.ed25519, "lastivka-otk:" + otk.getString("key"), otk.getString("sig"))) throw CryptoException("bad_otk_signature")
+            val (sid, pickle) = crypto.outbound(store.get("account")!!, contact.curve25519, otk.getString("key"))
+            session = OlmSession(peer, sid, pickle, System.currentTimeMillis())
+        }
+        val enc = crypto.encrypt(session.pickle, plaintext)
+        session.pickle = enc.pickle
+        session.lastUsed = System.currentTimeMillis()
+        store.saveSession(session)
+        return enc
+    }
+
+    fun flushOutboxQuietly() { try { flushOutbox() } catch (e: Exception) { /* спробуємо пізніше */ } }
+
+    /** Надсилає все з черги. Сервер не дублює повідомлення з тим самим id. */
+    fun flushOutbox() {
+        synchronized(lock) {
+            for (o in store.outbox()) {
+                val payload = JSONObject(o.payload)
+                try {
+                    val res = if (o.group.isNotEmpty() && o.to.isNotEmpty()) {
+                        api.post("/v1/groups/${o.group}/key", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
+                    } else if (o.group.isNotEmpty()) {
+                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")))
+                        JSONObject().put("stored", true)
+                    } else {
+                        api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
+                            .getJSONArray("results").getJSONObject(0)
+                    }
+                    store.removeOutgoing(o.id)
+                    val chatId = if (o.group.isNotEmpty() && o.to.isEmpty()) o.group else o.to
+                    val m = store.message(chatId, o.msgId)
+                    if (m != null && m.status == MsgStatus.SENDING) {
+                        m.status = if (res.optBoolean("stored")) MsgStatus.SENT else MsgStatus.FAILED
+                        store.updateMessage(m)
+                        if (!res.optBoolean("stored") && res.optString("reason") == "not_allowed") {
+                            addSystemMessage(chatId, "Не надіслано: ця людина приймає повідомлення лише від друзів.")
+                        }
+                        emit(Event.MessagesChanged(chatId))
+                    }
+                } catch (e: ApiException) {
+                    if (e.status in 400..499 && e.status != 429) {
+                        store.removeOutgoing(o.id)
+                        val chatId = if (o.group.isNotEmpty()) o.group else o.to
+                        store.message(chatId, o.msgId)?.let { it.status = MsgStatus.FAILED; store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
+                    } else throw e
+                }
+            }
+        }
+    }
+
+    /** Повторити невдале повідомлення. */
+    fun retry(m: Message) {
+        if (m.status != MsgStatus.FAILED || !m.outgoing) return
+        store.deleteMessage(m)
+        if (m.media != null && m.kind != MsgKind.TEXT) {
+            val f = File(m.media!!.local)
+            if (f.exists()) sendMedia(m.chatId, m.kind, f, m.media!!.mime, m.media!!.name, m.media!!.duration, m.media!!.width, m.media!!.height, m.text)
+        } else sendText(m.chatId, m.text, m.replyTo, m.forwarded)
+    }
+
+    // ---------------------------------------------------------------- дії з повідомленнями
+
+    fun edit(m: Message, newText: String) {
+        if (!m.outgoing || m.deleted) return
+        m.text = newText; m.edited = true
+        store.updateMessage(m)
+        emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("edit", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("text", newText))
+    }
+
+    fun deleteForMe(m: Message) {
+        store.deleteMessage(m)
+        refreshChatPreview(m.chatId)
+        emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
+    }
+
+    fun deleteForBoth(m: Message) {
+        if (!m.outgoing) return deleteForMe(m)
+        m.deleted = true; m.text = ""; m.media = null
+        store.updateMessage(m)
+        refreshChatPreview(m.chatId)
+        emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
+        sendToChat(m.chatId, basePayload("delete", newMsgId(), System.currentTimeMillis()).put("target", m.msgId))
+    }
+
+    fun react(m: Message, emoji: String) {
+        if (emoji.isEmpty()) m.reactions.remove(userId) else m.reactions.put(userId, emoji)
+        store.updateMessage(m)
+        emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("react", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("target_sender", m.sender).put("emoji", emoji))
+    }
+
+    fun forward(m: Message, toChat: String): Message? = when {
+        m.kind == MsgKind.TEXT -> sendText(toChat, m.text, forwarded = true)
+        m.media != null -> {
+            val f = try { downloadMedia(m) } catch (e: Exception) { null }
+            if (f == null) null else sendMedia(toChat, m.kind, f, m.media!!.mime, m.media!!.name, m.media!!.duration, m.media!!.width, m.media!!.height, m.text, forwarded = true)
+        }
+        else -> null
+    }
+
+    private fun sendToChat(chatId: String, payload: JSONObject) {
+        val group = store.group(chatId)
+        try {
+            if (group != null) queueGroup(group, payload.getString("id"), payload) else queueDirect(chatId, payload.getString("id"), payload)
+            flushOutboxQuietly()
+        } catch (e: Exception) { /* без мережі: дія лишиться лише в мене */ }
+    }
+
+    private fun refreshChatPreview(chatId: String) {
+        val chat = store.chat(chatId) ?: return
+        val last = store.messages(chatId, 1).lastOrNull()
+        chat.lastText = last?.let { previewText(it) } ?: ""
+        chat.lastKind = last?.kind ?: ""
+        chat.lastOutgoing = last?.outgoing ?: false
+        store.saveChat(chat)
+    }
+
+    /** Відкрили чат: усе прочитано. Позначку «прочитано» друг побачить, якщо вона увімкнена. */
+    fun markRead(chatId: String) {
+        val chat = store.chat(chatId) ?: return
+        val unreadMsgs = store.messages(chatId).filter { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM }
+        if (chat.unread == 0 && unreadMsgs.isEmpty()) return
+        chat.unread = 0
+        store.saveChat(chat)
+        val now = System.currentTimeMillis()
+        for (m in unreadMsgs) { m.readAt = now; store.updateMessage(m) }
+        emit(Event.ChatsChanged)
+        if (store.group(chatId) == null && settingBool("read_receipts", true) && unreadMsgs.isNotEmpty()) {
+            val ids = JSONArray(); unreadMsgs.forEach { ids.put(it.msgId) }
+            sendControl(chatId, basePayload("receipt", newMsgId(), now).put("ids", ids).put("s", "read"))
+        }
+    }
+
+    /** Перше непрочитане повідомлення: з нього починається відкритий чат. */
+    fun firstUnread(chatId: String): Message? = store.messages(chatId).firstOrNull { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM }
+
+    // ---------------------------------------------------------------- отримання
+
+    private val pendingReceipts = HashMap<String, JSONArray>()
+
+    /** Забирає все з сервера, розшифровує, зберігає і лише тоді підтверджує. */
+    fun sync(): Int {
+        if (!isRegistered || replaced) return 0
+        var total = 0
+        synchronized(lock) {
+            while (true) {
+                val list = try { api.get("/v1/inbox?limit=100").getJSONArray("messages") } catch (e: ApiException) {
+                    if (e.code == "device_replaced") { replaced = true; emit(Event.DeviceReplaced) }
+                    throw e
+                }
+                if (list.length() == 0) break
+                val seqs = JSONArray()
+                for (i in 0 until list.length()) {
+                    val raw = list.getJSONObject(i)
+                    try { processIncoming(raw) } catch (e: Exception) { /* збережено як «не вдалося розшифрувати» */ }
+                    seqs.put(raw.getLong("seq"))
+                }
+                api.post("/v1/ack", JSONObject().put("seqs", seqs))
+                total += list.length()
+                if (list.length() < 100) break
+            }
+            sendPendingReceipts()
+        }
+        flushOutboxQuietly()
+        try { if (total > 0) ensureKeys() } catch (e: Exception) { /* пізніше */ }
+        return total
+    }
+
+    private fun sendPendingReceipts() {
+        if (pendingReceipts.isEmpty()) return
+        val copy = HashMap(pendingReceipts)
+        pendingReceipts.clear()
+        for ((peer, ids) in copy) sendControl(peer, basePayload("receipt", newMsgId(), System.currentTimeMillis()).put("ids", ids).put("s", "delivered"))
+    }
+
+    private fun processIncoming(raw: JSONObject) {
+        val sender = raw.getString("sender")
+        val type = raw.getInt("type")
+        when (type) {
+            100 -> handleSystem(JSONObject(raw.getString("body")), raw.optLong("ts", System.currentTimeMillis()))
+            0, 1 -> {
+                val viaGroup = raw.optString("group")
+                val plaintext = try { decryptOlm(sender, type, raw.getString("body")) } catch (e: Exception) {
+                    if (viaGroup.isEmpty()) storeUndecryptable(sender, null, raw)
+                    // Нова сесія, щоб наступні повідомлення розшифровувалися.
+                    if (viaGroup.isEmpty() && store.contact(sender)?.state == "friend") {
+                        try { store.dropSessions(sender); sendControl(sender, basePayload("ping", newMsgId(), System.currentTimeMillis())) } catch (x: Exception) { }
+                    }
+                    return
+                }
+                val p = JSONObject(plaintext)
+                // Через групу дозволено лише ключі групи.
+                if (viaGroup.isNotEmpty() && p.optString("k") != "room_key") return
+                handlePayload(sender, p, null, raw.optLong("ts"))
+            }
+            10 -> {
+                val group = raw.optString("group")
+                val outer = JSONObject(raw.getString("body"))
+                val igs = store.inboundGroupSession(outer.getString("s"))
+                if (igs == null || igs.first != sender) {
+                    savePendingGroup(raw)
+                    return
+                }
+                val d = try { crypto.groupDecrypt(igs.second, outer.getString("b")) } catch (e: CryptoException) { storeUndecryptable(sender, group, raw); return }
+                store.saveInboundGroupSession(outer.getString("s"), sender, group, d.pickle)
+                handlePayload(sender, JSONObject(d.plaintext), group, raw.optLong("ts"))
+            }
+        }
+    }
+
+    private fun decryptOlm(sender: String, type: Int, body: String): String {
+        val sessions = store.sessions(sender)
+        if (type == 0) {
+            val (sid, curve) = crypto.preKeyInfo(body)
+            sessions.firstOrNull { it.sessionId == sid }?.let { s ->
+                val d = crypto.decrypt(s.pickle, type, body)
+                s.pickle = d.pickle; s.lastUsed = System.currentTimeMillis(); store.saveSession(s)
+                return d.plaintext
+            }
+            var contact = store.contact(sender)
+            if (contact == null || contact.curve25519.isEmpty() || contact.curve25519 != curve) contact = try { fetchProfile(sender) } catch (e: IOException) { contact }
+            if (contact != null && contact.curve25519.isNotEmpty() && contact.curve25519 != curve) throw CryptoException("identity_mismatch")
+            val r = crypto.inbound(store.get("account")!!, curve, body)
+            store.put("account", r.account)
+            store.saveSession(OlmSession(sender, r.sessionId, r.pickle, System.currentTimeMillis()))
+            return r.plaintext
+        }
+        for (s in sessions) {
+            try {
+                val d = crypto.decrypt(s.pickle, type, body)
+                s.pickle = d.pickle; s.lastUsed = System.currentTimeMillis(); store.saveSession(s)
+                return d.plaintext
+            } catch (e: CryptoException) { /* наступна сесія */ }
+        }
+        throw CryptoException("no_session")
+    }
+
+    private fun storeUndecryptable(sender: String, group: String?, raw: JSONObject) {
+        val chatId = group ?: sender
+        if (group == null) ensureDirectChat(sender)
+        val m = Message(chatId = chatId, msgId = "bad-" + raw.optString("id"), sender = sender, ts = raw.optLong("ts", System.currentTimeMillis()),
+            kind = MsgKind.UNDECRYPTABLE, text = "Повідомлення не вдалося розшифрувати.", status = MsgStatus.RECEIVED)
+        if (store.addMessage(m)) { touchChat(m, true); emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged) }
+    }
+
+    private fun handlePayload(sender: String, p: JSONObject, group: String?, serverTs: Long) {
+        val chatId = group ?: sender
+        val kind = p.optString("k")
+        val contact = store.contact(sender)
+        if (group == null && contact?.state == "blocked") return
+        when (kind) {
+            "text", "voice", "photo", "file", "video" -> {
+                if (group == null) ensureDirectChat(sender)
+                val ts = p.optLong("ts", serverTs).let { if (it <= 0 || it > System.currentTimeMillis() + 60_000) serverTs else it }
+                val m = Message(chatId = chatId, msgId = p.getString("id"), sender = sender, ts = ts, kind = kind, text = p.optString("text"),
+                    status = MsgStatus.RECEIVED, media = Media.fromJson(p.optJSONObject("media"))?.also { it.local = "" },
+                    replyTo = p.optString("reply"), forwarded = p.optBoolean("fwd"))
+                if (!store.addMessage(m)) return
+                touchChat(m, true)
+                if (group == null) pendingReceipts.getOrPut(sender) { JSONArray() }.put(m.msgId)
+                autoDownload(m)
+                emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+                emit(Event.Incoming(store.chat(chatId)!!, m, nameOf(sender)))
+            }
+            "edit" -> store.message(chatId, p.getString("target"))?.takeIf { it.sender == sender }?.let {
+                it.text = p.optString("text"); it.edited = true; store.updateMessage(it); refreshChatPreview(chatId); emit(Event.MessagesChanged(chatId))
+            }
+            "delete" -> store.message(chatId, p.getString("target"))?.takeIf { it.sender == sender }?.let {
+                it.deleted = true; it.text = ""; it.media?.local?.let { f -> if (f.isNotEmpty()) File(f).delete() }; it.media = null
+                store.updateMessage(it); refreshChatPreview(chatId); emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+            }
+            "react" -> store.message(chatId, p.getString("target"))?.let {
+                val e = p.optString("emoji")
+                if (e.isEmpty()) it.reactions.remove(sender) else it.reactions.put(sender, e)
+                store.updateMessage(it); emit(Event.MessagesChanged(chatId))
+            }
+            "receipt" -> {
+                val ids = p.optJSONArray("ids") ?: JSONArray()
+                val st = if (p.optString("s") == "read") MsgStatus.READ else MsgStatus.DELIVERED
+                for (i in 0 until ids.length()) store.message(chatId, ids.getString(i))?.takeIf { it.outgoing && it.status < st }?.let { it.status = st; store.updateMessage(it) }
+                emit(Event.MessagesChanged(chatId))
+            }
+            "room_key" -> if (group == null) {
+                val (sid, pickle) = crypto.groupInbound(p.getString("key"))
+                if (sid == p.optString("session")) {
+                    store.saveInboundGroupSession(sid, sender, p.getString("group"), pickle)
+                    retryPendingGroup()
+                }
+            }
+            "ping" -> { /* нова сесія встановлена */ }
+        }
+    }
+
+    /** Що завантажувати самостійно: голосові та фото — так, документи й відео — ні (налаштування). */
+    private fun autoDownload(m: Message) {
+        val want = when (m.kind) {
+            MsgKind.VOICE -> settingBool("auto_voice", true)
+            MsgKind.PHOTO -> settingBool("auto_photo", true)
+            MsgKind.FILE -> settingBool("auto_file", false)
+            MsgKind.VIDEO -> settingBool("auto_video", false)
+            else -> false
+        }
+        if (want && (m.media?.size ?: 0) < 30L * 1024 * 1024) try { downloadMedia(m) } catch (e: Exception) { /* кнопка «Завантажити» */ }
+    }
+
+    private fun handleSystem(e: JSONObject, ts: Long) {
+        when (e.optString("kind")) {
+            "friend" -> {
+                val user = e.getString("user")
+                val c = store.contact(user) ?: Contact(user, e.optString("name"), "friend")
+                c.state = "friend"; c.name = e.optString("name", c.name)
+                store.saveContact(c)
+                try { fetchProfile(user) } catch (x: IOException) { }
+                ensureDirectChat(user)
+                emit(Event.ContactsChanged)
+                emit(Event.FriendAdded(user, c.name, e.optString("via")))
+            }
+            "friend_request" -> {
+                val user = e.getString("user")
+                val c = store.contact(user) ?: Contact(user, e.optString("name"), "incoming")
+                c.state = "incoming"; store.saveContact(c)
+                emit(Event.ContactsChanged); emit(Event.FriendRequest(user, c.name))
+            }
+            "unfriend" -> store.contact(e.getString("user"))?.let { it.state = "none"; store.saveContact(it); emit(Event.ContactsChanged) }
+            "deleted" -> store.contact(e.getString("user"))?.let {
+                it.state = "deleted"; store.saveContact(it)
+                addSystemMessage(it.id, "${it.name} видалив акаунт.", ts)
+                emit(Event.ContactsChanged)
+            }
+            "keys_changed" -> try { fetchProfile(e.getString("user")); emit(Event.ContactsChanged) } catch (x: IOException) { }
+            "group" -> onGroupInfo(e.getString("group"), e.optJSONObject("info"), e, ts)
+        }
+    }
+
+    // ---------------------------------------------------------------- групи (Megolm)
+
+    fun createGroup(name: String, members: List<String>): GroupInfo {
+        val r = api.post("/v1/groups", JSONObject().put("name", name).put("members", JSONArray(members)))
+        return onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
+    }
+
+    fun refreshGroup(id: String): GroupInfo? = try {
+        onGroupInfo(id, api.get("/v1/groups/$id").getJSONObject("info"), null)
+    } catch (e: ApiException) {
+        if (e.code == "not_member") store.group(id)?.also { it.left = true; store.saveGroup(it) } else null
+    }
+
+    private fun onGroupInfo(id: String, info: JSONObject?, event: JSONObject?, ts: Long = System.currentTimeMillis()): GroupInfo {
+        val old = store.group(id)
+        val g = if (info != null) GroupInfo.fromServer(info, old) else old ?: GroupInfo(id, "")
+        val amMember = g.members.any { it.id == userId }
+        val before = old?.members?.map { it.id }?.toSet() ?: emptySet()
+        val after = g.members.map { it.id }.toSet()
+        // Хтось вийшов: наш ключ більше не годиться, буде новий.
+        if (old != null && (before - after).isNotEmpty()) { g.outPickle = ""; g.outSession = ""; g.outMembers = "" }
+        g.left = !amMember
+        store.saveGroup(g)
+        val chat = store.chat(id) ?: Chat(id, ChatKind.GROUP, g.name)
+        chat.title = g.name
+        store.saveChat(chat)
+        if (event != null) describeGroupEvent(g, event)?.let { addSystemMessage(id, it, ts) }
+        emit(Event.GroupChanged(id)); emit(Event.ChatsChanged)
+        return g
+    }
+
+    private fun describeGroupEvent(g: GroupInfo, e: JSONObject): String? {
+        val by = e.optString("by")
+        val byName = if (by == userId) "Ви" else nameOf(by)
+        val user = e.optString("user")
+        val userName = if (user == userId) "вас" else nameOf(user)
+        return when (e.optString("event")) {
+            "created" -> if (by == userId) "Ви створили групу «${g.name}»" else "$byName створив групу «${g.name}»"
+            "added" -> {
+                val users = e.optJSONArray("users") ?: JSONArray()
+                val names = (0 until users.length()).map { if (users.getString(it) == userId) "вас" else nameOf(users.getString(it)) }
+                "$byName ${if (by == userId) "додали" else "додав"} ${names.joinToString(", ")}"
+            }
+            "joined" -> "${nameOf(user)} приєднався за посиланням"
+            "left" -> "${if (user == userId) "Ви вийшли" else nameOf(user) + " вийшов"} з групи"
+            "removed" -> "$byName ${if (by == userId) "видалили" else "видалив"} $userName з групи"
+            "role" -> if (e.optString("role") == "admin") "$userName тепер адміністратор" else "$userName більше не адміністратор"
+            "updated" -> "$byName ${if (by == userId) "змінили" else "змінив"} опис групи"
+            else -> null
+        }
+    }
+
+    /** Шифрує для групи. Новим учасникам спершу надсилає ключ через Olm. */
+    private fun queueGroup(g0: GroupInfo, msgId: String, payload: JSONObject) {
+        synchronized(lock) {
+            val g = store.group(g0.id) ?: g0
+            if (g.left) throw IOException("left_group")
+            if (g.outPickle.isEmpty() || g.outCount > 500) {
+                val n = crypto.groupNew()
+                g.outPickle = n.pickle; g.outSession = n.sessionId; g.outMembers = ""; g.outCount = 0
+                store.saveInboundGroupSession(n.sessionId, userId, g.id, crypto.groupInbound(n.sessionKey).second)
+            }
+            val sent = g.outMembers.split(",").filter { it.isNotEmpty() }.toMutableSet()
+            val currentKey = crypto.groupKey(g.outPickle)
+            for (m in g.members) {
+                if (m.id == userId || m.id in sent) continue
+                try {
+                    queueDirectGroupKey(m.id, g.id, g.outSession, currentKey)
+                    sent.add(m.id)
+                } catch (e: Exception) { /* цей учасник отримає ключ наступного разу */ }
+            }
+            val (pickle, body, _) = crypto.groupEncrypt(g.outPickle, payload.put("g", g.id).toString())
+            g.outPickle = pickle; g.outCount++; g.outMembers = sent.joinToString(",")
+            store.saveGroup(g)
+            store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString()).toString(), g.id)
+        }
+    }
+
+    private fun queueDirectGroupKey(member: String, group: String, session: String, key: String) {
+        val p = basePayload("room_key", newMsgId(), System.currentTimeMillis()).put("group", group).put("session", session).put("key", key)
+        val enc = encryptFor(member, p.toString())
+        store.addOutgoing(member, p.getString("id"), JSONObject().put("type", enc.type).put("body", enc.body).toString(), group)
+    }
+
+    private fun savePendingGroup(raw: JSONObject) {
+        val arr = store.get("pending_group")?.let { JSONArray(it) } ?: JSONArray()
+        if (arr.length() < 500) arr.put(raw)
+        store.put("pending_group", arr.toString())
+    }
+
+    private fun retryPendingGroup() {
+        val arr = store.get("pending_group")?.let { JSONArray(it) } ?: return
+        store.put("pending_group", null)
+        for (i in 0 until arr.length()) try { processIncoming(arr.getJSONObject(i)) } catch (e: Exception) { }
+    }
+
+    fun groupAdd(id: String, users: List<String>) = onGroupInfo(id, api.post("/v1/groups/$id/add", JSONObject().put("users", JSONArray(users))).getJSONObject("info"), null)
+    fun groupRemove(id: String, user: String) = onGroupInfo(id, api.post("/v1/groups/$id/remove", JSONObject().put("user", user)).getJSONObject("info"), null)
+    fun groupLeave(id: String) { api.post("/v1/groups/$id/remove", JSONObject().put("user", userId)); store.group(id)?.let { it.left = true; store.saveGroup(it) }; emit(Event.GroupChanged(id)) }
+    fun groupSetRole(id: String, user: String, admin: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/role", JSONObject().put("user", user).put("role", if (admin) "admin" else "member")).getJSONObject("info"), null)
+    fun groupUpdate(id: String, p: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/update", p).getJSONObject("info"), null)
+
+    /** Посилання-запрошення в групу. Багаторазове, поки адміністратор його не скасує. */
+    fun groupInvite(id: String): String {
+        val code = Crypto.b64url(Crypto.random(18))
+        val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
+        api.post("/v1/invites", JSONObject().put("hash", hash).put("kind", "group").put("group", id))
+        store.group(id)?.let { it.inviteCode = code; store.saveGroup(it) }
+        return "${inviteBase.trimEnd('/')}/g#$code"
+    }
+
+    fun groupUninvite(id: String) { api.post("/v1/groups/$id/uninvite", JSONObject()); store.group(id)?.let { it.inviteCode = ""; store.saveGroup(it) } }
+
+    // ---------------------------------------------------------------- видалення акаунта
+
+    fun deleteAccount() {
+        val groups = JSONArray(); store.groups().filter { !it.left }.forEach { groups.put(it.id) }
+        api.delete("/v1/me", JSONObject().put("groups", groups))
+        wipeLocal()
+    }
+
+    fun wipeLocal() {
+        store.wipe()
+        filesDir.deleteRecursively()
+        filesDir.mkdirs()
+        api.token = null
+    }
+
+    // ---------------------------------------------------------------- зв'язок у реальному часі
+
+    private var socket: okhttp3.WebSocket? = null
+    @Volatile private var wantSocket = false
+
+    fun connect(onWake: () -> Unit) {
+        wantSocket = true
+        if (socket != null || !isRegistered) return
+        socket = api.openSocket({ e ->
+            when (e.optString("t")) {
+                "new" -> onWake()
+                "login_alert" -> emit(Event.LoginAlert(e.optString("name")))
+            }
+            if (!online) { online = true; emit(Event.Connection) }
+        }, {
+            socket = null
+            if (online) { online = false; emit(Event.Connection) }
+        })
+        online = true
+        emit(Event.Connection)
+    }
+
+    fun disconnect() {
+        wantSocket = false
+        socket?.close(1000, "bye")
+        socket = null
+        online = false
+    }
+
+    val socketWanted: Boolean get() = wantSocket
+    val socketOpen: Boolean get() = socket != null
+}

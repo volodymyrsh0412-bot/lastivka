@@ -1,0 +1,177 @@
+package ua.lastivka.core.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Друг або інша людина, з якою є зв'язок. */
+data class Contact(
+    val id: String,
+    var name: String,
+    var state: String,          // friend, incoming, requested, blocked, deleted, none
+    var ed25519: String = "",
+    var curve25519: String = "",
+    var verified: Boolean = false,
+    var keyChanged: Boolean = false,
+    var lastSeen: Long = 0,
+    var about: String = "",
+    var handle: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("state", state).put("ed", ed25519)
+        .put("cv", curve25519).put("verified", verified).put("kc", keyChanged).put("seen", lastSeen).put("about", about).put("handle", handle)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Contact(o.getString("id"), o.optString("name"), o.optString("state", "none"), o.optString("ed"),
+            o.optString("cv"), o.optBoolean("verified"), o.optBoolean("kc"), o.optLong("seen"), o.optString("about"), o.optString("handle"))
+    }
+}
+
+object ChatKind { const val DIRECT = "direct"; const val GROUP = "group" }
+
+/** Чат: на двох (id = id друга) або група (id = id групи). */
+data class Chat(
+    val id: String,
+    val kind: String,
+    var title: String,
+    var lastText: String = "",
+    var lastKind: String = "",
+    var lastTs: Long = 0,
+    var unread: Int = 0,
+    var pinned: Boolean = false,
+    var muted: Boolean = false,
+    var draft: String = "",
+    var lastOutgoing: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("title", title).put("lt", lastText).put("lk", lastKind)
+        .put("ts", lastTs).put("unread", unread).put("pinned", pinned).put("muted", muted).put("draft", draft).put("lo", lastOutgoing)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
+            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"))
+    }
+}
+
+object MsgKind {
+    const val TEXT = "text"
+    const val VOICE = "voice"
+    const val PHOTO = "photo"
+    const val FILE = "file"
+    const val VIDEO = "video"
+    const val SYSTEM = "system"
+    const val UNDECRYPTABLE = "bad"
+}
+
+object MsgStatus {
+    const val SENDING = 0
+    const val SENT = 1
+    const val DELIVERED = 2
+    const val READ = 3
+    const val FAILED = -1
+    const val RECEIVED = 10
+}
+
+/** Вкладення: зашифрований файл на сервері або на Google Диску. */
+data class Media(
+    var blob: String = "",       // id файлу на сервері
+    var key: String = "",        // ключ AES (base64), лише в зашифрованому повідомленні
+    var iv: String = "",
+    var size: Long = 0,
+    var mime: String = "",
+    var name: String = "",
+    var duration: Long = 0,      // мілісекунди для голосових
+    var local: String = "",      // шлях до файлу на телефоні, якщо вже завантажено
+    var drive: String = "",      // id файлу на Google Диску для великих файлів
+    var width: Int = 0,
+    var height: Int = 0,
+    var onDrive: Boolean = false, // прибрано з телефона, бо є копія на Диску
+) {
+    fun toJson(withLocal: Boolean = true): JSONObject {
+        val o = JSONObject().put("blob", blob).put("key", key).put("iv", iv).put("size", size).put("mime", mime).put("name", name)
+            .put("dur", duration).put("drive", drive).put("w", width).put("h", height)
+        if (withLocal) o.put("local", local).put("od", onDrive)
+        return o
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject?) = if (o == null) null else Media(o.optString("blob"), o.optString("key"), o.optString("iv"), o.optLong("size"),
+            o.optString("mime"), o.optString("name"), o.optLong("dur"), o.optString("local"), o.optString("drive"), o.optInt("w"), o.optInt("h"), o.optBoolean("od"))
+    }
+}
+
+data class Message(
+    var localId: Long = 0,
+    val chatId: String,
+    val msgId: String,
+    val sender: String,
+    var ts: Long,
+    var kind: String,
+    var text: String = "",
+    var status: Int = MsgStatus.SENDING,
+    var outgoing: Boolean = false,
+    var media: Media? = null,
+    var replyTo: String = "",
+    var forwarded: Boolean = false,
+    var edited: Boolean = false,
+    var deleted: Boolean = false,
+    var reactions: JSONObject = JSONObject(), // user -> emoji
+    var readAt: Long = 0,
+) {
+    fun toJson(): JSONObject = JSONObject().put("chat", chatId).put("mid", msgId).put("sender", sender).put("ts", ts).put("kind", kind)
+        .put("text", text).put("status", status).put("out", outgoing).put("media", media?.toJson()).put("reply", replyTo)
+        .put("fwd", forwarded).put("edited", edited).put("deleted", deleted).put("react", reactions).put("read", readAt)
+
+    companion object {
+        fun fromJson(id: Long, o: JSONObject) = Message(id, o.getString("chat"), o.getString("mid"), o.getString("sender"), o.getLong("ts"),
+            o.getString("kind"), o.optString("text"), o.optInt("status"), o.optBoolean("out"), Media.fromJson(o.optJSONObject("media")),
+            o.optString("reply"), o.optBoolean("fwd"), o.optBoolean("edited"), o.optBoolean("deleted"),
+            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"))
+    }
+}
+
+data class GroupMember(val id: String, var name: String, var role: String)
+
+data class GroupInfo(
+    val id: String,
+    var name: String,
+    var about: String = "",
+    var members: MutableList<GroupMember> = mutableListOf(),
+    var onlyAdminsWrite: Boolean = false,
+    var outPickle: String = "",       // наш вихідний ключ Megolm
+    var outSession: String = "",
+    var outMembers: String = "",      // кому вже надіслано наш ключ (через кому)
+    var outCount: Int = 0,
+    var left: Boolean = false,
+    var inviteCode: String = "",
+) {
+    fun role(user: String) = members.firstOrNull { it.id == user }?.role
+    fun isAdmin(user: String) = role(user).let { it == "owner" || it == "admin" }
+
+    fun toJson(): JSONObject {
+        val arr = JSONArray()
+        for (m in members) arr.put(JSONObject().put("id", m.id).put("name", m.name).put("role", m.role))
+        return JSONObject().put("id", id).put("name", name).put("about", about).put("members", arr).put("oaw", onlyAdminsWrite)
+            .put("op", outPickle).put("os", outSession).put("om", outMembers).put("oc", outCount).put("left", left).put("inv", inviteCode)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): GroupInfo {
+            val g = GroupInfo(o.getString("id"), o.optString("name"), o.optString("about"))
+            val arr = o.optJSONArray("members") ?: JSONArray()
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("id"), it.optString("name"), it.optString("role", "member"))) }
+            g.onlyAdminsWrite = o.optBoolean("oaw"); g.outPickle = o.optString("op"); g.outSession = o.optString("os")
+            g.outMembers = o.optString("om"); g.outCount = o.optInt("oc"); g.left = o.optBoolean("left"); g.inviteCode = o.optString("inv")
+            return g
+        }
+
+        /** З відповіді сервера. */
+        fun fromServer(o: JSONObject, old: GroupInfo?): GroupInfo {
+            val g = old ?: GroupInfo(o.getString("id"), o.optString("name"))
+            g.name = o.optString("name", g.name)
+            g.about = o.optString("about", g.about)
+            g.onlyAdminsWrite = o.optBoolean("only_admins_write", g.onlyAdminsWrite)
+            g.members.clear()
+            val arr = o.optJSONArray("members") ?: JSONArray()
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"))) }
+            return g
+        }
+    }
+}

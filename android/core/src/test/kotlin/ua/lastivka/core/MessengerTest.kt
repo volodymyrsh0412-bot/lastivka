@@ -1,0 +1,235 @@
+package ua.lastivka.core
+
+import org.json.JSONObject
+import ua.lastivka.core.crypto.Crypto
+import ua.lastivka.core.model.MsgKind
+import ua.lastivka.core.model.MsgStatus
+import ua.lastivka.core.net.Api
+import ua.lastivka.core.net.ApiException
+import ua.lastivka.core.store.MemoryStore
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Перевірка з двома і більше «телефонами» проти справжнього сервера (wrangler dev на цьому комп'ютері).
+ * Запуск: ./server/dev.sh, потім gradle :core:test -Dlastivka.server=http://127.0.0.1:8787
+ */
+class MessengerTest {
+    private val server = System.getProperty("lastivka.server").orEmpty()
+
+    private fun phone(name: String? = null): Messenger {
+        val dir = Files.createTempDirectory("lastivka").toFile()
+        val m = Messenger(MemoryStore(), Api(server), Crypto.random(32), File(dir, "files"))
+        if (name != null) m.register(name)
+        return m
+    }
+
+    private fun friends(a: Messenger, b: Messenger) {
+        val inv = a.createInvite()
+        assertTrue(inv.link.contains("/i#"))
+        b.acceptInvite(inv.code)
+        a.sync(); b.sync()
+        a.refreshContacts(); b.refreshContacts()
+    }
+
+    @BeforeTest fun needServer() { org.junit.jupiter.api.Assumptions.assumeTrue(server.isNotEmpty(), "сервер не запущено") }
+
+    @Test fun textArrivesEncryptedAndOnce() {
+        val a = phone("Ірина")
+        val b = phone("Петро")
+        friends(a, b)
+        assertEquals("friend", a.store.contact(b.userId)?.state)
+        assertEquals("friend", b.store.contact(a.userId)?.state)
+
+        a.sendText(b.userId, "Привіт, Петре!")
+        // сервер має лише шифротекст
+        val raw = Api(server).also { it.token = b.store.get("token") }.get("/v1/inbox").getJSONArray("messages")
+        val bodies = (0 until raw.length()).map { raw.getJSONObject(it).getString("body") }
+        assertTrue(bodies.isNotEmpty())
+        assertTrue(bodies.none { it.contains("Привіт") || it.contains("Петре") })
+
+        assertEquals(1, b.sync())
+        val got = b.messages(a.userId).filter { it.kind == MsgKind.TEXT }
+        assertEquals(listOf("Привіт, Петре!"), got.map { it.text })
+        assertEquals(1, b.store.chat(a.userId)!!.unread)
+
+        // відповідь і позначки доставки та прочитання
+        b.sendText(a.userId, "Привіт, Ірино")
+        a.sync()
+        assertEquals("Привіт, Ірино", a.messages(b.userId).last { it.kind == MsgKind.TEXT }.text)
+        assertEquals(MsgStatus.DELIVERED, a.messages(b.userId).first { it.outgoing }.status)
+        b.markRead(a.userId)
+        a.sync()
+        assertEquals(MsgStatus.READ, a.messages(b.userId).first { it.outgoing }.status)
+    }
+
+    @Test fun offlineFriendGetsEverythingWithoutDuplicates() {
+        val a = phone("Оля"); val b = phone("Іван")
+        friends(a, b)
+        repeat(3) { a.sendText(b.userId, "лист $it") }
+        // телефон Оли надсилає ту саму чергу ще раз (наче зник інтернет посеред надсилання)
+        val api = Api(server).also { it.token = a.store.get("token") }
+        val again = a.store.outbox()
+        assertTrue(again.isEmpty())
+        // повтор того самого id на сервер
+        val first = Api(server).also { it.token = b.store.get("token") }.get("/v1/inbox").getJSONArray("messages").getJSONObject(0)
+        api.post("/v1/send", JSONObject().put("to", b.userId).put("id", first.getString("id")).put("type", first.getInt("type")).put("body", first.getString("body")))
+        b.sync()
+        assertEquals(listOf("лист 0", "лист 1", "лист 2"), b.messages(a.userId).filter { it.kind == MsgKind.TEXT }.map { it.text })
+        assertEquals(0, b.sync())
+    }
+
+    @Test fun editDeleteReactReply() {
+        val a = phone("А"); val b = phone("Б")
+        friends(a, b)
+        val m = a.sendText(b.userId, "перший")
+        b.sync()
+        a.edit(a.store.message(b.userId, m.msgId)!!, "змінений")
+        b.sync()
+        val bm = b.store.message(a.userId, m.msgId)!!
+        assertEquals("змінений", bm.text); assertTrue(bm.edited)
+        b.react(bm, "👍")
+        b.sendText(a.userId, "відповідь", replyTo = m.msgId)
+        a.sync()
+        assertEquals("👍", a.store.message(b.userId, m.msgId)!!.reactions.optString(b.userId))
+        assertEquals(m.msgId, a.messages(b.userId).last { it.kind == MsgKind.TEXT }.replyTo)
+        a.deleteForBoth(a.store.message(b.userId, m.msgId)!!)
+        b.sync()
+        assertTrue(b.store.message(a.userId, m.msgId)!!.deleted)
+    }
+
+    @Test fun strangerCannotWriteAndBlockWorks() {
+        val a = phone("А"); val b = phone("Б"); val c = phone("Незнайомець")
+        friends(a, b)
+        // незнайомець не друг: за замовчуванням писати можуть лише друзі
+        c.store.saveContact(ua.lastivka.core.model.Contact(a.userId, "А", "none"))
+        c.ensureDirectChat(a.userId)
+        val sent = c.sendText(a.userId, "реклама")
+        assertEquals(MsgStatus.FAILED, c.store.message(a.userId, sent.msgId)!!.status)
+        a.sync()
+        assertNull(a.store.chat(c.userId))
+        // блокування
+        b.block(a.userId, true)
+        a.sendText(b.userId, "ти тут?")
+        assertEquals(0, b.messages(a.userId).count { it.text == "ти тут?" }.also { b.sync() }.let { b.messages(a.userId).count { it.text == "ти тут?" } })
+    }
+
+    @Test fun voiceMessageEncryptedFile() {
+        val a = phone("А"); val b = phone("Б")
+        friends(a, b)
+        val f = File.createTempFile("voice", ".m4a")
+        val bytes = ByteArray(300_000) { (it % 251).toByte() }
+        f.writeBytes(bytes)
+        a.sendMedia(b.userId, MsgKind.VOICE, f, "audio/mp4", "голосове.m4a", durationMs = 12_000)
+        b.sync()
+        val got = b.messages(a.userId).last { it.kind == MsgKind.VOICE }
+        assertEquals(12_000, got.media!!.duration)
+        val local = File(got.media!!.local)
+        assertTrue(local.exists())
+        assertTrue(bytes.contentEquals(local.readBytes()))
+    }
+
+    @Test fun newPhoneWithPasswordAndBackup() {
+        val a = phone("Марія"); val b = phone("Тарас")
+        friends(a, b)
+        a.sendText(b.userId, "до копії"); b.sync()
+        b.sendText(a.userId, "відповідь до копії"); a.sync()
+        a.setMasterPassword("сонце-над-полем", "улюблена пісня")
+        val keyA = Crypto.random(32)
+        // копія з ключем pickle старого телефона
+        val pk = a.javaClass.getDeclaredField("crypto").let { it.isAccessible = true; it.get(a) }
+        val pickleField = pk.javaClass.getDeclaredField("pickleKey").also { it.isAccessible = true }
+        val oldKey = pickleField.get(pk) as ByteArray
+        val backup = File.createTempFile("kopiia", ".zip")
+        Backup.export(a, oldKey, "сонце-над-полем", backup, Backup.Options(), memoryKib = 1024)
+        assertNull(Backup.open(backup, "неправильний"))
+        val opened = Backup.open(backup, "сонце-над-полем")!!
+
+        // новий телефон: вхід за іменем і паролем
+        val dir = Files.createTempDirectory("new").toFile()
+        val store = MemoryStore()
+        val fresh = Messenger(store, Api(server), opened.pickleKey, File(dir, "f"))
+        assertEquals("улюблена пісня", fresh.loginInfo(a.handle).getString("hint"))
+        assertFailsWith<ApiException> { fresh.login(a.handle, null, "не той", "Новий") }
+        fresh.login(a.handle, null, "сонце-над-полем", "Новий телефон")
+        Backup.restore(fresh, opened)
+        fresh.ensureKeys(replace = true)
+        assertEquals(listOf("до копії", "відповідь до копії"), fresh.messages(b.userId).filter { it.kind == MsgKind.TEXT }.map { it.text })
+
+        // старий телефон тепер лише відповідає «Це ви?»
+        assertFailsWith<ApiException> { a.api.get("/v1/inbox") }
+        assertEquals("Новий телефон", a.api.get("/v1/devices/pending").getJSONObject("pending").getString("name"))
+
+        // друг пише на новий телефон: нова сесія, усе розшифровується
+        b.store.sessions(a.userId).forEach { _ -> }
+        b.sendText(a.userId, "після переїзду")
+        fresh.sync()
+        assertEquals("після переїзду", fresh.messages(b.userId).last { it.kind == MsgKind.TEXT }.text)
+        fresh.sendText(b.userId, "я на новому телефоні")
+        b.sync()
+        assertEquals("я на новому телефоні", b.messages(a.userId).last { it.kind == MsgKind.TEXT }.text)
+        assertFalse(b.store.contact(a.userId)!!.keyChanged)
+        assertNotNull(keyA)
+    }
+
+    @Test fun groupMessagesWithMegolm() {
+        val a = phone("Адмін"); val b = phone("Богдан"); val c = phone("Віра")
+        friends(a, b); friends(a, c)
+        val g = a.createGroup("Родина", listOf(b.userId, c.userId))
+        b.sync(); c.sync()
+        assertEquals("Родина", b.store.group(g.id)?.name)
+        a.sendText(g.id, "Всім привіт")
+        b.sync(); c.sync()
+        assertEquals("Всім привіт", b.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        assertEquals("Всім привіт", c.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        val bm = b.sendText(g.id, "Привіт від Богдана")
+        println("DBG b status=" + b.store.message(g.id, bm.msgId)?.status + " outbox=" + b.store.outbox().size + " bgroup=" + b.store.group(g.id)?.toJson())
+        a.sync(); c.sync()
+        println("DBG a msgs=" + a.messages(g.id).map { it.kind + ":" + it.text })
+        assertEquals("Привіт від Богдана", a.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        assertEquals("Привіт від Богдана", c.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        // видалили Віру: вона більше не отримує
+        a.groupRemove(g.id, c.userId)
+        c.sync(); b.sync()
+        assertTrue(c.store.group(g.id)!!.left)
+        a.sendText(g.id, "без Віри")
+        b.sync(); c.sync()
+        assertEquals("без Віри", b.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+        assertTrue(c.messages(g.id).none { it.text == "без Віри" })
+        // запрошення в групу посиланням
+        val link = a.groupInvite(g.id)
+        val d = phone("Дмитро")
+        d.acceptInvite(link.substringAfter("#"))
+        a.sync(); b.sync(); d.sync()
+        assertTrue(a.store.group(g.id)!!.members.any { it.id == d.userId })
+        a.sendText(g.id, "вітаємо Дмитра")
+        d.sync()
+        assertEquals("вітаємо Дмитра", d.messages(g.id).last { it.kind == MsgKind.TEXT }.text)
+    }
+
+    @Test fun deletedAccountLeavesNothing() {
+        val a = phone("Тимчасовий"); val b = phone("Друг")
+        friends(a, b)
+        a.sendText(b.userId, "бувай")
+        val id = a.userId
+        a.deleteAccount()
+        assertFailsWith<ApiException> { b.api.get("/v1/users/$id") }
+        b.sync()
+        assertEquals("deleted", b.store.contact(id)!!.state)
+        assertFailsWith<ApiException> { Api(server).post("/v1/login/info", JSONObject().put("handle", "x" + id)) }
+    }
+
+    @Test fun safetyCodeSameOnBothPhones() {
+        val a = phone("А"); val b = phone("Б")
+        friends(a, b)
+        assertEquals(a.safetyCode(b.userId), b.safetyCode(a.userId))
+    }
+}

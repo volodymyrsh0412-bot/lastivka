@@ -1,0 +1,584 @@
+// Сервер «Ластівки» для Cloudflare Workers.
+// Сервер не бачить тексту повідомлень: телефони шифрують усе самі.
+// Але сервер бачить, хто кому і коли пише. Про це сказано в правилах приватності.
+
+import type { Env } from "./env";
+import { Directory } from "./directory";
+import { Mailbox, type Incoming } from "./mailbox";
+import { Group, type Role } from "./group";
+import { Blob, MAX_BLOB } from "./blob";
+import { DAY, HttpError, checkHandle, checkPow, cleanName, json, randomId, sha256b64, verifyEd25519 } from "./util";
+import { landingPage, homePage, privacyPage } from "./pages";
+
+export { Directory, Mailbox, Group, Blob };
+
+const SERVER_VERSION = 1;
+
+function ns<T extends Rpc.DurableObjectBranded | undefined>(env: Env, n: DurableObjectNamespace<T & Rpc.DurableObjectBranded>) {
+  return env.JURISDICTION ? n.jurisdiction(env.JURISDICTION as DurableObjectJurisdiction) : n;
+}
+const dir = (env: Env) => ns(env, env.DIRECTORY).get(ns(env, env.DIRECTORY).idFromName("global"));
+const mb = (env: Env, id: string) => ns(env, env.MAILBOX).get(ns(env, env.MAILBOX).idFromName(id));
+const grp = (env: Env, id: string) => ns(env, env.GROUP).get(ns(env, env.GROUP).idFromName(id));
+const blob = (env: Env, id: string) => ns(env, env.BLOB).get(ns(env, env.BLOB).idFromName(id));
+
+interface Auth { user: string; role: string; deviceId: string }
+
+async function authenticate(req: Request, env: Env): Promise<Auth | null> {
+  const h = req.headers.get("authorization") ?? "";
+  const url = new URL(req.url);
+  const token = h.startsWith("Bearer ") ? h.slice(7) : url.searchParams.get("token") ?? "";
+  const dot = token.indexOf(".");
+  if (dot < 1) return null;
+  const user = token.slice(0, dot);
+  if (!/^[a-z0-9]{8,40}$/.test(user)) return null;
+  const r = await mb(env, user).auth(await sha256b64(token.slice(dot + 1)));
+  return r ? { user, ...r } : null;
+}
+
+async function body(req: Request): Promise<any> {
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > 2 * 1024 * 1024) throw new HttpError(413, "too_big");
+  try {
+    return await req.json();
+  } catch {
+    throw new HttpError(400, "bad_json");
+  }
+}
+
+function ip(req: Request) {
+  return req.headers.get("cf-connecting-ip") ?? "local";
+}
+
+async function limit(env: Env, key: string, n: number, windowMs: number) {
+  if (!(await dir(env).hit(key, n, windowMs))) throw new HttpError(429, "slow_down");
+}
+
+async function newToken(user: string) {
+  const secret = randomId(32);
+  return { token: `${user}.${secret}`, hash: await sha256b64(secret) };
+}
+
+/** Службова подія від сервера (не зашифрована, бо в ній немає тексту листування). */
+async function sys(env: Env, to: string, event: Record<string, unknown>) {
+  await mb(env, to).deliver({ id: randomId(12), sender: "server", type: 100, body: JSON.stringify(event) }, true);
+}
+
+async function publicName(env: Env, user: string): Promise<string> {
+  const p = await mb(env, user).profile(null);
+  return (p?.name as string) ?? "";
+}
+
+async function makeFriends(env: Env, a: string, b: string, via: string) {
+  const [na, nb] = await Promise.all([publicName(env, a), publicName(env, b)]);
+  await mb(env, a).setContact(b, "friend", nb);
+  await mb(env, b).setContact(a, "friend", na);
+  await sys(env, a, { kind: "friend", user: b, name: nb, via });
+  await sys(env, b, { kind: "friend", user: a, name: na, via });
+}
+
+async function groupEvent(env: Env, groupId: string, event: Record<string, unknown>, extra: string[] = []) {
+  const g = grp(env, groupId);
+  const info = await g.info();
+  const ids = new Set<string>([...(await g.memberIds()), ...extra]);
+  await Promise.all([...ids].map((u) => sys(env, u, { kind: "group", group: groupId, info, ...event })));
+}
+
+async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
+  const path = url.pathname;
+  const m = req.method;
+
+  // ---------- без входу ----------
+  if (path === "/v1/config" && m === "GET") {
+    return json({
+      version: SERVER_VERSION,
+      google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+      push: !!env.FCM_SERVICE_ACCOUNT,
+      calls: false,
+      pow_bits: Number(env.POW_BITS ?? 18),
+      max_blob: MAX_BLOB,
+      download: env.DOWNLOAD_URL ?? "",
+    });
+  }
+
+  if (path === "/v1/register/challenge" && m === "GET") {
+    await limit(env, `chal:${ip(req)}`, Math.max(30, Number(env.REGISTER_PER_IP ?? 5) * 6), 3600 * 1000);
+    return json({ challenge: await dir(env).challenge(), bits: Number(env.POW_BITS ?? 18) });
+  }
+
+  if (path === "/v1/register" && m === "POST") {
+    const b = await body(req);
+    const name = cleanName(b.name);
+    if (typeof b.ed25519 !== "string" || typeof b.curve25519 !== "string") throw new HttpError(400, "bad_keys");
+    if (!(await dir(env).useChallenge(String(b.challenge ?? "")))) throw new HttpError(400, "bad_challenge");
+    if (!(await checkPow(String(b.challenge), String(b.nonce ?? ""), Number(env.POW_BITS ?? 18)))) throw new HttpError(400, "bad_pow");
+    if (!(await verifyEd25519(b.ed25519, `lastivka-register:${b.challenge}:${b.curve25519}`, String(b.sig ?? "")))) throw new HttpError(400, "bad_sig");
+    await limit(env, `reg:${ip(req)}`, Number(env.REGISTER_PER_IP ?? 5), DAY);
+    const { id, handle } = await dir(env).addUser(name);
+    const t = await newToken(id);
+    const deviceId = randomId(10);
+    await mb(env, id).setup({ id, name, handle, ed25519: b.ed25519, curve25519: b.curve25519, tokenHash: t.hash, deviceId, deviceName: cleanName(b.device ?? "Телефон") });
+    return json({ user_id: id, handle, token: t.token, device_id: deviceId });
+  }
+
+  const invMatch = path.match(/^\/v1\/invites\/([A-Za-z0-9_-]{20,64})$/);
+  if (invMatch && m === "GET") {
+    await limit(env, `invq:${ip(req)}`, 60, 3600 * 1000);
+    const i = await dir(env).invite(invMatch[1]);
+    if (!i) return json({ valid: false });
+    if (i.kind === "group") {
+      const info = await grp(env, i.target!).info();
+      return json({ valid: i.valid, kind: "group", name: info?.name ?? "", inviter_name: await publicName(env, i.inviter) });
+    }
+    return json({ valid: i.valid, kind: i.kind, inviter_name: await publicName(env, i.inviter) });
+  }
+
+  if (path === "/v1/login/info" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `logininfo:${ip(req)}`, 30, 3600 * 1000);
+    const user = b.handle ? await dir(env).byHandle(checkHandle(b.handle)) : null;
+    if (!user) throw new HttpError(404, "no_user");
+    const info = await mb(env, user).loginInfo();
+    if (!info) throw new HttpError(404, "no_user");
+    return json({ user_id: user, ...info });
+  }
+
+  if (path === "/v1/login" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `login:${ip(req)}`, 20, 3600 * 1000);
+    let user: string | null = null;
+    let viaGoogle = false;
+    if (b.google_ticket) {
+      const t = await dir(env).takeTicket(String(b.google_ticket));
+      if (!t) throw new HttpError(403, "bad_ticket");
+      user = await dir(env).byGoogle(t.sub);
+      viaGoogle = true;
+    } else if (b.handle) {
+      user = await dir(env).byHandle(checkHandle(b.handle));
+    }
+    if (!user) throw new HttpError(404, "no_user");
+    const t = await newToken(user);
+    const deviceId = randomId(10);
+    const r = await mb(env, user).login(typeof b.verifier === "string" ? b.verifier : null, viaGoogle, t.hash, deviceId, cleanName(b.device ?? "Новий телефон"));
+    return json({ user_id: user, token: t.token, device_id: deviceId, profile: r.profile });
+  }
+
+  // ---------- вхід через Google (проєкт Google створює власник) ----------
+  if (path === "/v1/google/start" && m === "GET") {
+    if (!env.GOOGLE_CLIENT_ID) throw new HttpError(501, "google_off");
+    const state = (url.searchParams.get("state") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+    const q = new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/v1/google/callback`, response_type: "code",
+      scope: "openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata",
+      access_type: "offline", prompt: "consent", state,
+    });
+    return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
+  }
+
+  if (path === "/v1/google/callback" && m === "GET") {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new HttpError(501, "google_off");
+    const code = url.searchParams.get("code");
+    const state = (url.searchParams.get("state") ?? "").replace(/[^A-Za-z0-9_-]/g, "");
+    if (!code) return new Response("Вхід скасовано", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: `${url.origin}/v1/google/callback`, grant_type: "authorization_code" }),
+    });
+    if (!res.ok) throw new HttpError(502, "google_failed");
+    const tok = (await res.json()) as { id_token: string; access_token: string; refresh_token?: string; expires_in: number };
+    const payload = JSON.parse(atob(tok.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const ticket = await dir(env).putTicket({ sub: payload.sub, email: payload.email, access_token: tok.access_token, refresh_token: tok.refresh_token ?? null, expires_in: tok.expires_in });
+    const target = `lastivka://google?ticket=${ticket}&state=${state}`;
+    return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ластівка</title><p><a href="${target}">Повернутися в Ластівку</a></p><script>location.href=${JSON.stringify(target)}</script>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+
+  if (path === "/v1/google/redeem" && m === "POST") {
+    const b = await body(req);
+    const t = await dir(env).takeTicket(String(b.ticket ?? ""));
+    if (!t) throw new HttpError(403, "bad_ticket");
+    const user = await dir(env).byGoogle(t.sub);
+    // Новий квиток для входу, бо цей уже використано.
+    const login = await dir(env).putTicket({ sub: t.sub });
+    return json({ email: t.email, access_token: t.access_token, refresh_token: t.refresh_token, expires_in: t.expires_in, existing_user: user, login_ticket: login, link_ticket: await dir(env).putTicket({ sub: t.sub }) });
+  }
+
+  if (path === "/v1/google/refresh" && m === "POST") {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new HttpError(501, "google_off");
+    const b = await body(req);
+    await limit(env, `grefresh:${ip(req)}`, 120, 3600 * 1000);
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: String(b.refresh_token ?? ""), grant_type: "refresh_token" }),
+    });
+    if (!res.ok) throw new HttpError(403, "google_refresh_failed");
+    const tok = (await res.json()) as { access_token: string; expires_in: number };
+    return json({ access_token: tok.access_token, expires_in: tok.expires_in });
+  }
+
+  // ---------- далі лише після входу ----------
+  const auth = await authenticate(req, env);
+  if (!auth) throw new HttpError(401, "unauthorized");
+  const me = auth.user;
+  const box = mb(env, me);
+
+  // Пристрій, на якому вже відкрито акаунт на іншому телефоні, може лише відповісти «Це ви?».
+  if (auth.role !== "active") {
+    if (path === "/v1/devices/answer" && m === "POST") {
+      const b = await body(req);
+      return json(await box.answerLogin(auth.deviceId, !!b.allow));
+    }
+    if (path === "/v1/devices/pending" && m === "GET") return json({ pending: await box.pendingLogin(), role: auth.role });
+    if (path === "/v1/ws") {
+      const h = new Headers(req.headers);
+      h.set("x-lastivka-role", "alert");
+      return box.fetch(new Request(req, { headers: h }));
+    }
+    throw new HttpError(403, "device_replaced");
+  }
+
+  if (path === "/v1/ws") {
+    const h = new Headers(req.headers);
+    h.set("x-lastivka-role", "active");
+    return box.fetch(new Request(req, { headers: h }));
+  }
+
+  if (path === "/v1/me" && m === "GET") return json({ profile: await box.profile(me), settings: await box.settings(), device_id: auth.deviceId });
+
+  if (path === "/v1/me" && m === "PUT") {
+    const b = await body(req);
+    const upd: Record<string, unknown> = {};
+    if (b.name !== undefined) upd.name = cleanName(b.name);
+    if (b.about !== undefined) upd.about = String(b.about).slice(0, 200);
+    if (b.handle !== undefined) upd.handle = checkHandle(b.handle);
+    for (const k of ["who_can_write", "show_online", "searchable", "push_token"]) if (b[k] !== undefined) upd[k] = b[k];
+    if (upd.name !== undefined || upd.handle !== undefined || upd.searchable !== undefined) {
+      await dir(env).update(me, { name: upd.name as string | undefined, handle: upd.handle as string | undefined, searchable: upd.searchable as boolean | undefined });
+    }
+    return json({ settings: await box.updateSettings(upd) });
+  }
+
+  if (path === "/v1/me" && m === "DELETE") {
+    // Видалення акаунта: стирається скринька, ключі, друзі, запрошення. Друзям приходить повідомлення.
+    const b = await body(req).catch(() => ({}));
+    const groups: string[] = Array.isArray(b.groups) ? b.groups.map(String).slice(0, 500) : [];
+    for (const gid of groups) {
+      const g = grp(env, gid);
+      if (await g.isMember(me)) {
+        await g.remove(me, me);
+        await groupEvent(env, gid, { event: "left", by: me, user: me });
+      }
+    }
+    const { friends } = await box.wipe();
+    await dir(env).removeUser(me);
+    await Promise.all(friends.map(async (f) => {
+      await mb(env, f).setContact(me, "deleted");
+      await sys(env, f, { kind: "deleted", user: me });
+    }));
+    return json({ deleted: true });
+  }
+
+  if (path === "/v1/me/keys" && m === "PUT") {
+    // Нові ключі після відновлення без копії. Друзі побачать, що ключ змінився.
+    const b = await body(req);
+    if (typeof b.ed25519 !== "string" || typeof b.curve25519 !== "string") throw new HttpError(400, "bad_keys");
+    await box.setIdentityKeys(b.ed25519, b.curve25519);
+    const friends = (await box.contacts()).filter((c) => c.state === "friend");
+    await Promise.all(friends.map((f) => sys(env, f.user as string, { kind: "keys_changed", user: me })));
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/password" && m === "POST") {
+    const b = await body(req);
+    if (typeof b.verifier !== "string" || b.verifier.length < 40) throw new HttpError(400, "bad_verifier");
+    await box.setPassword(b.verifier, String(b.hint ?? ""));
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/google/link" && m === "POST") {
+    const b = await body(req);
+    const t = await dir(env).takeTicket(String(b.ticket ?? ""));
+    if (!t) throw new HttpError(403, "bad_ticket");
+    await dir(env).update(me, { google_sub: t.sub });
+    await box.updateSettings({ google_sub: t.sub });
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/devices" && m === "GET") return json({ devices: await box.devices(), current: auth.deviceId, pending: await box.pendingLogin() });
+  if (path === "/v1/devices/remove" && m === "POST") {
+    const b = await body(req);
+    await box.removeDevice(String(b.device_id ?? ""));
+    return json({ ok: true });
+  }
+
+  // ключі
+  if (path === "/v1/keys" && m === "POST") {
+    const b = await body(req);
+    return json(await box.uploadKeys(b.otks ?? {}, b.fallback ?? {}, !!b.replace));
+  }
+  if (path === "/v1/keys/count" && m === "GET") return json(await box.keyCount());
+  if (path === "/v1/keys/claim" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `claim:${me}`, 300, 3600 * 1000);
+    return json(await mb(env, String(b.user)).claimKey(me));
+  }
+
+  const userMatch = path.match(/^\/v1\/users\/([a-z0-9]{8,40})$/);
+  if (userMatch && m === "GET") {
+    const p = await mb(env, userMatch[1]).profile(me);
+    if (!p) throw new HttpError(404, "no_user");
+    return json({ profile: p, contact: await box.contact(userMatch[1]) });
+  }
+
+  if (path === "/v1/search" && m === "GET") {
+    await limit(env, `search:${me}`, 60, 3600 * 1000);
+    return json({ results: await dir(env).search(url.searchParams.get("q") ?? "") });
+  }
+
+  // запрошення: телефон надсилає лише відбиток, таємна частина посилання лишається після #
+  if (path === "/v1/invites" && m === "POST") {
+    const b = await body(req);
+    if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
+    if (b.kind === "group") {
+      const g = grp(env, String(b.group));
+      const old = await g.setInvite(me, b.hash);
+      if (old.old) await dir(env).removeInvite(old.old, me);
+      await dir(env).addInvite(b.hash, me, "group", String(b.group), 365, 100000);
+    } else {
+      await dir(env).addInvite(b.hash, me, "friend", null, 7, 1);
+    }
+    return json({ ok: true, days: b.kind === "group" ? 365 : 7 });
+  }
+
+  if (path === "/v1/invites/accept" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `accept:${me}`, 30, 3600 * 1000);
+    const i = await dir(env).useInvite(String(b.hash ?? ""), me);
+    if (i.kind === "group") {
+      const g = grp(env, i.target!);
+      if (await g.isMember(me)) return json({ kind: "group", group: i.target, info: await g.info() });
+      await g.add(null, [{ id: me, name: await publicName(env, me) }]);
+      await groupEvent(env, i.target!, { event: "joined", user: me });
+      return json({ kind: "group", group: i.target, info: await g.info() });
+    }
+    if ((await mb(env, i.inviter).contact(me)) === "blocked") throw new HttpError(410, "invite_expired");
+    await makeFriends(env, i.inviter, me, "invite");
+    return json({ kind: "friend", user: i.inviter, name: await publicName(env, i.inviter) });
+  }
+
+  // друзі
+  if (path === "/v1/friends" && m === "GET") return json({ contacts: await box.contacts() });
+
+  if (path === "/v1/friends/request" && m === "POST") {
+    const b = await body(req);
+    const other = String(b.user ?? "");
+    await limit(env, `freq:${me}`, 50, DAY);
+    const their = await mb(env, other).contact(me);
+    if (their === "blocked") return json({ ok: true });
+    const otherProfile = await mb(env, other).profile(me);
+    if (!otherProfile) throw new HttpError(404, "no_user");
+    if (their === "requested") { await makeFriends(env, me, other, "request"); return json({ ok: true, friend: true }); }
+    await box.setContact(other, "requested", otherProfile.name as string);
+    await mb(env, other).setContact(me, "incoming", await publicName(env, me));
+    await sys(env, other, { kind: "friend_request", user: me, name: await publicName(env, me) });
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/friends/respond" && m === "POST") {
+    const b = await body(req);
+    const other = String(b.user ?? "");
+    if ((await box.contact(other)) !== "incoming") throw new HttpError(409, "no_request");
+    if (b.accept) await makeFriends(env, me, other, "request");
+    else { await box.setContact(other, null); await mb(env, other).setContact(me, null); }
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/friends/remove" && m === "POST") {
+    const b = await body(req);
+    const other = String(b.user ?? "");
+    await box.setContact(other, null);
+    if ((await mb(env, other).contact(me)) !== "blocked") await mb(env, other).setContact(me, null);
+    await sys(env, other, { kind: "unfriend", user: me });
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/block" && m === "POST") {
+    const b = await body(req);
+    const other = String(b.user ?? "");
+    if (b.blocked) {
+      await box.setContact(other, "blocked");
+      if ((await mb(env, other).contact(me)) === "friend") await mb(env, other).setContact(me, null);
+    } else {
+      await box.setContact(other, null);
+    }
+    return json({ ok: true });
+  }
+
+  if (path === "/v1/report" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `report:${me}`, 20, DAY);
+    await dir(env).report(me, String(b.user ?? ""), String(b.reason ?? ""));
+    return json({ ok: true });
+  }
+
+  // повідомлення
+  if (path === "/v1/send" && m === "POST") {
+    const b = await body(req);
+    const list: any[] = Array.isArray(b.messages) ? b.messages : [b];
+    if (list.length > 50) throw new HttpError(400, "too_many");
+    await limit(env, `send:${me}`, 2000, 3600 * 1000);
+    const results = [];
+    for (const x of list) {
+      if (typeof x.id !== "string" || x.id.length > 64 || typeof x.body !== "string" || x.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
+      const type = Number(x.type);
+      if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
+      const r = await mb(env, String(x.to)).deliver({ id: x.id, sender: me, type, body: x.body });
+      results.push({ id: x.id, to: x.to, ...r });
+    }
+    return json({ results });
+  }
+
+  if (path === "/v1/inbox" && m === "GET") return json({ messages: await box.inbox(Number(url.searchParams.get("limit") ?? 100)) });
+
+  if (path === "/v1/ack" && m === "POST") {
+    const b = await body(req);
+    return json(await box.ack((b.seqs ?? []).map(Number)));
+  }
+
+  // групи
+  if (path === "/v1/groups" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `gcreate:${me}`, 30, DAY);
+    const id = randomId(16);
+    const g = grp(env, id);
+    await g.create(id, me, await publicName(env, me), cleanName(b.name, 100));
+    const members: string[] = Array.isArray(b.members) ? b.members.slice(0, 199).map(String) : [];
+    const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
+    const add = members.filter((u) => contacts.get(u)?.state === "friend").map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+    if (add.length) await g.add(me, add);
+    await groupEvent(env, id, { event: "created", by: me });
+    return json({ group: id, info: await g.info() });
+  }
+
+  const gm = path.match(/^\/v1\/groups\/([a-z0-9]{8,40})(\/[a-z]+)?$/);
+  if (gm) {
+    const gid = gm[1];
+    const action = gm[2] ?? "";
+    const g = grp(env, gid);
+    if (!(await g.isMember(me))) throw new HttpError(403, "not_member");
+    if (action === "" && m === "GET") return json({ info: await g.info() });
+    const b = m === "GET" ? {} : await body(req);
+    if (action === "/send" && m === "POST") {
+      if (!(await g.canWrite(me))) throw new HttpError(403, "read_only");
+      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
+      await limit(env, `send:${me}`, 2000, 3600 * 1000);
+      const ids = (await g.memberIds()).filter((u) => u !== me);
+      await Promise.all(ids.map((u) => mb(env, u).deliver({ id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming)));
+      return json({ ok: true, delivered: ids.length });
+    }
+    if (action === "/key" && m === "POST") {
+      // Ключ групи для одного учасника, зашифрований Olm. Учасники можуть не бути друзями.
+      const to = String(b.to ?? "");
+      if (!(await g.isMember(to))) throw new HttpError(403, "not_member");
+      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
+      const type = Number(b.type);
+      if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
+      return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: gid }));
+    }
+    if (action === "/add" && m === "POST") {
+      const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
+      const add = (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend").map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+      await g.add(me, add);
+      await groupEvent(env, gid, { event: "added", by: me, users: add.map((a: { id: string }) => a.id) });
+      return json({ info: await g.info() });
+    }
+    if (action === "/remove" && m === "POST") {
+      const user = String(b.user ?? me);
+      await g.remove(me, user);
+      await groupEvent(env, gid, { event: user === me ? "left" : "removed", by: me, user }, [user]);
+      return json({ info: await g.info() });
+    }
+    if (action === "/role" && m === "POST") {
+      await g.setRole(me, String(b.user), b.role as Role);
+      await groupEvent(env, gid, { event: "role", by: me, user: b.user, role: b.role });
+      return json({ info: await g.info() });
+    }
+    if (action === "/update" && m === "POST") {
+      const p: { name?: string; about?: string; only_admins_write?: boolean } = {};
+      if (b.name !== undefined) p.name = cleanName(b.name, 100);
+      if (b.about !== undefined) p.about = String(b.about);
+      if (b.only_admins_write !== undefined) p.only_admins_write = !!b.only_admins_write;
+      await g.update(me, p);
+      await groupEvent(env, gid, { event: "updated", by: me });
+      return json({ info: await g.info() });
+    }
+    if (action === "/uninvite" && m === "POST") {
+      const old = await g.setInvite(me, null);
+      if (old.old) await dir(env).removeInvite(old.old, me);
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "not_found");
+  }
+
+  // зашифровані файли
+  if (path === "/v1/blobs" && m === "POST") {
+    await limit(env, `blob:${me}`, 300, DAY);
+    const len = Number(req.headers.get("content-length") ?? 0);
+    if (!req.body) throw new HttpError(400, "no_body");
+    const id = randomId(24);
+    const r = await blob(env, id).put(me, req.body, len);
+    return json({ id, ...r });
+  }
+
+  const bm = path.match(/^\/v1\/blobs\/([a-z0-9]{20,40})$/);
+  if (bm && m === "GET") {
+    const b = blob(env, bm[1]);
+    const size = await b.size();
+    if (size === null) throw new HttpError(404, "no_blob");
+    const count = await b.count();
+    const stream = new ReadableStream({
+      async start(controller) {
+        for (let i = 0; i < count; i++) {
+          const c = await b.chunk(i);
+          if (c) controller.enqueue(new Uint8Array(c));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "application/octet-stream", "content-length": String(size) } });
+  }
+  if (bm && m === "DELETE") {
+    await blob(env, bm[1]).remove(me);
+    return json({ ok: true });
+  }
+
+  throw new HttpError(404, "not_found");
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    try {
+      if (url.pathname.startsWith("/v1/")) return await handleApi(req, env, url);
+      if (url.pathname === "/i" || url.pathname === "/i/") return new Response(landingPage(env), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (url.pathname === "/g" || url.pathname === "/g/") return new Response(landingPage(env, true), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (url.pathname === "/privacy") return new Response(privacyPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (url.pathname === "/.well-known/assetlinks.json") {
+        const fp = env.APK_CERT_SHA256;
+        return json(fp ? [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: "ua.lastivka.app", sha256_cert_fingerprints: [fp] } }] : []);
+      }
+      if (url.pathname === "/") return new Response(homePage(env), { headers: { "content-type": "text/html; charset=utf-8" } });
+      return new Response("Не знайдено", { status: 404 });
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.code, detail: e.detail }, e.status);
+      // Помилки з Durable Object приходять як звичайні Error з тим самим текстом.
+      const msg = (e as Error)?.message ?? "";
+      const known = msg.match(/^(no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only)$/);
+      if (known) {
+        const status: Record<string, number> = { no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410 };
+        return json({ error: msg }, status[msg] ?? 409);
+      }
+      console.error(e);
+      return json({ error: "server_error" }, 500);
+    }
+  },
+};

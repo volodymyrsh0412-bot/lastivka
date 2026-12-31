@@ -1,0 +1,33 @@
+# Сервер «Ластівки» для Cloudflare Workers.
+# Усі назви починаються з lastivka, щоб не зачепити інші сервери на акаунті.
+name = "lastivka-server"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+JURISDICTION = "eu"
+POW_BITS = "18"
+REGISTER_PER_IP = "5"
+DOWNLOAD_URL = ""
+APK_CERT_SHA256 = ""
+
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[durable_objects.bindings]]
+name = "GROUP"
+class_name = "Group"
+
+[[durable_objects.bindings]]
+name = "BLOB"
+class_name = "Blob"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Directory", "Mailbox", "Group", "Blob"]
