@@ -196,7 +196,8 @@ class Messenger(
 
     /** Особисте посилання: для однієї людини, діє 7 днів. Сервер бачить лише відбиток. */
     fun createInvite(): Invite {
-        val code = Crypto.b64url(Crypto.random(18))
+        // 12 байтів (96 біт) — коротке посилання, щоб SMS вийшла коротшою.
+        val code = Crypto.b64url(Crypto.random(12))
         val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
         api.post("/v1/invites", JSONObject().put("hash", hash))
         return Invite(code, "${inviteBase.trimEnd('/')}/i#$code")
@@ -397,6 +398,40 @@ class Messenger(
         return m
     }
 
+    /** Файл уже зашифровано й покладено деінде (великий файл на Google Диску). */
+    fun sendPreparedMedia(chatId: String, kind: String, media: Media, caption: String = ""): Message {
+        val id = newMsgId()
+        val ts = System.currentTimeMillis()
+        val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = caption, outgoing = true, status = MsgStatus.SENDING, media = media)
+        val p = basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
+        queueChatMessage(m, p)
+        return m
+    }
+
+    /** Розшифрувати завантажене деінде (з Диска) вкладення. */
+    fun decryptMediaFrom(m: Message, input: java.io.InputStream): File {
+        val media = m.media ?: throw IOException("no_media")
+        val out = File(filesDir, "media/${m.msgId}-${safeName(media.name.ifEmpty { m.kind })}")
+        out.parentFile.mkdirs()
+        input.use { i ->
+            javax.crypto.CipherInputStream(i, Crypto.fileCipher(Crypto.unb64(media.key), Crypto.unb64(media.iv), false)).use { ci -> out.outputStream().use { ci.copyTo(it) } }
+        }
+        media.local = out.absolutePath
+        media.onDrive = false
+        store.updateMessage(m)
+        emit(Event.MessagesChanged(m.chatId))
+        return out
+    }
+
+    /** Другові: файл завантажено, можна стерти з Диска. */
+    fun confirmDriveDownload(m: Message) {
+        val d = m.media?.drive ?: return
+        if (store.group(m.chatId) == null) sendControl(m.sender, basePayload("drive_done", newMsgId(), System.currentTimeMillis()).put("drive", d))
+    }
+
+    /** Викликається, коли друг завантажив наш великий файл з Диска. */
+    var onDriveDone: ((String) -> Unit)? = null
+
     private fun safeName(n: String) = n.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(60).ifEmpty { "file" }
 
     /** Шифрує файл AES-256-GCM і кладе на сервер. */
@@ -425,7 +460,10 @@ class Messenger(
         val out = File(filesDir, "media/${m.msgId}-${safeName(media.name.ifEmpty { m.kind })}")
         out.parentFile.mkdirs()
         val tmp = File(out.path + ".part")
-        val input = if (media.drive.isNotEmpty()) throw IOException("drive_needed") else api.downloadBlob(media.blob)
+        if (media.blob.isEmpty()) throw IOException("drive_needed")
+        val input = try { api.downloadBlob(media.blob) } catch (e: ApiException) {
+            if (e.code == "no_blob" && (media.onDrive || media.drive.isNotEmpty())) throw IOException("drive_needed") else throw e
+        }
         input.use { i ->
             javax.crypto.CipherInputStream(i, Crypto.fileCipher(Crypto.unb64(media.key), Crypto.unb64(media.iv), false)).use { ci ->
                 tmp.outputStream().use { ci.copyTo(it) }
@@ -768,6 +806,7 @@ class Messenger(
                 }
             }
             "ping" -> { /* нова сесія встановлена */ }
+            "drive_done" -> onDriveDone?.invoke(p.optString("drive"))
         }
     }
 

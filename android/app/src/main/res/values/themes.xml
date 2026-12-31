@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Lastivka" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/blue</item>
+        <item name="android:colorPrimaryDark">@color/blue_dark</item>
+        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/blue_dark</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text2</item>
+    </style>
+    <style name="Lastivka.Dark" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:colorPrimary">#8DB8FF</item>
+        <item name="android:colorPrimaryDark">#0B1320</item>
+        <item name="android:colorAccent">#8DB8FF</item>
+        <item name="android:windowBackground">#0E1622</item>
+        <item name="android:statusBarColor">#0B1320</item>
+        <item name="android:navigationBarColor">#0E1622</item>
+        <item name="android:textColorPrimary">#E8F0FB</item>
+        <item name="android:textColorSecondary">#B4C2D6</item>
+    </style>
+</resources>

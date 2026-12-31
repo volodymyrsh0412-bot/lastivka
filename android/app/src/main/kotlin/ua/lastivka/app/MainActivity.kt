@@ -1,0 +1,263 @@
+package ua.lastivka.app
+
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.format.DateUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import ua.lastivka.core.Event
+import ua.lastivka.core.model.Chat
+import ua.lastivka.core.model.ChatKind
+import ua.lastivka.core.model.Contact
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Головний екран: вкладки зверху — Чати, Дзвінки, Друзі, Налаштування. */
+class MainActivity : BaseActivity() {
+    private var tab = 0
+    private lateinit var content: FrameLayout
+    private val tabButtons = ArrayList<LinearLayout>()
+    private lateinit var status: TextView
+    private var chatAdapter: ChatAdapter? = null
+    private var friendsView: FriendsView? = null
+    private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (app.vault.get("pickle_key") == null || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        val root = ui.vertical()
+        root.addView(tabBar())
+        status = ui.text("", 15, p.onYellow).apply {
+            setBackgroundColor(p.yellow); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)); visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        root.addView(status)
+        content = FrameLayout(this)
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0)
+        showTab(tab)
+        handleIntent(intent)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 5)
+        }
+        ConnectionService.update(this)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
+
+    private fun handleIntent(i: Intent) {
+        i.data?.let { Invites.remember(this, it.toString()) }
+        if (i.data != null || i.getBooleanExtra("check_invite", false)) {
+            val code = Invites.pending(this) ?: return
+            task({ m.inviteInfo(code) }, { info ->
+                if (!info.optBoolean("valid")) { Invites.clear(this); return@task }
+                val text = if (info.optString("kind") == "group") getString(R.string.invite_found_group, info.optString("inviter_name"), info.optString("name"))
+                else getString(R.string.invite_found, info.optString("inviter_name"))
+                confirm(getString(R.string.invite_title), text, getString(R.string.accept)) {
+                    task({ m.acceptInvite(code) }, { Invites.clear(this); toast(getString(R.string.invite_accepted)); refresh() })
+                }
+            }, { })
+        }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("tab", tab) }
+
+    override fun onStart() {
+        super.onStart()
+        m.addListener(listener)
+        refresh()
+        bg { m.refreshContacts(); m.refreshMe() }
+    }
+
+    override fun onStop() { super.onStop(); m.removeListener(listener) }
+
+    private fun onEvent(e: Event) {
+        when (e) {
+            is Event.ChatsChanged, is Event.MessagesChanged, is Event.GroupChanged -> chatAdapter?.reload()
+            is Event.ContactsChanged -> { friendsView?.reload(); chatAdapter?.reload() }
+            is Event.Connection -> updateStatus()
+            is Event.DeviceReplaced -> updateStatus()
+            is Event.LoginAlert -> startActivity(Intent(this, DevicesActivity::class.java))
+            else -> {}
+        }
+    }
+
+    private fun updateStatus() {
+        val text = when {
+            m.replaced -> getString(R.string.replaced_text)
+            !m.online -> getString(R.string.no_connection)
+            else -> ""
+        }
+        status.text = text
+        status.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun refresh() { chatAdapter?.reload(); friendsView?.reload(); updateStatus() }
+
+    private fun tabBar(): LinearLayout {
+        val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(0, ui.dp(4), 0, ui.dp(2)) }
+        val tabs = listOf(R.string.tab_chats to R.drawable.ic_chat, R.string.tab_calls to R.drawable.ic_call, R.string.tab_friends to R.drawable.ic_group, R.string.tab_settings to R.drawable.ic_settings)
+        for ((i, t) in tabs.withIndex()) {
+            val b = ui.vertical().apply {
+                gravity = Gravity.CENTER; minimumHeight = ui.dp(64); isClickable = true; isFocusable = true
+                background = ui.ripple(null, 0xFFFFFFFF.toInt())
+                addView(ImageView(context).apply { setImageResource(t.second); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)))
+                addView(TextView(context).apply { text = getString(t.first); setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+                setOnClickListener { showTab(i) }
+            }
+            tabButtons.add(b)
+            bar.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return bar
+    }
+
+    private fun showTab(i: Int) {
+        tab = i
+        val names = listOf(R.string.tab_chats, R.string.tab_calls, R.string.tab_friends, R.string.tab_settings)
+        for ((j, b) in tabButtons.withIndex()) {
+            b.isSelected = j == i
+            b.contentDescription = getString(R.string.tab_desc, getString(names[j]), j + 1, 4) + if (j == i) ", " + getString(R.string.selected) else ""
+            b.background = if (j == i) ui.ripple(ui.rounded(0x33FFFFFF, 0), 0xFFFFFFFF.toInt()) else ui.ripple(null, 0xFFFFFFFF.toInt())
+            (b.getChildAt(1) as TextView).setTypeface(null, if (j == i) Typeface.BOLD else Typeface.NORMAL)
+        }
+        content.removeAllViews()
+        chatAdapter = null; friendsView = null
+        when (i) {
+            0 -> content.addView(chatsView())
+            1 -> content.addView(callsView())
+            2 -> content.addView(FriendsView(this).also { friendsView = it }.view)
+            3 -> content.addView(SettingsMenu.build(this))
+        }
+    }
+
+    // ---------------- Чати
+
+    private fun chatsView(): View {
+        val frame = FrameLayout(this)
+        val col = ui.vertical()
+        val search = ui.input(getString(R.string.search)).apply { contentDescription = getString(R.string.search_chats) }
+        col.addView(LinearLayout(this).apply { setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) })
+        val list = ListView(this).apply { divider = null; setSelector(android.R.color.transparent) }
+        val empty = ui.text(getString(R.string.no_chats), 17, p.text2).apply { gravity = Gravity.CENTER; setPadding(ui.dp(24), ui.dp(40), ui.dp(24), ui.dp(24)) }
+        val adapter = ChatAdapter(this, empty)
+        chatAdapter = adapter
+        list.adapter = adapter
+        list.emptyView = empty
+        list.setOnItemClickListener { _, _, pos, _ -> openChat(adapter.items[pos].id) }
+        col.addView(empty)
+        col.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable) { adapter.filter = s.toString(); adapter.reload() }
+            override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
+        })
+        frame.addView(col)
+        // Кнопка «Створити» внизу праворуч
+        val fab = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_add); imageTintList = ColorStateList.valueOf(p.onYellow); contentDescription = getString(R.string.create)
+            background = ui.ripple(android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(p.yellow) }, p.onYellow)
+            elevation = ui.dp(6).toFloat()
+            setOnClickListener { createMenu() }
+        }
+        frame.addView(fab, FrameLayout.LayoutParams(ui.dp(64), ui.dp(64), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(20), ui.dp(20)) })
+        return frame
+    }
+
+    fun openChat(id: String) = startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
+
+    private fun createMenu() {
+        choose(getString(R.string.create), listOf(getString(R.string.new_chat), getString(R.string.new_group), getString(R.string.new_channel))) { i ->
+            when (i) {
+                0 -> pickFriend(getString(R.string.new_chat)) { c -> m.ensureDirectChat(c.id); openChat(c.id) }
+                1 -> startActivity(Intent(this, GroupCreateActivity::class.java))
+                2 -> info(getString(R.string.new_channel), getString(R.string.later_versions))
+            }
+        }
+    }
+
+    fun pickFriend(title: String, onPick: (Contact) -> Unit) {
+        val friends = m.store.contacts().filter { it.state == "friend" }.sortedBy { it.name.lowercase() }
+        if (friends.isEmpty()) { info(title, getString(R.string.no_friends_yet)); return }
+        choose(title, friends.map { it.name }) { onPick(friends[it]) }
+    }
+
+    // ---------------- Дзвінки
+
+    private fun callsView(): View = ui.vertical(24).apply {
+        addView(ui.title(getString(R.string.tab_calls)))
+        addView(ui.text(getString(R.string.calls_later)))
+    }
+}
+
+/** Рядок чату: диктор читає цілим, наприклад «Ірина, 2 нових, голосове, 21:40». */
+class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAdapter() {
+    var items: List<Chat> = emptyList()
+    var filter = ""
+    private val ui = a.ui
+    private val p = a.p
+
+    fun reload() {
+        val all = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotEmpty() }
+        items = if (filter.isBlank()) all else all.filter { it.title.contains(filter, true) || it.lastText.contains(filter, true) }
+        notifyDataSetChanged()
+    }
+
+    init { reload() }
+
+    override fun getCount() = items.size
+    override fun getItem(i: Int) = items[i]
+    override fun getItemId(i: Int) = items[i].id.hashCode().toLong()
+
+    override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
+        val c = items[i]
+        val row = ui.horizontal().apply { setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10)); minimumHeight = ui.dp(72); background = ui.ripple(null) }
+        row.addView(ui.avatar(c.title))
+        val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0) }
+        val top = ui.horizontal()
+        top.addView(TextView(a).apply { text = c.title; textSize = 18f; setTextColor(p.text); setTypeface(null, Typeface.BOLD); maxLines = 1 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(a).apply { text = time(c.lastTs); textSize = 14f; setTextColor(p.text2) })
+        mid.addView(top)
+        val bottom = ui.horizontal()
+        val preview = when {
+            c.draft.isNotEmpty() -> a.getString(R.string.draft_prefix, c.draft)
+            c.lastOutgoing && c.lastText.isNotEmpty() -> a.getString(R.string.you_prefix, c.lastText)
+            else -> c.lastText
+        }
+        bottom.addView(TextView(a).apply { text = preview; textSize = 16f; setTextColor(p.text2); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (c.pinned) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_push_pin); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
+        if (c.muted) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_volume_off); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
+        if (c.unread > 0) bottom.addView(ui.badge(c.unread))
+        mid.addView(bottom)
+        row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val parts = mutableListOf(c.title)
+        if (c.unread > 0) parts.add(a.resources.getQuantityString(R.plurals.new_count, c.unread, c.unread))
+        if (preview.isNotEmpty()) parts.add(preview)
+        if (c.lastTs > 0) parts.add(time(c.lastTs))
+        if (c.pinned) parts.add(a.getString(R.string.pinned))
+        if (c.muted) parts.add(a.getString(R.string.muted))
+        mid.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        row.contentDescription = parts.joinToString(", ")
+        row.accessibilityActions(listOf(
+            a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { a.app.messenger.setPinned(c.id, !c.pinned) },
+            a.getString(if (c.muted) R.string.unmute else R.string.mute) to { a.app.messenger.setMuted(c.id, !c.muted) },
+        ))
+        return row
+    }
+
+    private fun time(ts: Long): String = if (ts == 0L) "" else if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+        else SimpleDateFormat("d MMM", Locale("uk")).format(Date(ts))
+}

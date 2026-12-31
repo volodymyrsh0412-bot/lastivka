@@ -91,12 +91,55 @@ object Backup {
         if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }
     }
 
+    /**
+     * Копія для Google Диска: лише список даних (main.bin). Файли лежать на Диску окремо,
+     * кожен зашифрований своїм ключем; тут лише їхні номери на Диску (driveIds: msgId → id файлу).
+     */
+    fun exportMain(m: Messenger, pickleKey: ByteArray, password: String, opt: Options, driveIds: Map<String, String>, memoryKib: Int = 64 * 1024): ByteArray {
+        val s = m.store
+        val root = JSONObject().put("format", 1).put("created", System.currentTimeMillis()).put("pickle_key", Crypto.b64(pickleKey)).put("drive", true)
+        val kv = JSONObject()
+        for (k in KV_KEYS) s.get(k)?.let { kv.put(k, it) }
+        root.put("kv", kv)
+        root.put("contacts", JSONArray().also { a -> s.contacts().forEach { a.put(it.toJson()) } })
+        root.put("chats", JSONArray().also { a -> s.chats().forEach { a.put(it.toJson()) } })
+        root.put("groups", JSONArray().also { a -> s.groups().forEach { a.put(it.toJson()) } })
+        root.put("sessions", JSONArray().also { a -> s.allSessions().forEach { x -> a.put(JSONArray().put(x.peer).put(x.sessionId).put(x.pickle).put(x.lastUsed)) } })
+        root.put("igs", JSONArray().also { a -> s.allInboundGroupSessions().forEach { a.put(JSONArray(it)) } })
+        val msgs = JSONArray()
+        for (x in s.allMessages()) {
+            val j = x.toJson()
+            j.optJSONObject("media")?.let { mj ->
+                mj.put("local", "")
+                val d = driveIds[x.msgId]
+                if (d != null) mj.put("bk_drive", d)
+            }
+            msgs.put(j)
+        }
+        root.put("messages", msgs)
+        val gz = ByteArrayOutputStream().also { b -> GZIPOutputStream(b).use { it.write(root.toString().toByteArray()) } }.toByteArray()
+        return Crypto.backupEncrypt(password, gz, memoryKib)
+    }
+
+    fun openMain(main: ByteArray, password: String): Opened? {
+        val gz = Crypto.backupDecrypt(password, main) ?: return null
+        return Opened(JSONObject(GZIPInputStream(ByteArrayInputStream(gz)).use { String(it.readBytes()) }), null)
+    }
+
+    /** Які файли варто покласти на Диск (за галочками), щоб їх можна було прибрати з телефона. */
+    fun mediaForDrive(m: Messenger, opt: Options): List<Message> = m.store.allMessages().filter { x ->
+        val f = x.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it) }
+        f != null && f.exists() && x.media!!.key.isNotEmpty() && when (x.kind) {
+            MsgKind.VOICE -> opt.voice; MsgKind.PHOTO -> opt.photo; MsgKind.FILE -> opt.files; MsgKind.VIDEO -> opt.video; else -> false
+        }
+    }
+
     private class NonClosing(val inner: java.io.OutputStream) : java.io.FilterOutputStream(inner) {
         override fun write(b: ByteArray, off: Int, len: Int) = inner.write(b, off, len)
         override fun close() { flush() }
     }
 
-    class Opened(val data: JSONObject, val file: File) {
+    class Opened(val data: JSONObject, val file: File?) {
         val pickleKey: ByteArray get() = Crypto.unb64(data.getString("pickle_key"))
         val userId: String get() = data.getJSONObject("kv").optString("user_id")
         val created: Long get() = data.optLong("created")
@@ -130,13 +173,17 @@ object Backup {
             d.optJSONArray("igs")?.let { a -> for (i in 0 until a.length()) a.getJSONArray(i).let { s.saveInboundGroupSession(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) } }
         }
         val mediaDir = File(m.filesDir, "media").also { it.mkdirs() }
-        ZipFile(b.file).use { z ->
+        val driveMap = JSONObject()
+        val zip = b.file?.let { ZipFile(it) }
+        try {
             val a = d.optJSONArray("messages") ?: JSONArray()
             for (i in 0 until a.length()) {
                 val j = a.getJSONObject(i)
                 val mj = j.optJSONObject("media")
+                mj?.optString("bk_drive")?.takeIf { it.isNotEmpty() }?.let { driveMap.put(j.getString("mid"), it); mj.put("od", true); mj.remove("bk_drive") }
                 val entry = mj?.optString("bk_entry")
-                if (mj != null && !entry.isNullOrEmpty()) {
+                val z = zip
+                if (mj != null && !entry.isNullOrEmpty() && z != null) {
                     val ze = z.getEntry(entry)
                     if (ze != null) {
                         val outFile = File(mediaDir, mj.optString("bk_name", "f$i"))
@@ -149,6 +196,7 @@ object Backup {
                 }
                 s.addMessage(Message.fromJson(0, j))
             }
-        }
+        } finally { zip?.close() }
+        if (driveMap.length() > 0) s.put("drive_media", driveMap.toString())
     }
 }

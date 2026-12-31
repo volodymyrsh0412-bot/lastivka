@@ -1,0 +1,157 @@
+package ua.lastivka.app
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import ua.lastivka.core.Messenger
+import ua.lastivka.core.net.ApiException
+import java.io.IOException
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+/** Спільне для всіх екранів: тема, замок, фонові дії, зрозумілі помилки. */
+abstract class BaseActivity : Activity() {
+    lateinit var ui: Ui
+    val p: Palette get() = ui.p
+    val m: Messenger get() = app.messenger
+    open val needsAccount = true
+    open val lockable = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val theme = if (app.vault.get("pickle_key") != null) m.setting("theme", "system") else "system"
+        val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }
+        setTheme(if (dark) R.style.Lastivka_Dark else R.style.Lastivka)
+        super.onCreate(savedInstanceState)
+        ui = Ui(this, Palette(dark))
+        window.decorView.setBackgroundColor(ui.p.bg)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (lockable && app.lock.locked) startActivity(Intent(this, LockActivity::class.java))
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == Invite.REQ_CONTACT && resultCode == RESULT_OK) Invite.onContactPicked(this, data?.data)
+    }
+
+    fun bg(work: () -> Unit) = app.bg(work)
+
+    fun <T> task(work: () -> T, done: (T) -> Unit, fail: (Exception) -> Unit = { showError(it) }) {
+        app.pool.execute {
+            try { val r = work(); runOnUiThread { if (!isFinishing) done(r) } }
+            catch (e: Exception) { runOnUiThread { if (!isFinishing) fail(e) } }
+        }
+    }
+
+    fun errorText(e: Exception): String = when (e) {
+        is ApiException -> when (e.code) {
+            "unauthorized" -> getString(R.string.err_unauthorized)
+            "device_replaced" -> getString(R.string.replaced_text)
+            "wrong_password" -> getString(R.string.err_wrong_password)
+            "locked" -> getString(R.string.err_locked)
+            "no_user" -> getString(R.string.err_no_user)
+            "no_password" -> getString(R.string.err_no_password)
+            "invite_expired" -> getString(R.string.err_invite_expired)
+            "own_invite" -> getString(R.string.err_own_invite)
+            "slow_down", "too_many_invites" -> getString(R.string.err_slow_down)
+            "handle_taken" -> getString(R.string.err_handle_taken)
+            "bad_handle" -> getString(R.string.err_bad_handle)
+            "bad_name" -> getString(R.string.err_bad_name)
+            "not_admin", "not_owner", "owner" -> getString(R.string.err_not_admin)
+            "google_off" -> getString(R.string.err_google_off)
+            "too_big" -> getString(R.string.err_too_big)
+            else -> getString(R.string.err_server, e.code)
+        }
+        is IOException -> getString(R.string.err_network)
+        else -> getString(R.string.err_generic, e.message ?: e.javaClass.simpleName)
+    }
+
+    fun showError(e: Exception) = info(getString(R.string.error_title), errorText(e))
+
+    fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    /** Озвучити без переміщення фокуса диктора. */
+    fun say(text: String) { window.decorView.announceForAccessibility(text) }
+
+    fun hideKeyboard(v: View) { getSystemService(InputMethodManager::class.java)!!.hideSoftInputFromWindow(v.windowToken, 0) }
+
+    /** Верхня смуга: «Назад», заголовок і кнопки праворуч. */
+    fun topBar(title: String, back: Boolean = true, vararg actions: View): LinearLayout = ui.horizontal().apply {
+        setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(8), ui.dp(4)); minimumHeight = ui.dp(60)
+        if (back) addView(ui.icon(R.drawable.ic_arrow_back, getString(R.string.back), 0xFFFFFFFF.toInt()) { finish() })
+        addView(TextView(context).apply {
+            text = title; setTextColor(0xFFFFFFFF.toInt()); textSize = 20f; setPadding(ui.dp(12), 0, 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (a in actions) addView(a)
+    }
+
+    /** Звичайний екран: смуга зверху і вміст, що прокручується. */
+    fun screen(title: String, back: Boolean = true, build: LinearLayout.() -> Unit): LinearLayout {
+        val root = ui.vertical()
+        root.addView(topBar(title, back))
+        val content = ui.vertical(16)
+        content.build()
+        root.addView(ui.scroll(content), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        return content
+    }
+}
+
+/** Замок на вхід у програму: код із 4–6 цифр або відбиток пальця. Від початку вимкнений. */
+class AppLock(private val app: LastivkaApp) {
+    @Volatile var locked = false
+    private var backgroundAt = 0L
+
+    private fun m() = app.messenger
+    val enabled: Boolean get() = app.vault.get("pickle_key") != null && m().settingBool("lock_on", false) && m().store.get("lock_pin") != null
+    val useFingerprint: Boolean get() = enabled && m().settingBool("lock_bio", false)
+
+    fun wentBackground() { backgroundAt = System.currentTimeMillis() }
+
+    fun shouldLockOnReturn(): Boolean {
+        if (!enabled) return false
+        if (locked) return true
+        if (backgroundAt == 0L) return true // програму щойно запущено
+        val delayMin = m().setting("lock_delay", "0").toLong()
+        return System.currentTimeMillis() - backgroundAt >= delayMin * 60_000
+    }
+
+    private fun hash(pin: String, salt: ByteArray): String {
+        val f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val k = f.generateSecret(PBEKeySpec(pin.toCharArray(), salt, 30_000, 256)).encoded
+        return android.util.Base64.encodeToString(salt + k, android.util.Base64.NO_WRAP)
+    }
+
+    fun setPin(pin: String) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        m().store.put("lock_pin", hash(pin, salt))
+        m().setSetting("lock_on", true)
+    }
+
+    fun check(pin: String): Boolean {
+        val stored = m().store.get("lock_pin") ?: return false
+        val raw = android.util.Base64.decode(stored, android.util.Base64.NO_WRAP)
+        val salt = raw.copyOfRange(0, 16)
+        val ok = hash(pin, salt) == stored
+        if (ok) locked = false
+        return ok
+    }
+
+    fun disable() {
+        m().store.put("lock_pin", null)
+        m().setSetting("lock_on", false)
+        locked = false
+    }
+
+    fun unlock() { locked = false }
+}

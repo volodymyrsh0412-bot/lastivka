@@ -1,0 +1,127 @@
+package ua.lastivka.app
+
+import android.app.Activity
+import android.app.Application
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
+import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import ua.lastivka.core.Event
+import ua.lastivka.core.Messenger
+import ua.lastivka.core.net.Api
+import java.io.File
+import java.util.concurrent.Executors
+
+/** Програма: одне ядро на весь час роботи, зв'язок, коли програма відкрита. */
+class LastivkaApp : Application() {
+    lateinit var vault: Vault
+    private var _messenger: Messenger? = null
+    val pool = Executors.newFixedThreadPool(4)
+    val main = Handler(Looper.getMainLooper())
+    var started = 0
+        private set
+    /** Відкритий зараз чат: у ньому нові повідомлення озвучуються, а не приходять сповіщенням. */
+    @Volatile var openChat: String? = null
+    lateinit var lock: AppLock
+    lateinit var notifier: Notifier
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        vault = Vault(this)
+        lock = AppLock(this)
+        notifier = Notifier(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { if (started++ == 0) onForeground() }
+            override fun onActivityStopped(a: Activity) { if (--started == 0) onBackground() }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
+        scheduleSync(this)
+    }
+
+    val messenger: Messenger
+        @Synchronized get() {
+            _messenger?.let { return it }
+            val dbKey = vault.getOrCreate("db_key")
+            val pickleKey = vault.getOrCreate("pickle_key")
+            val m = Messenger(SqlStore(this, dbKey), Api(BuildInfo.SERVER), pickleKey, File(filesDir, "lastivka"))
+            m.addListener { e -> onEvent(e) }
+            m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
+            _messenger = m
+            return m
+        }
+
+    val messengerReady: Boolean get() = vault.get("pickle_key") != null
+
+    /** Після відновлення копії: ключ сесій із копії. */
+    @Synchronized fun adoptPickleKey(key: ByteArray) {
+        vault.set("pickle_key", key)
+        _messenger?.disconnect()
+        _messenger = null
+    }
+
+    @Synchronized fun resetAll() {
+        _messenger?.disconnect()
+        _messenger?.wipeLocal()
+        vault.remove("pickle_key")
+        _messenger = null
+    }
+
+    private fun onEvent(e: Event) {
+        when (e) {
+            is Event.Incoming -> if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+            is Event.LoginAlert -> notifier.loginAlert(e.deviceName)
+            is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
+            is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
+            is Event.DeviceReplaced -> notifier.simple(7, getString(R.string.replaced_title), getString(R.string.replaced_text))
+            else -> {}
+        }
+    }
+
+    private var retry = 2000L
+    private val reconnect = Runnable { connect() }
+
+    private fun onForeground() {
+        if (lock.shouldLockOnReturn()) lock.locked = true
+        connect()
+    }
+
+    private fun onBackground() {
+        lock.wentBackground()
+        main.postDelayed({ if (started == 0) _messenger?.disconnect() }, 30_000)
+    }
+
+    fun connect() {
+        val m = _messenger ?: if (vault.get("pickle_key") != null) messenger else return
+        if (!m.isRegistered || m.replaced) return
+        main.removeCallbacks(reconnect)
+        m.connect { bg { m.sync() } }
+        bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
+    }
+
+    fun bg(block: () -> Unit) { pool.execute { try { block() } catch (e: Exception) { /* мережа або сервер недоступні */ } } }
+
+    companion object {
+        lateinit var instance: LastivkaApp
+
+        /** Раз на 15 хвилин телефон перевіряє нові повідомлення, навіть коли програма закрита. */
+        fun scheduleSync(ctx: Context) {
+            val js = ctx.getSystemService(JobScheduler::class.java)!!
+            if (js.getPendingJob(1) != null) return
+            js.schedule(JobInfo.Builder(1, ComponentName(ctx, SyncJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(15 * 60 * 1000L)
+                .setPersisted(true)
+                .build())
+        }
+    }
+}
+
+val Context.app: LastivkaApp get() = applicationContext as LastivkaApp

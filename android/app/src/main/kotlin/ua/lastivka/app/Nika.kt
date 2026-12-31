@@ -1,0 +1,122 @@
+package ua.lastivka.app
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import java.security.MessageDigest
+
+/**
+ * Зв'язок із Нікою. Ніка й Ластівка — дві окремі програми; код однієї не переноситься в іншу.
+ *
+ * Ніка під'єднується до служби NikaService і надсилає команди (Message з Bundle "command").
+ * Ластівка приймає їх лише від справжньої Ніки: перевіряє, хто надіслав (sendingUid),
+ * і відбиток ключа підпису цієї програми. Назви команд — у docs/nika.md (їх погоджує власник).
+ */
+object Nika {
+    val PACKAGES = listOf("ua.nika.app", "ua.nika.smartkey", "ua.nika.smartkey.lite", "ua.nika.smartkey.classic")
+
+    /** Відбитки ключа підпису Ніки (SHA-256). Задаються в android/gradle.properties: lastivka.nikaCert. */
+    private val TRUSTED = BuildInfo.NIKA_CERT.split(',').map { it.trim().replace(":", "").lowercase() }.filter { it.isNotEmpty() }
+
+    fun installed(ctx: Context) = PACKAGES.any { try { ctx.packageManager.getPackageInfo(it, 0); true } catch (e: Exception) { false } }
+
+    private fun certOf(ctx: Context, pkg: String): List<String> = try {
+        @Suppress("DEPRECATION")
+        val sigs = if (android.os.Build.VERSION.SDK_INT >= 28)
+            ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners?.toList() ?: emptyList()
+        else ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures?.toList() ?: emptyList()
+        sigs.map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) } }
+    } catch (e: Exception) { emptyList() }
+
+    /**
+     * Чи справжня це Ніка. Якщо відбиток ще не задано, перший раз запам'ятовується підпис
+     * встановленої Ніки, а далі команди з іншим підписом не приймаються.
+     */
+    fun trusted(ctx: Context, uid: Int): Boolean {
+        val pkgs = ctx.packageManager.getPackagesForUid(uid) ?: return false
+        val pkg = pkgs.firstOrNull { it in PACKAGES } ?: return false
+        val certs = certOf(ctx, pkg)
+        if (certs.isEmpty()) return false
+        if (TRUSTED.isNotEmpty()) return certs.any { it in TRUSTED }
+        val prefs = ctx.getSharedPreferences("nika", 0)
+        val pinned = prefs.getString("cert_$pkg", null)
+        if (pinned == null) { prefs.edit().putString("cert_$pkg", certs.first()).apply(); return true }
+        return pinned in certs
+    }
+
+    private val subscribers = ArrayList<Messenger>()
+
+    fun subscribe(m: Messenger) { synchronized(subscribers) { if (subscribers.none { it.binder == m.binder }) subscribers.add(m) } }
+
+    /** Подія для Ніки: запис почався/закінчився, нове повідомлення. */
+    fun event(ctx: Context, name: String, value: Any?) {
+        val b = android.os.Bundle().apply {
+            putString("event", name)
+            when (value) { is Boolean -> putBoolean("value", value); is String -> putString("value", value); null -> {} else -> putString("value", value.toString()) }
+        }
+        synchronized(subscribers) {
+            val dead = ArrayList<Messenger>()
+            for (s in subscribers) try { s.send(Message.obtain().apply { what = 2; data = b }) } catch (e: Exception) { dead.add(s) }
+            subscribers.removeAll(dead)
+        }
+        for (pkg in PACKAGES) ctx.sendBroadcast(Intent("ua.lastivka.EVENT").setPackage(pkg).putExtras(b))
+    }
+}
+
+/** Служба для команд Ніки. */
+class NikaService : Service() {
+    private val handler = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            val ctx = this@NikaService
+            if (!ctx.app.messengerReady || !ctx.app.messenger.settingBool("nika_commands", true)) return
+            if (!Nika.trusted(ctx, msg.sendingUid)) return
+            val cmd = msg.data?.getString("command") ?: return
+            val reply = msg.replyTo
+            fun answer(ok: Boolean, text: String = "") {
+                try { reply?.send(Message.obtain().apply { what = 1; data = android.os.Bundle().apply { putString("command", cmd); putBoolean("ok", ok); putString("text", text) } }) } catch (e: Exception) { }
+            }
+            when (cmd) {
+                "subscribe" -> { reply?.let { Nika.subscribe(it) }; answer(true) }
+                "open_chats" -> { startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); answer(true) }
+                "open_chat" -> {
+                    val id = msg.data.getString("chat") ?: ctx.app.messenger.chatList().firstOrNull()?.id
+                    if (id != null) startActivity(Intent(ctx, ChatActivity::class.java).putExtra("chat", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    answer(id != null)
+                }
+                "play_last_voice", "record_start", "record_send", "record_cancel" -> {
+                    startActivity(Intent(ctx, NikaActionActivity::class.java).putExtra("command", cmd).putExtra("chat", msg.data.getString("chat")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    answer(true)
+                }
+                "last_message" -> {
+                    val m = ctx.app.messenger
+                    val chat = m.chatList().firstOrNull()
+                    answer(chat != null, if (chat == null) "" else "${chat.title}: ${chat.lastText}")
+                }
+                else -> answer(false, "unknown")
+            }
+        }
+    }
+    private val messenger = Messenger(handler)
+    override fun onBind(intent: Intent?): IBinder = messenger.binder
+}
+
+/**
+ * Прозорий екран для команд Ніки, яким потрібен мікрофон або програвач.
+ * Відкриває потрібний чат і виконує дію, як людина натиснула б кнопку.
+ */
+class NikaActionActivity : BaseActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        val m = app.messenger
+        val chat = intent.getStringExtra("chat") ?: m.chatList().firstOrNull()?.id
+        if (chat == null) { finish(); return }
+        startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", chat).putExtra("nika", intent.getStringExtra("command")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+}

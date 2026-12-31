@@ -4,7 +4,7 @@
 # Якщо немає, бере clang+lld і заглушки з tools/android-sysroot.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${1:-$ROOT/android/app/jniLibs}
+OUT=$(mkdir -p "${1:-$ROOT/android/app/jniLibs}" && cd "${1:-$ROOT/android/app/jniLibs}" && pwd)
 API=26
 cd "$ROOT/crypto"
 for pair in arm64:aarch64-linux-android:arm64-v8a:aarch64-linux-android arm:armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi x86_64:x86_64-linux-android:x86_64:x86_64-linux-android; do

@@ -1,0 +1,218 @@
+// Збірка APK без Android Studio і без Google Maven.
+// Інструменти: aapt2 (ресурси), dx (байткод Android), zipalign, apksigner.
+// Бібліотеки Android беруться з Maven Central (org.robolectric:android-all),
+// ресурси системи — з framework-res.apk (пакет android-framework-res у Ubuntu).
+// Так само збирається на GitHub Actions (див. .github/workflows/build.yml).
+
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+plugins { kotlin("jvm") }
+
+val buildNumber = (findProperty("lastivka.build") as String).toInt()
+val serverUrl = findProperty("lastivka.server") as String
+val googleApiKey = (findProperty("lastivka.googleApiKey") as String?) ?: ""
+val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
+val frameworkRes = (findProperty("lastivka.frameworkRes") as String?) ?: "/usr/share/android-framework-res/framework-res.apk"
+fun tool(name: String, def: String) = (findProperty("lastivka.$name") as String?) ?: def
+
+val androidPlatform by configurations.creating
+dependencies {
+    androidPlatform("org.robolectric:android-all:15-robolectric-12650502")
+    compileOnly(files(androidPlatform))
+    implementation(project(":core"))
+}
+
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8); freeCompilerArgs.addAll("-Xlambdas=class", "-Xsam-conversions=class", "-Xstring-concat=inline") } }
+java { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }
+
+val gen = layout.buildDirectory.dir("generated/lastivka")
+val work = layout.buildDirectory.dir("lastivka")
+
+val buildInfo by tasks.registering {
+    val out = gen.map { it.dir("info") }
+    inputs.property("build", buildNumber); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert)
+    outputs.dir(out)
+    doLast {
+        val f = out.get().file("ua/lastivka/app/BuildInfo.kt").asFile
+        f.parentFile.mkdirs()
+        f.writeText("""
+            package ua.lastivka.app
+            /** Створено під час збірки. Адреса сервера задається лише в android/gradle.properties. */
+            object BuildInfo {
+                const val BUILD = $buildNumber
+                const val SERVER = "$serverUrl"
+                const val GOOGLE_API_KEY = "$googleApiKey"
+                const val NIKA_CERT = "$nikaCert"
+            }
+        """.trimIndent())
+    }
+}
+
+val compileRes by tasks.registering(Exec::class) {
+    val res = file("src/main/res")
+    val out = work.map { it.file("res.zip") }
+    inputs.dir(res); outputs.file(out)
+    doFirst { out.get().asFile.parentFile.mkdirs() }
+    commandLine(tool("aapt2", "aapt2"), "compile", "--dir", res.absolutePath, "-o", out.get().asFile.absolutePath)
+}
+
+/** Манифест з адресою сервера (для посилань-запрошень https://сервер/i#...). */
+val manifestFile by tasks.registering {
+    val src = file("src/main/AndroidManifest.xml")
+    val out = work.map { it.file("AndroidManifest.xml") }
+    inputs.file(src); inputs.property("server", serverUrl); outputs.file(out)
+    doLast {
+        val host = serverUrl.substringAfter("://").substringBefore("/").substringBefore(":")
+        out.get().asFile.parentFile.mkdirs()
+        out.get().asFile.writeText(src.readText().replace("\${SERVER_HOST}", host))
+    }
+}
+
+val linkRes by tasks.registering(Exec::class) {
+    dependsOn(compileRes, manifestFile)
+    val manifest = work.get().file("AndroidManifest.xml").asFile
+    val resZip = work.map { it.file("res.zip") }
+    val baseApk = work.map { it.file("base.apk") }
+    val rDir = gen.map { it.dir("r") }
+    inputs.file(manifest); inputs.file(resZip); inputs.property("build", buildNumber)
+    outputs.file(baseApk); outputs.dir(rDir)
+    doFirst { rDir.get().asFile.mkdirs() }
+    commandLine(tool("aapt2", "aapt2"), "link", "-I", frameworkRes, "--manifest", manifest.absolutePath,
+        "--min-sdk-version", "26", "--target-sdk-version", "35",
+        "--version-code", buildNumber.toString(), "--version-name", buildNumber.toString(),
+        "--auto-add-overlay", "--no-version-vectors",
+        "-o", baseApk.get().asFile.absolutePath, "--java", rDir.get().asFile.absolutePath, resZip.get().asFile.absolutePath)
+}
+
+sourceSets["main"].java.srcDir(gen.map { it.dir("r") })
+sourceSets["main"].kotlin.srcDir(gen.map { it.dir("info") })
+tasks.named("compileKotlin") { dependsOn(linkRes, buildInfo) }
+tasks.named("compileJava") { dependsOn(linkRes) }
+
+/** Бібліотеки для dx: без module-info і META-INF/versions, яких dx не розуміє. */
+val dexInputs by tasks.registering {
+    dependsOn("classes", ":core:jar")
+    val out = work.map { it.dir("dexin") }
+    inputs.files(configurations.runtimeClasspath)
+    outputs.dir(out)
+    doLast {
+        val dir = out.get().asFile
+        dir.deleteRecursively(); dir.mkdirs()
+        val jars = configurations.runtimeClasspath.get().files.filter { it.name.endsWith(".jar") && !it.name.startsWith("json-") }
+        for ((i, jar) in jars.withIndex()) {
+            val target = File(dir, "lib$i.jar")
+            ZipFile(jar).use { zin ->
+                ZipOutputStream(target.outputStream()).use { zout ->
+                    for (e in zin.entries()) {
+                        if (e.isDirectory || !e.name.endsWith(".class") || e.name.startsWith("META-INF/") || e.name.endsWith("module-info.class")) continue
+                        zout.putNextEntry(ZipEntry(e.name)); zin.getInputStream(e).use { it.copyTo(zout) }; zout.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+
+val dex by tasks.registering(Exec::class) {
+    dependsOn(dexInputs, "classes")
+    val out = work.map { it.dir("dex") }
+    val classesDirs = sourceSets["main"].output.classesDirs
+    inputs.files(classesDirs); inputs.dir(work.map { it.dir("dexin") })
+    outputs.dir(out)
+    doFirst { out.get().asFile.deleteRecursively(); out.get().asFile.mkdirs() }
+    val args = mutableListOf(tool("dx", "dalvik-exchange"), "--dex", "--multi-dex", "--min-sdk-version=26", "--output=${out.get().asFile.absolutePath}")
+    argumentProviders.add(CommandLineArgumentProvider {
+        classesDirs.files.filter { it.exists() }.map { it.absolutePath } + (work.get().dir("dexin").asFile.listFiles()?.map { it.absolutePath }?.sorted() ?: emptyList())
+    })
+    commandLine(args)
+}
+
+/**
+ * Ресурси системи тут від Android 13, у яких ще немає типу служби remoteMessaging (Android 14).
+ * Тому в маніфесті пишемо dataSync (1) і тут міняємо число на remoteMessaging (0x200)
+ * у вже скомпільованому маніфесті.
+ */
+fun patchServiceType(bin: ByteArray): ByteArray {
+    val b = ByteBuffer.wrap(bin).order(ByteOrder.LITTLE_ENDIAN)
+    var pos = 8
+    var attrIndex = -1
+    var patched = 0
+    while (pos < bin.size) {
+        val type = b.getShort(pos).toInt() and 0xffff
+        val header = b.getShort(pos + 2).toInt() and 0xffff
+        val size = b.getInt(pos + 4)
+        if (type == 0x0180) { // карта ресурсів
+            val n = (size - header) / 4
+            for (i in 0 until n) if (b.getInt(pos + header + i * 4) == 0x01010599) attrIndex = i
+        }
+        if (type == 0x0102 && attrIndex >= 0) { // початок елемента
+            val ext = pos + header
+            val attrStart = b.getShort(ext + 8).toInt() and 0xffff
+            val attrSize = b.getShort(ext + 10).toInt() and 0xffff
+            val count = b.getShort(ext + 12).toInt() and 0xffff
+            for (i in 0 until count) {
+                val a = ext + attrStart + i * attrSize
+                if (b.getInt(a + 4) == attrIndex && b.getInt(a + 16) == 1) { b.putInt(a + 16, 0x200); patched++ }
+            }
+        }
+        if (size <= 0) break
+        pos += size
+    }
+    require(patched == 1) { "foregroundServiceType not patched ($patched)" }
+    return bin
+}
+
+/** Складає APK: ресурси, код, бібліотека шифрування для трьох видів процесорів. */
+val packageApk by tasks.registering {
+    dependsOn(linkRes, dex)
+    val unsigned = work.map { it.file("unsigned.apk") }
+    val jni = file("jniLibs")
+    inputs.files(work.map { it.file("base.apk") }, work.map { it.dir("dex") }); inputs.dir(jni).optional()
+    outputs.file(unsigned)
+    doLast {
+        val stored = setOf("resources.arsc")
+        ZipOutputStream(unsigned.get().asFile.outputStream()).use { zout ->
+            fun add(name: String, bytes: ByteArray, store: Boolean) {
+                val e = ZipEntry(name)
+                if (store) { e.method = ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = bytes.size.toLong(); e.crc = CRC32().also { it.update(bytes) }.value }
+                zout.putNextEntry(e); zout.write(bytes); zout.closeEntry()
+            }
+            ZipFile(work.get().file("base.apk").asFile).use { z -> for (e in z.entries()) if (!e.isDirectory) {
+                var bytes = z.getInputStream(e).readBytes()
+                if (e.name == "AndroidManifest.xml") bytes = patchServiceType(bytes)
+                add(e.name, bytes, e.name in stored || e.name.endsWith(".png"))
+            } }
+            work.get().dir("dex").asFile.listFiles()!!.sortedBy { it.name }.forEach { add(it.name, it.readBytes(), false) }
+            if (jni.exists()) jni.walkTopDown().filter { it.isFile && it.name.endsWith(".so") }.forEach { add("lib/" + it.relativeTo(jni).invariantSeparatorsPath, it.readBytes(), true) }
+        }
+    }
+}
+
+val apk by tasks.registering {
+    dependsOn(packageApk)
+    group = "lastivka"
+    description = "Збирає lastivka-N.apk"
+    val outFile = rootProject.layout.projectDirectory.file("../build/lastivka-$buildNumber.apk")
+    outputs.file(outFile)
+    doLast {
+        val aligned = work.get().file("aligned.apk").asFile
+        aligned.delete()
+        project.exec { commandLine(tool("zipalign", "zipalign"), "-p", "-f", "4", work.get().file("unsigned.apk").asFile.absolutePath, aligned.absolutePath) }
+        val ks = (findProperty("lastivka.keystore") as String?) ?: System.getenv("LASTIVKA_KEYSTORE") ?: "${System.getProperty("user.home")}/.lastivka/test-key.jks"
+        val pass = System.getenv("LASTIVKA_KEYSTORE_PASS") ?: "lastivka-test"
+        if (!File(ks).exists()) {
+            File(ks).parentFile.mkdirs()
+            project.exec { commandLine("keytool", "-genkeypair", "-keystore", ks, "-storepass", pass, "-keypass", pass, "-alias", "lastivka", "-keyalg", "RSA", "-keysize", "3072", "-validity", "10000", "-dname", "CN=Lastivka test") }
+        }
+        val out = outFile.asFile
+        out.parentFile.mkdirs()
+        project.exec { commandLine(tool("apksigner", "apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:$pass", "--ks-key-alias", "lastivka", "--min-sdk-version", "26", "--out", out.absolutePath, aligned.absolutePath) }
+        println("APK: ${out.absolutePath}")
+    }
+}

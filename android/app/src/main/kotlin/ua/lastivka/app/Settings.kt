@@ -1,0 +1,279 @@
+package ua.lastivka.app
+
+import android.app.AlertDialog
+import android.app.ProgressDialog
+import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import org.json.JSONObject
+
+/** Список розділів налаштувань (вкладка «Налаштування»). */
+object SettingsMenu {
+    val sections = listOf(
+        Triple(R.string.set_profile, R.string.set_profile_sub, R.drawable.ic_person),
+        Triple(R.string.set_notifications, R.string.set_notifications_sub, R.drawable.ic_sms),
+        Triple(R.string.set_privacy, R.string.set_privacy_sub, R.drawable.ic_lock),
+        Triple(R.string.set_chats, R.string.set_chats_sub, R.drawable.ic_chat),
+        Triple(R.string.set_voice, R.string.set_voice_sub, R.drawable.ic_mic),
+        Triple(R.string.set_storage, R.string.set_storage_sub, R.drawable.ic_backup),
+        Triple(R.string.set_account, R.string.set_account_sub, R.drawable.ic_vpn_key),
+        Triple(R.string.set_nika, R.string.set_nika_sub, R.drawable.ic_visibility),
+        Triple(R.string.set_language, R.string.set_language_sub, R.drawable.ic_info),
+        Triple(R.string.set_help, R.string.set_help_sub, R.drawable.ic_help),
+    )
+
+    fun build(a: BaseActivity): View {
+        val col = a.ui.vertical()
+        col.addView(a.ui.vertical(16).apply {
+            addView(a.ui.title(a.m.myName, 22))
+            addView(a.ui.text("@" + a.m.handle, 16, a.p.text2))
+        })
+        for ((i, s) in sections.withIndex()) {
+            if (i == 7 && !Nika.installed(a)) continue
+            col.addView(a.ui.row(a.getString(s.first), a.getString(s.second), s.third) {
+                a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", i))
+            })
+            col.addView(a.ui.divider())
+        }
+        return a.ui.scroll(col)
+    }
+}
+
+/** Один розділ налаштувань. */
+class SettingsActivity : BaseActivity() {
+    private var section = 0
+    private lateinit var body: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        section = intent.getIntExtra("section", 0)
+        body = screen(getString(SettingsMenu.sections[section].first)) {}
+    }
+
+    override fun onResume() { super.onResume(); build() }
+
+    private fun build() {
+        body.removeAllViews()
+        when (section) {
+            0 -> profile(); 1 -> notifications(); 2 -> privacy(); 3 -> chats(); 4 -> voice()
+            5 -> startActivity(Intent(this, BackupActivity::class.java)).also { finish() }
+            6 -> account(); 7 -> nika(); 8 -> language(); 9 -> help()
+        }
+    }
+
+    private fun check(key: String, def: Boolean, title: Int, after: (Boolean) -> Unit = {}) =
+        body.addView(ui.check(getString(title), m.settingBool(key, def)) { m.setSetting(key, it); after(it) })
+
+    private fun radio(title: Int, key: String, def: String, options: List<Pair<String, Int>>, server: Boolean = false) {
+        body.addView(ui.text(getString(title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
+        val g = RadioGroup(this)
+        val current = if (server) m.serverSettings().optString(key, def) else m.setting(key, def)
+        for ((value, label) in options) {
+            g.addView(RadioButton(this).apply {
+                text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId()
+                isChecked = value == current
+                setOnClickListener {
+                    if (server) task({ m.updateProfile(JSONObject().put(key, value)) }, { }) else m.setSetting(key, value)
+                    if (key == "theme") recreate()
+                }
+            })
+        }
+        body.addView(g)
+    }
+
+    // 1. Мій профіль
+    private fun profile() {
+        val name = ui.input(getString(R.string.name_field)).apply { setText(m.myName); contentDescription = getString(R.string.name_field) }
+        val about = ui.input(getString(R.string.about_field), multiline = true).apply { setText(m.serverSettings().optString("about")); contentDescription = getString(R.string.about_field) }
+        val handle = ui.input(getString(R.string.handle_field)).apply { setText(m.handle); contentDescription = getString(R.string.handle_field) }
+        body.addView(name); body.addView(ui.space(8)); body.addView(about); body.addView(ui.space(8))
+        body.addView(ui.text(getString(R.string.handle_explain), 15, p.text2)); body.addView(handle)
+        body.addView(ui.button(getString(R.string.save)) {
+            task({ m.updateProfile(JSONObject().put("name", name.text.toString().trim()).put("about", about.text.toString()).put("handle", handle.text.toString().trim().lowercase())) }, { toast(getString(R.string.saved)) })
+        })
+        body.addView(ui.space(12))
+        body.addView(ui.text(getString(R.string.photo_later), 15, p.text2))
+        body.addView(ui.title(getString(R.string.my_link), 20))
+        body.addView(ui.text(getString(R.string.my_link_explain), 15, p.text2))
+        body.addView(ui.button(getString(R.string.invite), primary = false) { Invite.show(this) })
+    }
+
+    // 2. Сповіщення
+    private fun notifications() {
+        check("notif_sound", true, R.string.notif_sound)
+        check("notif_vibrate", true, R.string.notif_vibrate)
+        radio(R.string.notif_show, "notif_show", "text", listOf("text" to R.string.notif_show_text, "name" to R.string.notif_show_name, "none" to R.string.notif_show_none))
+        check("quiet_on", false, R.string.quiet_hours) { build() }
+        if (m.settingBool("quiet_on", false)) {
+            fun fmt(v: Int) = "%02d:%02d".format(v / 60, v % 60)
+            val from = m.setting("quiet_from", "1320").toInt(); val to = m.setting("quiet_to", "420").toInt()
+            body.addView(ui.flatButton(getString(R.string.quiet_from, fmt(from))) {
+                TimePickerDialog(this, { _, h, mi -> m.setSetting("quiet_from", (h * 60 + mi).toString()); build() }, from / 60, from % 60, true).show()
+            })
+            body.addView(ui.flatButton(getString(R.string.quiet_to, fmt(to))) {
+                TimePickerDialog(this, { _, h, mi -> m.setSetting("quiet_to", (h * 60 + mi).toString()); build() }, to / 60, to % 60, true).show()
+            })
+        }
+        body.addView(ui.space(12))
+        check("always_connected", false, R.string.always_connected) { ConnectionService.update(this) }
+        body.addView(ui.text(getString(R.string.always_connected_explain), 15, p.text2))
+        body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
+            startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+        })
+    }
+
+    // 3. Приватність
+    private fun privacy() {
+        radio(R.string.who_sees_online, "show_online", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only, "nobody" to R.string.nobody), server = true)
+        radio(R.string.who_can_write, "who_can_write", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only), server = true)
+        check("read_receipts", true, R.string.read_receipts)
+        body.addView(ui.check(getString(R.string.searchable), m.serverSettings().optBoolean("searchable")) { v -> task({ m.updateProfile(JSONObject().put("searchable", v)) }, {}) })
+        body.addView(ui.space(8))
+        val blocked = m.store.contacts().filter { it.state == "blocked" }
+        body.addView(ui.row(getString(R.string.blocked_list), getString(R.string.blocked_count, blocked.size)) {
+            if (blocked.isEmpty()) return@row
+            choose(getString(R.string.unblock_q), blocked.map { it.name.ifEmpty { it.id } }) { i -> task({ m.block(blocked[i].id, false) }, { build() }) }
+        })
+        body.addView(ui.row(getString(R.string.app_lock), getString(if (app.lock.enabled) R.string.on else R.string.off)) { startActivity(Intent(this, LockSettingsActivity::class.java)) })
+    }
+
+    // 4. Чати
+    private fun chats() {
+        body.addView(ui.slider(getString(R.string.text_size), 14, m.setting("text_size", "4").toInt(), { (14 + it * 2).toString() }) { m.setSetting("text_size", it.toString()) })
+        radio(R.string.theme, "theme", "system", listOf("system" to R.string.theme_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark))
+        check("pattern", true, R.string.chat_pattern)
+        check("enter_sends", false, R.string.enter_sends)
+    }
+
+    // 5. Голосові
+    private fun voice() {
+        body.addView(ui.slider(getString(R.string.voice_speed), 30, m.setting("voice_speed", "10").toInt(), { "${50 + it * 5} %" }) { m.setSetting("voice_speed", it.toString()) })
+        body.addView(ui.slider(getString(R.string.voice_volume), 20, m.setting("voice_volume", "20").toInt(), { "${it * 5} %" }) { m.setSetting("voice_volume", it.toString()) })
+        check("voice_autoplay", true, R.string.voice_autoplay)
+        check("voice_earpiece", false, R.string.voice_earpiece)
+        body.addView(ui.text(getString(R.string.voice_size_info), 15, p.text2))
+    }
+
+    // 7. Акаунт
+    private fun account() {
+        val google = GoogleAuth.connected(this)
+        body.addView(ui.row(getString(R.string.google_connect), if (google) getString(R.string.google_connected, getSharedPreferences("google", 0).getString("email", "")) else getString(R.string.google_not_connected)) {
+            if (google) confirm(getString(R.string.google_connect), getString(R.string.google_disconnect_q), getString(R.string.disconnect)) { GoogleAuth.disconnect(this); build() }
+            else GoogleAuth.start(this, "link")
+        })
+        body.addView(ui.row(getString(R.string.master_password), getString(if (m.hasMasterPassword) R.string.password_is_set else R.string.password_not_set)) { startActivity(Intent(this, PasswordActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.my_devices), getString(R.string.my_devices_sub)) { startActivity(Intent(this, DevicesActivity::class.java)) })
+        body.addView(ui.space(24))
+        body.addView(ui.button(getString(R.string.delete_account), primary = false) {
+            confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
+                @Suppress("DEPRECATION")
+                val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
+                task({ m.deleteAccount(); app.resetAll() }, { pd.dismiss(); startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) }, { pd.dismiss(); showError(it) })
+            }
+        })
+    }
+
+    // 8. Ніка
+    private fun nika() {
+        check("nika_read_aloud", true, R.string.nika_read_aloud)
+        check("nika_commands", true, R.string.nika_commands)
+        body.addView(ui.text(getString(R.string.nika_explain), 15, p.text2))
+    }
+
+    // 9. Мова
+    private fun language() {
+        body.addView(RadioGroup(this).apply { addView(RadioButton(context).apply { text = getString(R.string.lang_uk); isChecked = true; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48) }) })
+        body.addView(ui.text(getString(R.string.lang_more_later), 15, p.text2))
+    }
+
+    // 10. Допомога
+    private fun help() {
+        body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
+        body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
+            val text = getString(R.string.about_build, BuildInfo.BUILD) + "\nAndroid ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}"
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))
+        })
+        body.addView(ui.row(getString(R.string.privacy_policy), "") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildInfo.SERVER + "/privacy"))) })
+        body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) {
+            info(getString(R.string.about), getString(R.string.about_text, BuildInfo.BUILD))
+        })
+    }
+}
+
+/** Замок на вхід: код, відбиток пальця, коли замикати. */
+class LockSettingsActivity : BaseActivity() {
+    private lateinit var body: LinearLayout
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); body = screen(getString(R.string.app_lock)) {} }
+    override fun onResume() { super.onResume(); build() }
+
+    private fun build() {
+        body.removeAllViews()
+        body.addView(ui.text(getString(R.string.lock_explain)))
+        if (!app.lock.enabled) {
+            body.addView(ui.button(getString(R.string.lock_turn_on)) { askPin { pin -> app.lock.setPin(pin); app.lock.unlock(); build() } })
+            return
+        }
+        body.addView(ui.check(getString(R.string.lock_fingerprint), m.settingBool("lock_bio", false)) { m.setSetting("lock_bio", it) })
+        body.addView(ui.text(getString(R.string.lock_when), 18))
+        val g = RadioGroup(this)
+        for ((v, label) in listOf("0" to R.string.lock_now, "1" to R.string.lock_1min, "5" to R.string.lock_5min, "60" to R.string.lock_1h)) {
+            g.addView(RadioButton(this).apply { text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId(); isChecked = m.setting("lock_delay", "0") == v; setOnClickListener { m.setSetting("lock_delay", v) } })
+        }
+        body.addView(g)
+        body.addView(ui.check(getString(R.string.lock_show_name), m.settingBool("lock_show_name", false)) { m.setSetting("lock_show_name", it) })
+        body.addView(ui.button(getString(R.string.lock_change_pin), primary = false) { askPin { pin -> app.lock.setPin(pin); build() } })
+        body.addView(ui.space(8))
+        body.addView(ui.flatButton(getString(R.string.lock_turn_off), p.danger) { app.lock.disable(); build() })
+    }
+
+    private fun askPin(done: (String) -> Unit) {
+        val box = ui.vertical(20)
+        val e = ui.password(getString(R.string.pin_field)).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD; contentDescription = getString(R.string.pin_field) }
+        box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e)
+        AlertDialog.Builder(this).setTitle(R.string.pin_new).setView(box).setPositiveButton(R.string.save) { _, _ ->
+            val pin = e.text.toString()
+            if (pin.length in 4..6 && pin.all { it.isDigit() }) done(pin) else toast(getString(R.string.pin_bad))
+        }.setNegativeButton(R.string.cancel, null).show()
+    }
+}
+
+/** Мої пристрої і відповідь на «Хтось заходить у ваш акаунт. Це ви?». */
+class DevicesActivity : BaseActivity() {
+    private lateinit var body: LinearLayout
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); body = screen(getString(R.string.my_devices)) {} }
+    override fun onResume() { super.onResume(); load() }
+
+    private fun load() {
+        task({ try { m.devices() } catch (e: ua.lastivka.core.net.ApiException) { if (e.code == "device_replaced") m.api.get("/v1/devices/pending") else throw e } }, { r ->
+            body.removeAllViews()
+            val pending = r.optJSONObject("pending")
+            if (pending != null) {
+                body.addView(ui.title(getString(R.string.login_alert_title), 20))
+                body.addView(ui.text(getString(R.string.login_alert_text, pending.optString("name"))))
+                body.addView(ui.button(getString(R.string.login_alert_yes)) { task({ m.answerLogin(true) }, { load() }) })
+                body.addView(ui.space(8))
+                body.addView(ui.button(getString(R.string.login_alert_no), primary = false) { task({ m.answerLogin(false) }, { toast(getString(R.string.login_blocked)); load() }) })
+            }
+            val list = r.optJSONArray("devices") ?: return@task
+            body.addView(ui.title(getString(R.string.devices_list), 20))
+            for (i in 0 until list.length()) {
+                val d = list.getJSONObject(i)
+                val current = d.optString("device_id") == r.optString("current")
+                val role = if (d.optString("role") == "active") getString(R.string.device_active) else getString(R.string.device_old)
+                body.addView(ui.text("${d.optString("name")}, $role" + if (current) ", " + getString(R.string.this_device) else "", 17))
+            }
+        })
+    }
+}
+
+fun BaseActivity.copy(text: String) {
+    getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+    toast(getString(R.string.copied))
+}

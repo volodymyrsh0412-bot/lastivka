@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="blue">#8DB8FF</color>
+    <color name="blue_dark">#5E95F2</color>
+    <color name="yellow">#F5C400</color>
+    <color name="on_yellow">#10233F</color>
+    <color name="bg">#0E1622</color>
+    <color name="surface">#172233</color>
+    <color name="text">#E8F0FB</color>
+    <color name="text2">#B4C2D6</color>
+    <color name="divider">#2A3A52</color>
+    <color name="bubble_me">#1F3A66</color>
+    <color name="bubble_them">#3A3216</color>
+    <color name="danger">#FFB4AB</color>
+    <color name="accent_text">#8DB8FF</color>
+</resources>
