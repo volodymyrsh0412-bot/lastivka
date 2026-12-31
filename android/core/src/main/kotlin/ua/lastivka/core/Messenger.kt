@@ -29,7 +29,7 @@ sealed class Event {
     data class Incoming(val chat: Chat, val message: Message, val senderName: String) : Event()
     data class FriendRequest(val user: String, val name: String) : Event()
     data class FriendAdded(val user: String, val name: String, val via: String) : Event()
-    data class LoginAlert(val deviceName: String) : Event()
+    data class LoginAlert(val deviceName: String, val deviceId: String = "") : Event()
     object DeviceReplaced : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
     data class GroupChanged(val group: String) : Event()
@@ -168,6 +168,7 @@ class Messenger(
             store.put("device_id", r.getString("device_id"))
             store.put("has_password", "1")
             store.put("password_check", verifier)
+            store.put("restricted_until", r.optLong("restricted_until").toString())
             val p = r.optJSONObject("profile")
             if (p != null) { store.put("name", p.optString("name")); store.put("handle", p.optString("handle")) }
         }
@@ -187,8 +188,13 @@ class Messenger(
         refreshContacts()
     }
 
-    fun devices(): JSONObject = api.get("/v1/devices")
-    fun answerLogin(allow: Boolean): JSONObject = api.post("/v1/devices/answer", JSONObject().put("allow", allow))
+    fun devices(): JSONObject = api.get("/v1/devices").also { store.put("restricted_until", it.optLong("restricted_until").toString()) }
+    /** Відповідь старого телефона «Це ви?» про конкретний новий пристрій. */
+    fun answerLogin(allow: Boolean, deviceId: String = ""): JSONObject = api.post("/v1/devices/answer", JSONObject().put("allow", allow).put("device_id", deviceId))
+    /** Довірений телефон знімає блокування й сповільнення входу. */
+    fun unlockLogin(): JSONObject = api.post("/v1/login/unlock")
+    /** Цей телефон увійшов нещодавно, і старий ще не підтвердив вхід: змінювати акаунт не можна. */
+    val loginUnconfirmed: Boolean get() = (store.get("restricted_until")?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
 
     // ---------------------------------------------------------------- запрошення та друзі
 
@@ -993,7 +999,7 @@ class Messenger(
         socket = api.openSocket({ e ->
             when (e.optString("t")) {
                 "new" -> onWake()
-                "login_alert" -> emit(Event.LoginAlert(e.optString("name")))
+                "login_alert" -> emit(Event.LoginAlert(e.optString("name"), e.optString("device_id")))
             }
             if (!online) { online = true; emit(Event.Connection) }
         }, {

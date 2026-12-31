@@ -73,14 +73,14 @@ class FriendsView(private val a: MainActivity) {
         addView(ui.text(a.getString(R.string.wants_to_add, c.name), 17))
         addView(ui.horizontal().apply {
             addView(ui.button(a.getString(R.string.accept)) { a.task({ a.m.respondFriend(c.id, true) }, { reload() }) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(ui.space(8))
-            addView(ui.button(a.getString(R.string.decline), primary = false) { a.task({ a.m.respondFriend(c.id, false) }, { reload() }) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(View(a), LinearLayout.LayoutParams(ui.dp(16), 1)) // проміжок між кнопками
+            addView(ui.button(a.getString(R.string.decline), quiet = true) { a.task({ a.m.respondFriend(c.id, false) }, { reload() }) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         })
     }
 
     private fun friendRow(c: Contact): View = ui.horizontal().apply {
         setPadding(0, ui.dp(8), 0, ui.dp(8)); minimumHeight = ui.dp(64); background = ui.ripple(null); isClickable = true; isFocusable = true
-        addView(ui.avatar(c.name))
+        addView(ui.avatar(c.name, c.id))
         val col = ui.vertical().apply { setPadding(ui.dp(14), 0, 0, 0) }
         col.addView(ui.text(c.name, 18))
         val sub = mutableListOf<String>()

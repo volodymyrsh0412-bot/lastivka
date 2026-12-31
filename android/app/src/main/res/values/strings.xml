@@ -30,6 +30,19 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="err_not_confirmed">Цей телефон увійшов нещодавно. Писати й читати можна вже зараз. А змінювати пароль, пристрої, ім’я для входу чи видаляти акаунт можна, коли старий телефон відповість «Так». Якщо старий телефон загублено, це стане можливим через добу після входу.</string>
+    <string name="err_not_trusted">Відповідати на це питання може лише телефон, яким ви користувалися раніше.</string>
+    <string name="not_confirmed_note">Вхід ще не підтверджено старим телефоном. Писати й читати можна. Змінювати акаунт можна після «Так» на старому телефоні або через добу.</string>
+    <string name="device_unconfirmed">вхід не підтверджено</string>
+    <string name="login_unlock">Дозволити вхід на новому телефоні</string>
+    <string name="login_unlock_text">Хтось кілька разів увів неправильний пароль, тому вхід сповільнено. Якщо це ви на новому телефоні, натисніть кнопку.</string>
+    <string name="login_unlocked">Вхід знову дозволено</string>
+    <string name="devices_error">Не вдалося завантажити список пристроїв.</string>
+    <string name="try_again">Спробувати ще раз</string>
+    <string name="empty_chat">Тут ще немає повідомлень</string>
+    <string name="instant_title">Отримувати повідомлення одразу?</string>
+    <string name="instant_text">Батарея витрачатиметься трохи більше.</string>
+    <string name="yes">Так</string>
     <string name="login_title">Вхід на новому телефоні</string>
     <string name="login_explain">Напишіть ваше ім’я в Ластівці (його видно в налаштуваннях профілю на старому телефоні) і головний пароль.</string>
     <string name="login_handle">Ім’я в Ластівці</string>
@@ -134,7 +147,7 @@
     <string name="login_alert_text">Новий телефон: %1$s</string>
     <string name="login_alert_yes">Так</string>
     <string name="login_alert_no">Ні, заблокувати</string>
-    <string name="login_blocked">Новий телефон заблоковано на добу. Змініть головний пароль.</string>
+    <string name="login_blocked">Вхід на новому телефоні заблоковано, з тієї адреси не можна входити добу. Змініть головний пароль.</string>
     <string name="kind_voice">голосове</string>
     <string name="kind_photo">фото</string>
     <string name="kind_file">файл</string>
@@ -142,7 +155,7 @@
     <string name="error_title">Не вийшло</string>
     <string name="err_unauthorized">Сервер не впізнав цей телефон. Увійдіть ще раз.</string>
     <string name="err_wrong_password">Неправильний пароль.</string>
-    <string name="err_locked">Забагато спроб. Спробуйте через годину.</string>
+    <string name="err_locked">Забагато неправильних спроб з цього телефона. Спробуйте пізніше або дозвольте вхід на старому телефоні (Налаштування, Акаунт, Мої пристрої).</string>
     <string name="err_no_user">Такого імені в Ластівці немає.</string>
     <string name="err_no_password">Для цього акаунта ще не задано головний пароль, тому увійти на новому телефоні не можна.</string>
     <string name="err_invite_expired">Запрошення вже використане або закінчилося. Попросіть нове.</string>

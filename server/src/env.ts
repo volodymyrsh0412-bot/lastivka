@@ -23,4 +23,6 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   ADMIN_TOKEN?: string;
+  /** "1" лише для автоматичних перевірок на комп'ютері: підміна адреси й часу. У справжньому сервері не задається. */
+  TEST_HOOKS?: string;
 }

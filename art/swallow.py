@@ -72,7 +72,7 @@ def svg(w, h, body, vb=None):
 if __name__ == "__main__":
     import os
     os.makedirs("out", exist_ok=True)
-    for v in (1, 2, 3):
+    for v in (1,):  # обрано варіант 1 (завдання 0.2): небо, рівне поле з м'якими хвилями
         open(f"out/icon{v}_bg.svg", "w").write(svg(108, 108, icon_bg(v)))
         open(f"out/icon{v}_fg.svg", "w").write(svg(108, 108, icon_fg(v)))
         # попередній перегляд: круглий і квадратний обрізи

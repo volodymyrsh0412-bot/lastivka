@@ -58,6 +58,8 @@ abstract class BaseActivity : Activity() {
             "device_replaced" -> getString(R.string.replaced_text)
             "wrong_password" -> getString(R.string.err_wrong_password)
             "locked" -> getString(R.string.err_locked)
+            "not_confirmed" -> getString(R.string.err_not_confirmed)
+            "not_trusted" -> getString(R.string.err_not_trusted)
             "no_user" -> getString(R.string.err_no_user)
             "no_password" -> getString(R.string.err_no_password)
             "invite_expired" -> getString(R.string.err_invite_expired)

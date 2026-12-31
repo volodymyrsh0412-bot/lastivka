@@ -20,6 +20,7 @@ import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -70,7 +71,13 @@ class ChatActivity : BaseActivity() {
         adapter = MessageAdapter(this)
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ -> messageMenu(adapter.items[pos]) }
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Порожній чат: напис замість порожнього екрана.
+        val listBox = FrameLayout(this)
+        listBox.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val empty = ui.text(getString(R.string.empty_chat), 18, p.text2).apply { gravity = Gravity.CENTER; setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(24)) }
+        listBox.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        list.emptyView = empty
+        root.addView(listBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         replyBar = ui.horizontal().apply { setBackgroundColor(p.surface); setPadding(ui.dp(12), ui.dp(4), ui.dp(4), ui.dp(4)); visibility = View.GONE }
         root.addView(replyBar)
         recordBar = recordPanel()

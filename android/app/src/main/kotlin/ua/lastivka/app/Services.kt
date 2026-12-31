@@ -77,10 +77,11 @@ class ConnectionService : Service() {
 class LoginAnswerReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val allow = intent.getBooleanExtra("allow", false)
+        val device = intent.getStringExtra("device_id") ?: ""
         val app = ctx.app
         val pending = goAsync()
         app.pool.execute {
-            try { app.messenger.answerLogin(allow) } catch (e: Exception) { }
+            try { app.messenger.answerLogin(allow, device) } catch (e: Exception) { }
             ctx.getSystemService(NotificationManager::class.java)!!.cancel(Notifier.ID_LOGIN)
             pending.finish()
         }
@@ -159,9 +160,10 @@ class Notifier(private val ctx: Context) {
 
     fun cancelChat(chatId: String) = nm.cancel(chatId.hashCode())
 
-    fun loginAlert(device: String) {
+    fun loginAlert(device: String, deviceId: String = "") {
         fun action(allow: Boolean, label: Int) = Notification.Action.Builder(null, ctx.getString(label),
-            PendingIntent.getBroadcast(ctx, if (allow) 1 else 2, Intent(ctx, LoginAnswerReceiver::class.java).putExtra("allow", allow), PendingIntent.FLAG_IMMUTABLE)).build()
+            PendingIntent.getBroadcast(ctx, if (allow) 1 else 2, Intent(ctx, LoginAnswerReceiver::class.java).putExtra("allow", allow).putExtra("device_id", deviceId),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
         val n = Notification.Builder(ctx, CH_ALERTS).setSmallIcon(R.drawable.ic_notify).setContentTitle(ctx.getString(R.string.login_alert_title))
             .setContentText(ctx.getString(R.string.login_alert_text, device)).setStyle(Notification.BigTextStyle().bigText(ctx.getString(R.string.login_alert_text, device)))
             .addAction(action(true, R.string.login_alert_yes)).addAction(action(false, R.string.login_alert_no)).setAutoCancel(false)

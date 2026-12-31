@@ -46,6 +46,7 @@ class Palette(val dark: Boolean) {
     val bubbleMe = if (dark) 0xFF1F3A66.toInt() else 0xFFD7E6FF.toInt()
     val bubbleThem = if (dark) 0xFF3A3216.toInt() else 0xFFFFF6D6.toInt()
     val danger = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
+    val onDanger = if (dark) 0xFF690005.toInt() else 0xFFFFFFFF.toInt()
     val pattern = if (dark) 0x14FFFFFF else 0x121A4FA0
     val pattern2 = if (dark) 0x14F5C400 else 0x18C62828
 }
@@ -78,12 +79,26 @@ open class Ui(val ctx: Context, val p: Palette) {
     fun ripple(base: Drawable?, color: Int = p.blue): RippleDrawable = RippleDrawable(ColorStateList.valueOf((color and 0x00FFFFFF) or 0x33000000), base, base ?: rounded(0xFFFFFFFF.toInt()))
 
     /** Велика кнопка: не менше 48 dp, добрий контраст. */
-    fun button(text: String, primary: Boolean = true, onClick: () -> Unit): Button = Button(ctx).apply {
+    /**
+     * danger — червона кнопка для дій, які видаляють або виходять.
+     * quiet — спокійна кнопка з рамкою (наприклад, «Відхилити»).
+     */
+    fun button(text: String, primary: Boolean = true, danger: Boolean = false, quiet: Boolean = false, onClick: () -> Unit): Button = Button(ctx).apply {
         this.text = text; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f); setTypeface(typeface, Typeface.BOLD)
         minHeight = dp(56); minimumHeight = dp(56)
-        val bgc = if (primary) p.blue else p.yellow
-        setTextColor(if (primary) p.onBlue else p.onYellow)
-        background = ripple(rounded(bgc), if (primary) p.onBlue else p.onYellow)
+        when {
+            danger -> { setTextColor(p.onDanger); background = ripple(rounded(p.danger), p.onDanger) }
+            quiet -> {
+                setTextColor(p.text)
+                val box = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(p.surface); setStroke(dp(2), p.text2) }
+                background = ripple(box, p.text)
+            }
+            else -> {
+                val bgc = if (primary) p.blue else p.yellow
+                setTextColor(if (primary) p.onBlue else p.onYellow)
+                background = ripple(rounded(bgc), if (primary) p.onBlue else p.onYellow)
+            }
+        }
         stateListAnimator = null
         setOnClickListener { onClick() }
     }
@@ -145,7 +160,7 @@ open class Ui(val ctx: Context, val p: Palette) {
     }
 
     /** Рядок меню: назва і пояснення, натискання відкриває. */
-    fun row(title: String, subtitle: String = "", iconRes: Int = 0, onClick: () -> Unit): LinearLayout = horizontal().apply {
+    fun row(title: String, subtitle: String = "", iconRes: Int = 0, danger: Boolean = false, onClick: () -> Unit): LinearLayout = horizontal().apply {
         minimumHeight = dp(64); setPadding(dp(16), dp(10), dp(16), dp(10))
         background = ripple(null)
         if (iconRes != 0) addView(ImageView(ctx).apply {
@@ -153,7 +168,7 @@ open class Ui(val ctx: Context, val p: Palette) {
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(16) }
         })
         val col = vertical()
-        col.addView(text(title, 18))
+        col.addView(text(title, 18, if (danger) p.danger else p.text))
         if (subtitle.isNotEmpty()) col.addView(text(subtitle, 15, p.text2))
         addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         contentDescription = if (subtitle.isEmpty()) title else "$title, $subtitle"
@@ -166,12 +181,12 @@ open class Ui(val ctx: Context, val p: Palette) {
     fun space(h: Int): View = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
 
     /** Кружечок з першою літерою імені. Диктор його пропускає: ім'я є поруч словами. */
-    fun avatar(name: String, sizeDp: Int = 48): TextView = TextView(ctx).apply {
+    /** Кружечок з літерою. Колір постійний для кожної людини: залежить від її ідентифікатора. */
+    fun avatar(name: String, key: String = name, sizeDp: Int = 48): TextView = TextView(ctx).apply {
         text = name.trim().take(1).uppercase().ifEmpty { "?" }
         gravity = Gravity.CENTER; setTextColor(0xFFFFFFFF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp / 2.4f)
         setTypeface(typeface, Typeface.BOLD)
-        val colors = intArrayOf(0xFF1A4FA0.toInt(), 0xFF2E7D32.toInt(), 0xFF8E3B12.toInt(), 0xFF6A1B9A.toInt(), 0xFF00695C.toInt(), 0xFF283593.toInt(), 0xFFAD1457.toInt())
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colors[Math.abs(name.hashCode()) % colors.size]) }
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(avatarColor(key)) }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
@@ -243,3 +258,14 @@ fun Activity.info(title: String, message: String) {
 fun isSystemDark(ctx: Context) = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
 fun frame(ctx: Context): FrameLayout = FrameLayout(ctx)
+
+/** Десять темних кольорів, на яких добре видно білу літеру. Однаковий ідентифікатор — завжди той самий колір. */
+private val AVATAR_COLORS = intArrayOf(
+    0xFF1A4FA0.toInt(), 0xFF2E7D32.toInt(), 0xFF8E3B12.toInt(), 0xFF6A1B9A.toInt(), 0xFF00695C.toInt(),
+    0xFFAD1457.toInt(), 0xFF5D4037.toInt(), 0xFF283593.toInt(), 0xFFC62828.toInt(), 0xFF455A64.toInt())
+
+fun avatarColor(key: String): Int {
+    var h = 0x811C9DC5.toInt() // FNV-1a: рівномірно розкидає навіть схожі ідентифікатори
+    for (ch in key) { h = h xor ch.code; h *= 0x01000193 }
+    return AVATAR_COLORS[(h ushr 1) % AVATAR_COLORS.size]
+}

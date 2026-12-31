@@ -14,5 +14,7 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("java.library.path", rootProject.file("../crypto/target/release").absolutePath)
     systemProperty("lastivka.server", System.getProperty("lastivka.server") ?: "")
+    systemProperty("lastivka.migration.phase", System.getProperty("lastivka.migration.phase") ?: "")
+    systemProperty("lastivka.migration.state", System.getProperty("lastivka.migration.state") ?: "/tmp/lastivka-migration.json")
     testLogging { events("passed", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

@@ -51,6 +51,7 @@ class ScreensTest {
         s.put("token", "demo1234.secret"); s.put("user_id", "demo1234"); s.put("name", "Володимир"); s.put("handle", "volodymyr4821")
         s.put("account", m.crypto.newAccount().pickle)
         m.setSetting("theme", if (dark) "dark" else "light")
+        m.setSetting("instant_asked", true)
         s.saveContact(Contact("irynaaaa", "Ірина", "friend", verified = true, lastSeen = now - 60_000))
         s.saveContact(Contact("petroooo", "Петро", "friend"))
         s.saveContact(Contact("olenaaaa", "Олена", "incoming"))
@@ -162,6 +163,55 @@ class ScreensTest {
     @Test fun allScreensLight() { demoData(false); allScreens("svitla"); report() }
 
     @Test fun allScreensDark() { demoData(true); allScreens("temna"); report() }
+
+    /** Чекає, доки фонова дія закінчиться і на екрані з'явиться потрібний напис. */
+    private fun waitText(a: Activity, text: String, ms: Long = 5000) {
+        val end = System.currentTimeMillis() + ms
+        fun has(v: View): Boolean = (v is TextView && v.text.toString().contains(text)) || (v is ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
+        while (System.currentTimeMillis() < end) { idle(); if (has(a.window.decorView)) return; Thread.sleep(50) }
+        throw AssertionError("На екрані немає «$text»")
+    }
+
+    /** Г2: напис «Налаштування» на вкладці з найбільшим шрифтом телефона. */
+    @Test fun largestFontTabs() {
+        RuntimeEnvironment.setFontScale(2.0f)
+        demoData(false)
+        val main = open(MainActivity::class.java)
+        shot(main, "svitla-16-naibilshyi-shryft")
+        val bar = findTabBar(main.window.decorView as ViewGroup)!!
+        for (i in 0 until bar.childCount) {
+            val label = (bar.getChildAt(i) as ViewGroup).getChildAt(1) as TextView
+            val room = label.width - label.totalPaddingLeft - label.totalPaddingRight
+            val need = label.paint.measureText(label.text.toString())
+            assertTrue("Напис «${label.text}» не влазить: треба ${need.toInt()}, є $room", need <= room + 1)
+            assertTrue("Напис «${label.text}» впирається в край", label.left + (bar.getChildAt(i) as View).left >= 0 && (bar.getChildAt(i) as ViewGroup).paddingLeft > 0)
+        }
+        report()
+    }
+
+    /** Г5: «Мої пристрої» без інтернету показують причину і кнопку «Спробувати ще раз». */
+    @Test fun devicesOffline() {
+        demoData(false)
+        val a = open(DevicesActivity::class.java)
+        waitText(a, "Спробувати ще раз")
+        shot(a, "svitla-13b-prystroi-bez-internetu")
+        report()
+    }
+
+    /** В1: після входу один раз питає, чи отримувати повідомлення одразу. */
+    @Test fun instantQuestion() {
+        demoData(false)
+        app().messenger.setSetting("instant_asked", false)
+        open(MainActivity::class.java)
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        assertTrue("Немає питання про сповіщення", d != null && d.isShowing)
+        val v = d.window!!.decorView
+        idle()
+        val bmp = Bitmap.createBitmap(v.width.coerceAtLeast(1), v.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(shots, "svitla-17-pytannia-odrazu.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(app().messenger.settingBool("instant_asked", false))
+    }
 
     private fun report() {
         File(shots, "problemy-dostupnosti.txt").appendText(problems.joinToString("\n", postfix = "\n"))

@@ -171,7 +171,7 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.master_password), getString(if (m.hasMasterPassword) R.string.password_is_set else R.string.password_not_set)) { startActivity(Intent(this, PasswordActivity::class.java)) })
         body.addView(ui.row(getString(R.string.my_devices), getString(R.string.my_devices_sub)) { startActivity(Intent(this, DevicesActivity::class.java)) })
         body.addView(ui.space(24))
-        body.addView(ui.button(getString(R.string.delete_account), primary = false) {
+        body.addView(ui.button(getString(R.string.delete_account), danger = true) {
             confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
                 @Suppress("DEPRECATION")
                 val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
@@ -251,25 +251,48 @@ class DevicesActivity : BaseActivity() {
     override fun onResume() { super.onResume(); load() }
 
     private fun load() {
-        task({ try { m.devices() } catch (e: ua.lastivka.core.net.ApiException) { if (e.code == "device_replaced") m.api.get("/v1/devices/pending") else throw e } }, { r ->
+        // Спершу «Завантаження», потім список або причина і «Спробувати ще раз».
+        body.removeAllViews()
+        body.addView(ui.text(getString(R.string.loading), 17))
+        task({ try { m.devices() } catch (e: ua.lastivka.core.net.ApiException) { if (e.code == "device_replaced") m.api.get("/v1/devices/pending") else throw e } }, { r -> show(r) }, { e ->
             body.removeAllViews()
-            val pending = r.optJSONObject("pending")
-            if (pending != null) {
-                body.addView(ui.title(getString(R.string.login_alert_title), 20))
-                body.addView(ui.text(getString(R.string.login_alert_text, pending.optString("name"))))
-                body.addView(ui.button(getString(R.string.login_alert_yes)) { task({ m.answerLogin(true) }, { load() }) })
-                body.addView(ui.space(8))
-                body.addView(ui.button(getString(R.string.login_alert_no), primary = false) { task({ m.answerLogin(false) }, { toast(getString(R.string.login_blocked)); load() }) })
-            }
-            val list = r.optJSONArray("devices") ?: return@task
-            body.addView(ui.title(getString(R.string.devices_list), 20))
-            for (i in 0 until list.length()) {
-                val d = list.getJSONObject(i)
-                val current = d.optString("device_id") == r.optString("current")
-                val role = if (d.optString("role") == "active") getString(R.string.device_active) else getString(R.string.device_old)
-                body.addView(ui.text("${d.optString("name")}, $role" + if (current) ", " + getString(R.string.this_device) else "", 17))
-            }
+            body.addView(ui.text(getString(R.string.devices_error) + " " + errorText(e), 17))
+            body.addView(ui.space(8))
+            body.addView(ui.button(getString(R.string.try_again)) { load() })
         })
+    }
+
+    private fun show(r: org.json.JSONObject) {
+        body.removeAllViews()
+        if (r.optLong("restricted_until") > System.currentTimeMillis()) {
+            body.addView(ui.text(getString(R.string.not_confirmed_note), 16, p.text2))
+            body.addView(ui.space(8))
+        }
+        val pending = r.optJSONObject("pending")
+        if (pending != null) {
+            val id = pending.optString("device_id")
+            body.addView(ui.title(getString(R.string.login_alert_title), 20))
+            body.addView(ui.text(getString(R.string.login_alert_text, pending.optString("name"))))
+            body.addView(ui.button(getString(R.string.login_alert_yes)) { task({ m.answerLogin(true, id) }, { load() }) })
+            body.addView(ui.space(8))
+            body.addView(ui.button(getString(R.string.login_alert_no), danger = true) { task({ m.answerLogin(false, id) }, { toast(getString(R.string.login_blocked)); load() }) })
+            body.addView(ui.space(12))
+        }
+        if (r.optBoolean("login_locked")) {
+            body.addView(ui.text(getString(R.string.login_unlock_text), 16))
+            body.addView(ui.button(getString(R.string.login_unlock), primary = false) { task({ m.unlockLogin() }, { toast(getString(R.string.login_unlocked)); load() }) })
+            body.addView(ui.space(12))
+        }
+        val list = r.optJSONArray("devices") ?: return
+        body.addView(ui.title(getString(R.string.devices_list), 20))
+        for (i in 0 until list.length()) {
+            val d = list.getJSONObject(i)
+            val current = d.optString("device_id") == r.optString("current")
+            val parts = mutableListOf(d.optString("name"), if (d.optString("role") == "active") getString(R.string.device_active) else getString(R.string.device_old))
+            if (d.optLong("pending_since") > 0) parts.add(getString(R.string.device_unconfirmed))
+            if (current) parts.add(getString(R.string.this_device))
+            body.addView(ui.text(parts.joinToString(", "), 17))
+        }
     }
 }
 

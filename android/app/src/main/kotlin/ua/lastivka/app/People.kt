@@ -50,7 +50,7 @@ class ContactActivity : BaseActivity() {
             else confirm(getString(R.string.block), getString(R.string.block_q, c.name), getString(R.string.block)) { task({ m.block(user, true) }, { build() }) }
         })
         body.addView(ui.row(getString(R.string.report), getString(R.string.report_sub)) { report(c.name) })
-        if (c.state == "friend") body.addView(ui.row(getString(R.string.remove_friend), "") {
+        if (c.state == "friend") body.addView(ui.row(getString(R.string.remove_friend), "", danger = true) {
             confirm(getString(R.string.remove_friend), getString(R.string.remove_friend_q, c.name), getString(R.string.remove)) { task({ m.removeFriend(user) }, { build() }) }
         })
     }
@@ -127,7 +127,7 @@ class GroupActivity : BaseActivity() {
             })
         }
         body.addView(ui.space(16))
-        body.addView(ui.button(getString(R.string.leave_group), primary = false) {
+        body.addView(ui.button(getString(R.string.leave_group), danger = true) {
             confirm(getString(R.string.leave_group), getString(R.string.leave_group_q, g.name), getString(R.string.leave)) { task({ m.groupLeave(gid) }, { finish() }) }
         })
     }

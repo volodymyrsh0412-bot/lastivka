@@ -17,7 +17,19 @@ plugins { kotlin("jvm") }
 val buildNumber = (findProperty("lastivka.build") as String).toInt()
 // Які частини програми увімкнено: 1 — версія 1, 2 — фото й файли, 3 — групи.
 val featureLevel = ((findProperty("lastivka.level") as String?) ?: "3").toInt()
-val serverUrl = findProperty("lastivka.server") as String
+// Адреса сервера береться з файлу adresa-servera.txt у корені репозиторію (його створює файл
+// встановлення сервера). На GitHub її можна задати змінною LASTIVKA_SERVER (-Plastivka.server=...).
+val serverUrl: String = run {
+    val fromProp = (findProperty("lastivka.server") as String?)?.trim().orEmpty()
+    val file = rootProject.file("../adresa-servera.txt")
+    val raw = fromProp.ifEmpty { if (file.exists()) file.readText().trim() else "" }
+    val url = raw.trimEnd('/')
+    if (url.isEmpty()) throw GradleException("Немає адреси сервера: покладіть файл adresa-servera.txt у корінь репозиторію.")
+    if (url.contains("example", ignoreCase = true)) throw GradleException("Адреса сервера «$url» — приклад, а не справжня. Збірку зупинено.")
+    if (!Regex("^https://[a-z0-9.-]+(:[0-9]+)?$").matches(url) && !Regex("^http://(127\\.0\\.0\\.1|localhost|10\\.0\\.2\\.2)(:[0-9]+)?$").matches(url))
+        throw GradleException("Адреса сервера «$url» неправильна. Потрібно https://назва-сервера")
+    url
+}
 val googleApiKey = (findProperty("lastivka.googleApiKey") as String?) ?: ""
 val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
 val frameworkRes = (findProperty("lastivka.frameworkRes") as String?) ?: "/usr/share/android-framework-res/framework-res.apk"
@@ -61,6 +73,8 @@ tasks.withType<Test>().configureEach {
     useJUnit()
     systemProperty("java.library.path", rootProject.file("../crypto/target/release").absolutePath)
     systemProperty("lastivka.shots", rootProject.file("../build/znimky").absolutePath)
+    // Перевірки екранів не звертаються до справжнього сервера.
+    systemProperty("lastivka.test.server", "http://127.0.0.1:9")
     maxHeapSize = "3g"
     systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
     systemProperty("robolectric.dependency.repo.id", "central-mirror")
@@ -76,13 +90,15 @@ val buildInfo by tasks.registering {
         f.parentFile.mkdirs()
         f.writeText("""
             package ua.lastivka.app
-            /** Створено під час збірки. Адреса сервера задається лише в android/gradle.properties. */
+            /** Створено під час збірки. Адреса сервера — з файлу adresa-servera.txt. */
             object BuildInfo {
                 const val BUILD = $buildNumber
                 const val LEVEL = $featureLevel
                 const val SERVER = "$serverUrl"
                 const val GOOGLE_API_KEY = "$googleApiKey"
                 const val NIKA_CERT = "$nikaCert"
+                /** Firebase у програмі поки немає: миттєві сповіщення — через «Завжди на зв'язку». */
+                const val FCM = false
             }
         """.trimIndent())
     }
@@ -246,7 +262,7 @@ val apk by tasks.registering {
         }
         val out = outFile.asFile
         out.parentFile.mkdirs()
-        project.exec { commandLine(tool("apksigner", "apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:$pass", "--ks-key-alias", "lastivka", "--min-sdk-version", "26", "--out", out.absolutePath, aligned.absolutePath) }
+        project.exec { commandLine(tool("apksigner", "apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:$pass", "--min-sdk-version", "26", "--out", out.absolutePath, aligned.absolutePath) }
         println("APK: ${out.absolutePath}")
     }
 }

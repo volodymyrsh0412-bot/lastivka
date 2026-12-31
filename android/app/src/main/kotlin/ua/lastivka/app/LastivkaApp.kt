@@ -51,7 +51,7 @@ class LastivkaApp : Application() {
             _messenger?.let { return it }
             val dbKey = vault.getOrCreate("db_key")
             val pickleKey = vault.getOrCreate("pickle_key")
-            val m = Messenger(SqlStore(this, dbKey), Api(BuildInfo.SERVER), pickleKey, File(filesDir, "lastivka"))
+            val m = Messenger(SqlStore(this, dbKey), Api(System.getProperty("lastivka.test.server") ?: BuildInfo.SERVER), pickleKey, File(filesDir, "lastivka"))
             m.addListener { e -> onEvent(e) }
             m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
             _messenger = m
@@ -77,7 +77,7 @@ class LastivkaApp : Application() {
     private fun onEvent(e: Event) {
         when (e) {
             is Event.Incoming -> if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
-            is Event.LoginAlert -> notifier.loginAlert(e.deviceName)
+            is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
             is Event.DeviceReplaced -> notifier.simple(7, getString(R.string.replaced_title), getString(R.string.replaced_text))

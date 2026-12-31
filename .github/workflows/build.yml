@@ -37,14 +37,16 @@ jobs:
           KS: ${{ secrets.LASTIVKA_KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.lastivka
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.lastivka/release.jks; echo "LASTIVKA_KEYSTORE=$HOME/.lastivka/release.jks" >> $GITHUB_ENV; fi
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.lastivka/release.p12; echo "LASTIVKA_KEYSTORE=$HOME/.lastivka/release.p12" >> $GITHUB_ENV; fi
       - name: APK
         env:
           LASTIVKA_KEYSTORE_PASS: ${{ secrets.LASTIVKA_KEYSTORE_PASS }}
           SERVER: ${{ vars.LASTIVKA_SERVER }}
+          GOOGLE_API_KEY: ${{ secrets.LASTIVKA_GOOGLE_API_KEY }}
         run: |
           cd android
-          gradle :app:apk -Plastivka.build=${{ github.run_number }} ${SERVER:+-Plastivka.server=$SERVER}
+          # Номер збірки на GitHub іде після збірок 1–4, тож завжди новий.
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY}
       - uses: actions/upload-artifact@v4
         with:
           name: lastivka-${{ github.run_number }}

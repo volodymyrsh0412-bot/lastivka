@@ -4,7 +4,7 @@
 
 import type { Env } from "./env";
 import { Directory } from "./directory";
-import { Mailbox, type Incoming } from "./mailbox";
+import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
 import { Group, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
 import { DAY, HttpError, checkHandle, checkPow, cleanName, json, randomId, sha256b64, verifyEd25519 } from "./util";
@@ -12,7 +12,7 @@ import { landingPage, homePage, privacyPage } from "./pages";
 
 export { Directory, Mailbox, Group, Blob };
 
-const SERVER_VERSION = 1;
+const SERVER_VERSION = 2;
 
 function ns<T extends Rpc.DurableObjectBranded | undefined>(env: Env, n: DurableObjectNamespace<T & Rpc.DurableObjectBranded>) {
   return env.JURISDICTION ? n.jurisdiction(env.JURISDICTION as DurableObjectJurisdiction) : n;
@@ -22,9 +22,23 @@ const mb = (env: Env, id: string) => ns(env, env.MAILBOX).get(ns(env, env.MAILBO
 const grp = (env: Env, id: string) => ns(env, env.GROUP).get(ns(env, env.GROUP).idFromName(id));
 const blob = (env: Env, id: string) => ns(env, env.BLOB).get(ns(env, env.BLOB).idFromName(id));
 
-interface Auth { user: string; role: string; deviceId: string }
+interface Auth { user: string; role: string; deviceId: string; trusted: boolean; restrictedUntil: number }
 
-async function authenticate(req: Request, env: Env): Promise<Auth | null> {
+const HOUR = 3600 * 1000;
+
+/** Обмеження частоти для того, хто ввійшов. Перевіряється в його ж скриньці разом із токеном. */
+function userLimit(path: string, m: string): RateLimit | undefined {
+  if (m !== "POST") return path === "/v1/search" ? { key: "search", n: 60, windowMs: HOUR } : undefined;
+  if (path === "/v1/send" || /^\/v1\/groups\/[a-z0-9]+\/send$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
+  const table: Record<string, [number, number]> = {
+    "/v1/keys/claim": [300, HOUR], "/v1/invites/accept": [30, HOUR], "/v1/friends/request": [50, DAY],
+    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY],
+  };
+  const t = table[path];
+  return t ? { key: path, n: t[0], windowMs: t[1] } : undefined;
+}
+
+async function authenticate(req: Request, env: Env, limit?: RateLimit): Promise<Auth | null> {
   const h = req.headers.get("authorization") ?? "";
   const url = new URL(req.url);
   const token = h.startsWith("Bearer ") ? h.slice(7) : url.searchParams.get("token") ?? "";
@@ -32,8 +46,16 @@ async function authenticate(req: Request, env: Env): Promise<Auth | null> {
   if (dot < 1) return null;
   const user = token.slice(0, dot);
   if (!/^[a-z0-9]{8,40}$/.test(user)) return null;
-  const r = await mb(env, user).auth(await sha256b64(token.slice(dot + 1)));
+  const r = await mb(env, user).auth(await sha256b64(token.slice(dot + 1)), limit);
   return r ? { user, ...r } : null;
+}
+
+function wsRequest(req: Request, auth: Auth, role: string) {
+  const h = new Headers(req.headers);
+  h.set("x-lastivka-role", role);
+  h.set("x-lastivka-device", auth.deviceId);
+  h.set("x-lastivka-trusted", auth.trusted && !auth.restrictedUntil ? "1" : "0");
+  return new Request(req, { headers: h });
 }
 
 async function body(req: Request): Promise<any> {
@@ -46,8 +68,19 @@ async function body(req: Request): Promise<any> {
   }
 }
 
-function ip(req: Request) {
+function ip(req: Request, env?: Env) {
+  // Лише для автоматичних перевірок на комп'ютері: підмінити адресу.
+  if (env?.TEST_HOOKS === "1" && req.headers.get("x-test-ip")) return req.headers.get("x-test-ip")!;
   return req.headers.get("cf-connecting-ip") ?? "local";
+}
+
+/** Адреса зберігається не сама, а відбитком разом з акаунтом. */
+async function ipKey(req: Request, env: Env, user: string) {
+  return (await sha256b64(`${ip(req, env)}|${user}`)).slice(0, 22);
+}
+
+function requireConfirmed(auth: Auth) {
+  if (auth.restrictedUntil > 0) throw new HttpError(403, "not_confirmed", String(auth.restrictedUntil));
 }
 
 async function limit(env: Env, key: string, n: number, windowMs: number) {
@@ -102,7 +135,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (path === "/v1/register/challenge" && m === "GET") {
-    await limit(env, `chal:${ip(req)}`, Math.max(30, Number(env.REGISTER_PER_IP ?? 5) * 6), 3600 * 1000);
+    await limit(env, `chal:${ip(req, env)}`, Math.max(30, Number(env.REGISTER_PER_IP ?? 5) * 6), 3600 * 1000);
     return json({ challenge: await dir(env).challenge(), bits: Number(env.POW_BITS ?? 18) });
   }
 
@@ -113,7 +146,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (!(await dir(env).useChallenge(String(b.challenge ?? "")))) throw new HttpError(400, "bad_challenge");
     if (!(await checkPow(String(b.challenge), String(b.nonce ?? ""), Number(env.POW_BITS ?? 18)))) throw new HttpError(400, "bad_pow");
     if (!(await verifyEd25519(b.ed25519, `lastivka-register:${b.challenge}:${b.curve25519}`, String(b.sig ?? "")))) throw new HttpError(400, "bad_sig");
-    await limit(env, `reg:${ip(req)}`, Number(env.REGISTER_PER_IP ?? 5), DAY);
+    await limit(env, `reg:${ip(req, env)}`, Number(env.REGISTER_PER_IP ?? 5), DAY);
     const { id, handle } = await dir(env).addUser(name);
     const t = await newToken(id);
     const deviceId = randomId(10);
@@ -123,7 +156,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   const invMatch = path.match(/^\/v1\/invites\/([A-Za-z0-9_-]{20,64})$/);
   if (invMatch && m === "GET") {
-    await limit(env, `invq:${ip(req)}`, 60, 3600 * 1000);
+    await limit(env, `invq:${ip(req, env)}`, 60, 3600 * 1000);
     const i = await dir(env).invite(invMatch[1]);
     if (!i) return json({ valid: false });
     if (i.kind === "group") {
@@ -135,17 +168,17 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/v1/login/info" && m === "POST") {
     const b = await body(req);
-    await limit(env, `logininfo:${ip(req)}`, 30, 3600 * 1000);
+    await limit(env, `logininfo:${ip(req, env)}`, 30, 3600 * 1000);
     const user = b.handle ? await dir(env).byHandle(checkHandle(b.handle)) : null;
     if (!user) throw new HttpError(404, "no_user");
-    const info = await mb(env, user).loginInfo();
+    const info = await mb(env, user).loginInfo(await ipKey(req, env, user));
     if (!info) throw new HttpError(404, "no_user");
     return json({ user_id: user, ...info });
   }
 
   if (path === "/v1/login" && m === "POST") {
     const b = await body(req);
-    await limit(env, `login:${ip(req)}`, 20, 3600 * 1000);
+    await limit(env, `login:${ip(req, env)}`, 20, 3600 * 1000);
     let user: string | null = null;
     let viaGoogle = false;
     if (b.google_ticket) {
@@ -159,8 +192,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (!user) throw new HttpError(404, "no_user");
     const t = await newToken(user);
     const deviceId = randomId(10);
-    const r = await mb(env, user).login(typeof b.verifier === "string" ? b.verifier : null, viaGoogle, t.hash, deviceId, cleanName(b.device ?? "Новий телефон"));
-    return json({ user_id: user, token: t.token, device_id: deviceId, profile: r.profile });
+    const r = await mb(env, user).login(typeof b.verifier === "string" ? b.verifier : null, viaGoogle, t.hash, deviceId, cleanName(b.device ?? "Новий телефон"), await ipKey(req, env, user));
+    return json({ user_id: user, token: t.token, device_id: deviceId, profile: r.profile, restricted_until: r.restricted_until });
   }
 
   // ---------- вхід через Google (проєкт Google створює власник) ----------
@@ -205,7 +238,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/google/refresh" && m === "POST") {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new HttpError(501, "google_off");
     const b = await body(req);
-    await limit(env, `grefresh:${ip(req)}`, 120, 3600 * 1000);
+    await limit(env, `grefresh:${ip(req, env)}`, 120, 3600 * 1000);
     const res = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: String(b.refresh_token ?? ""), grant_type: "refresh_token" }),
@@ -216,7 +249,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   // ---------- далі лише після входу ----------
-  const auth = await authenticate(req, env);
+  const auth = await authenticate(req, env, userLimit(path, m));
   if (!auth) throw new HttpError(401, "unauthorized");
   const me = auth.user;
   const box = mb(env, me);
@@ -225,31 +258,33 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (auth.role !== "active") {
     if (path === "/v1/devices/answer" && m === "POST") {
       const b = await body(req);
-      return json(await box.answerLogin(auth.deviceId, !!b.allow));
+      return json(await box.answerLogin(auth.deviceId, !!b.allow, typeof b.device_id === "string" ? b.device_id : ""));
     }
-    if (path === "/v1/devices/pending" && m === "GET") return json({ pending: await box.pendingLogin(), role: auth.role });
-    if (path === "/v1/ws") {
-      const h = new Headers(req.headers);
-      h.set("x-lastivka-role", "alert");
-      return box.fetch(new Request(req, { headers: h }));
-    }
+    if (path === "/v1/devices/pending" && m === "GET") return json({ pending: await box.pendingLogin(auth.deviceId), role: auth.role, trusted: auth.trusted });
+    if (path === "/v1/ws") return box.fetch(wsRequest(req, auth, "alert"));
     throw new HttpError(403, "device_replaced");
   }
 
-  if (path === "/v1/ws") {
-    const h = new Headers(req.headers);
-    h.set("x-lastivka-role", "active");
-    return box.fetch(new Request(req, { headers: h }));
+  if (path === "/v1/ws") return box.fetch(wsRequest(req, auth, "active"));
+
+  if (path === "/v1/me" && m === "GET") return json({ profile: await box.profile(me), settings: await box.settings(), device_id: auth.deviceId, restricted_until: auth.restrictedUntil });
+
+  // Лише для автоматичних перевірок на комп'ютері (у справжньому сервері вимкнено).
+  if (path === "/v1/test/shift" && m === "POST" && env.TEST_HOOKS === "1") {
+    const b = await body(req);
+    return json(await box.testShift(Number(b.ms ?? 0)));
   }
 
-  if (path === "/v1/me" && m === "GET") return json({ profile: await box.profile(me), settings: await box.settings(), device_id: auth.deviceId });
+  // Новий телефон, вхід ще не підтверджено: писати й читати можна, змінювати акаунт — ні.
+  const guarded = ["/v1/devices/remove", "/v1/password", "/v1/me/keys", "/v1/google/link", "/v1/login/unlock"].includes(path) && m !== "GET";
+  if (guarded || (path === "/v1/me" && m === "DELETE")) requireConfirmed(auth);
 
   if (path === "/v1/me" && m === "PUT") {
     const b = await body(req);
     const upd: Record<string, unknown> = {};
     if (b.name !== undefined) upd.name = cleanName(b.name);
     if (b.about !== undefined) upd.about = String(b.about).slice(0, 200);
-    if (b.handle !== undefined) upd.handle = checkHandle(b.handle);
+    if (b.handle !== undefined) { requireConfirmed(auth); upd.handle = checkHandle(b.handle); }
     for (const k of ["who_can_write", "show_online", "searchable", "push_token"]) if (b[k] !== undefined) upd[k] = b[k];
     if (upd.name !== undefined || upd.handle !== undefined || upd.searchable !== undefined) {
       await dir(env).update(me, { name: upd.name as string | undefined, handle: upd.handle as string | undefined, searchable: upd.searchable as boolean | undefined });
@@ -303,7 +338,13 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ ok: true });
   }
 
-  if (path === "/v1/devices" && m === "GET") return json({ devices: await box.devices(), current: auth.deviceId, pending: await box.pendingLogin() });
+  if (path === "/v1/devices" && m === "GET") return json({ devices: await box.devices(), current: auth.deviceId, pending: await box.pendingLogin(auth.deviceId), restricted_until: auth.restrictedUntil, login_locked: await box.loginLocked() });
+  if (path === "/v1/login/unlock" && m === "POST") return json(await box.unlockLogin());
+  // Робочий довірений телефон теж може відповісти про новий вхід (наприклад, після «Ні» про інший).
+  if (path === "/v1/devices/answer" && m === "POST") {
+    const b = await body(req);
+    return json(await box.answerLogin(auth.deviceId, !!b.allow, typeof b.device_id === "string" ? b.device_id : ""));
+  }
   if (path === "/v1/devices/remove" && m === "POST") {
     const b = await body(req);
     await box.removeDevice(String(b.device_id ?? ""));
@@ -318,7 +359,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/keys/count" && m === "GET") return json(await box.keyCount());
   if (path === "/v1/keys/claim" && m === "POST") {
     const b = await body(req);
-    await limit(env, `claim:${me}`, 300, 3600 * 1000);
     return json(await mb(env, String(b.user)).claimKey(me));
   }
 
@@ -330,7 +370,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (path === "/v1/search" && m === "GET") {
-    await limit(env, `search:${me}`, 60, 3600 * 1000);
     return json({ results: await dir(env).search(url.searchParams.get("q") ?? "") });
   }
 
@@ -351,7 +390,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/v1/invites/accept" && m === "POST") {
     const b = await body(req);
-    await limit(env, `accept:${me}`, 30, 3600 * 1000);
     const i = await dir(env).useInvite(String(b.hash ?? ""), me);
     if (i.kind === "group") {
       const g = grp(env, i.target!);
@@ -371,7 +409,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/friends/request" && m === "POST") {
     const b = await body(req);
     const other = String(b.user ?? "");
-    await limit(env, `freq:${me}`, 50, DAY);
     const their = await mb(env, other).contact(me);
     if (their === "blocked") return json({ ok: true });
     const otherProfile = await mb(env, other).profile(me);
@@ -415,7 +452,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/v1/report" && m === "POST") {
     const b = await body(req);
-    await limit(env, `report:${me}`, 20, DAY);
     await dir(env).report(me, String(b.user ?? ""), String(b.reason ?? ""));
     return json({ ok: true });
   }
@@ -425,7 +461,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const b = await body(req);
     const list: any[] = Array.isArray(b.messages) ? b.messages : [b];
     if (list.length > 50) throw new HttpError(400, "too_many");
-    await limit(env, `send:${me}`, 2000, 3600 * 1000);
     const results = [];
     for (const x of list) {
       if (typeof x.id !== "string" || x.id.length > 64 || typeof x.body !== "string" || x.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
@@ -447,7 +482,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   // групи
   if (path === "/v1/groups" && m === "POST") {
     const b = await body(req);
-    await limit(env, `gcreate:${me}`, 30, DAY);
     const id = randomId(16);
     const g = grp(env, id);
     await g.create(id, me, await publicName(env, me), cleanName(b.name, 100));
@@ -470,7 +504,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/send" && m === "POST") {
       if (!(await g.canWrite(me))) throw new HttpError(403, "read_only");
       if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
-      await limit(env, `send:${me}`, 2000, 3600 * 1000);
       const ids = (await g.memberIds()).filter((u) => u !== me);
       await Promise.all(ids.map((u) => mb(env, u).deliver({ id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming)));
       return json({ ok: true, delivered: ids.length });
@@ -521,7 +554,6 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   // зашифровані файли
   if (path === "/v1/blobs" && m === "POST") {
-    await limit(env, `blob:${me}`, 300, DAY);
     const len = Number(req.headers.get("content-length") ?? 0);
     if (!req.body) throw new HttpError(400, "no_body");
     const id = randomId(24);
@@ -572,9 +604,9 @@ export default {
       if (e instanceof HttpError) return json({ error: e.code, detail: e.detail }, e.status);
       // Помилки з Durable Object приходять як звичайні Error з тим самим текстом.
       const msg = (e as Error)?.message ?? "";
-      const known = msg.match(/^(no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only)$/);
+      const known = msg.match(/^(slow_down|not_trusted|no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only)$/);
       if (known) {
-        const status: Record<string, number> = { no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410 };
+        const status: Record<string, number> = { slow_down: 429, not_trusted: 403, no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410 };
         return json({ error: msg }, status[msg] ?? 409);
       }
       console.error(e);

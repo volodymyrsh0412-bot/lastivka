@@ -55,6 +55,19 @@ class MainActivity : BaseActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 5)
         }
         ConnectionService.update(this)
+        askInstantOnce()
+    }
+
+    /**
+     * Поки немає Firebase, без «Завжди на зв'язку» нове повідомлення може прийти із затримкою до 15 хвилин.
+     * Тому один раз після входу питаємо. «Так» вмикає «Завжди на зв'язку», «Пізніше» — нічого не змінює.
+     */
+    private fun askInstantOnce() {
+        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) return
+        m.setSetting("instant_asked", true)
+        android.app.AlertDialog.Builder(this).setTitle(R.string.instant_title).setMessage(R.string.instant_text)
+            .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this) }
+            .setNegativeButton(R.string.later, null).show()
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
@@ -109,14 +122,22 @@ class MainActivity : BaseActivity() {
     private fun refresh() { chatAdapter?.reload(); friendsView?.reload(); updateStatus() }
 
     private fun tabBar(): LinearLayout {
-        val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(0, ui.dp(4), 0, ui.dp(2)) }
+        val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(2)) }
         val tabs = listOf(R.string.tab_chats to R.drawable.ic_chat, R.string.tab_calls to R.drawable.ic_call, R.string.tab_friends to R.drawable.ic_group, R.string.tab_settings to R.drawable.ic_settings)
         for ((i, t) in tabs.withIndex()) {
             val b = ui.vertical().apply {
                 gravity = Gravity.CENTER; minimumHeight = ui.dp(64); isClickable = true; isFocusable = true
                 background = ui.ripple(null, 0xFFFFFFFF.toInt())
                 addView(ImageView(context).apply { setImageResource(t.second); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)))
-                addView(TextView(context).apply { text = getString(t.first); setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+                // Напис не впирається в край: поля з обох боків, а з великим шрифтом телефона він сам трохи зменшується.
+                setPadding(ui.dp(4), 0, ui.dp(4), 0)
+                addView(TextView(context).apply {
+                    text = getString(t.first); setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER; maxLines = 1
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    // Найбільший розмір — 14 sp (росте з налаштуванням шрифту), найменший — 8 dp, щоб довге слово влізло.
+                    val maxPx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics).toInt()
+                    setAutoSizeTextTypeUniformWithConfiguration(ui.dp(8), maxOf(maxPx, ui.dp(9)), 1, android.util.TypedValue.COMPLEX_UNIT_PX)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(22)))
                 setOnClickListener { showTab(i) }
             }
             tabButtons.add(b)
@@ -225,7 +246,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
         val c = items[i]
         val row = ui.horizontal().apply { setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10)); minimumHeight = ui.dp(72); background = ui.ripple(null) }
-        row.addView(ui.avatar(c.title))
+        row.addView(ui.avatar(c.title, c.id))
         val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0) }
         val top = ui.horizontal()
         top.addView(TextView(a).apply { text = c.title; textSize = 18f; setTextColor(p.text); setTypeface(null, Typeface.BOLD); maxLines = 1 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

@@ -21,6 +21,8 @@ class ApiException(val status: Int, val code: String) : IOException("$status $co
 /** Запити до сервера «Ластівки». Адреса сервера задається в одному місці (налаштування збірки). */
 class Api(val baseUrl: String) {
     @Volatile var token: String? = null
+    /** Додаткові заголовки (лише для автоматичних перевірок). */
+    val extraHeaders = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -34,6 +36,7 @@ class Api(val baseUrl: String) {
     private fun request(path: String): Request.Builder {
         val b = Request.Builder().url(baseUrl.trimEnd('/') + path)
         token?.let { b.header("Authorization", "Bearer $it") }
+        for ((k, v) in extraHeaders) b.header(k, v)
         return b
     }
 
