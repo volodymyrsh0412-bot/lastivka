@@ -20,6 +20,12 @@ class Vault(ctx: Context) {
     private val alias = "lastivka_master"
 
     private fun master(): SecretKey {
+        // Лише для перевірки на комп'ютері (Robolectric), де немає Android Keystore.
+        if (android.os.Build.FINGERPRINT == "robolectric") {
+            val raw = prefs.getString("test_master", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+                ?: ByteArray(32).also { SecureRandom().nextBytes(it); prefs.edit().putString("test_master", Base64.encodeToString(it, Base64.NO_WRAP)).commit() }
+            return javax.crypto.spec.SecretKeySpec(raw, "AES")
+        }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")

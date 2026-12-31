@@ -30,7 +30,7 @@ class ContactActivity : BaseActivity() {
         body.addView(ui.space(8))
         body.addView(ui.title(getString(R.string.safety_code), 20))
         body.addView(ui.text(getString(R.string.safety_explain), 15, p.text2))
-        val code = ui.text(getString(R.string.loading), 22).apply { setTextIsSelectable(true) }
+        val code = ui.text(getString(R.string.loading), 22).apply { setTextIsSelectable(true); minHeight = ui.dp(48) }
         body.addView(code)
         task({ m.safetyCode(user) }, { s ->
             code.text = s
@@ -176,7 +176,7 @@ class LockActivity : BaseActivity() {
             val pin = ui.password(getString(R.string.pin_field)).apply {
                 // Цифри коду диктор вимовляє лише в навушниках (так працює поле пароля в Android).
                 inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                contentDescription = getString(R.string.pin_field)
+                typeface = android.graphics.Typeface.DEFAULT
             }
             addView(pin)
             addView(ui.button(getString(R.string.unlock)) {

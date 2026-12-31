@@ -26,6 +26,12 @@ dependencies {
     androidPlatform("org.robolectric:android-all:15-robolectric-12650502")
     compileOnly(files(androidPlatform))
     implementation(project(":core"))
+    // Перевірка екранів без телефона: Robolectric запускає справжній код Android на комп'ютері.
+    testCompileOnly(files(androidPlatform))
+    testRuntimeOnly(files(androidPlatform))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1") { exclude(group = "androidx.test"); exclude(group = "androidx.test.espresso") }
+    testImplementation("org.json:json:20250517")
 }
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8); freeCompilerArgs.addAll("-Xlambdas=class", "-Xsam-conversions=class", "-Xstring-concat=inline") } }
@@ -33,6 +39,31 @@ java { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = Java
 
 val gen = layout.buildDirectory.dir("generated/lastivka")
 val work = layout.buildDirectory.dir("lastivka")
+
+/** Налаштування для Robolectric: де ресурси і маніфест програми. */
+val testConfig by tasks.registering {
+    dependsOn("linkRes")
+    val out = gen.map { it.dir("testconfig") }
+    outputs.dir(out)
+    doLast {
+        val f = out.get().file("com/android/tools/test_config.properties").asFile
+        f.parentFile.mkdirs()
+        f.writeText("android_resource_apk=${work.get().file("base.apk").asFile.absolutePath}\n" +
+            "android_merged_manifest=${work.get().file("AndroidManifest.xml").asFile.absolutePath}\n" +
+            "android_custom_package=ua.lastivka.app\n")
+    }
+}
+sourceSets["test"].resources.srcDir(gen.map { it.dir("testconfig") })
+tasks.named("processTestResources") { dependsOn(testConfig) }
+tasks.withType<Test>().configureEach {
+    useJUnit()
+    systemProperty("java.library.path", rootProject.file("../crypto/target/release").absolutePath)
+    systemProperty("lastivka.shots", rootProject.file("../build/znimky").absolutePath)
+    maxHeapSize = "3g"
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+    systemProperty("robolectric.dependency.repo.id", "central-mirror")
+    testLogging { events("passed", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = false }
+}
 
 val buildInfo by tasks.registering {
     val out = gen.map { it.dir("info") }
@@ -205,7 +236,7 @@ val apk by tasks.registering {
         aligned.delete()
         project.exec { commandLine(tool("zipalign", "zipalign"), "-p", "-f", "4", work.get().file("unsigned.apk").asFile.absolutePath, aligned.absolutePath) }
         val ks = (findProperty("lastivka.keystore") as String?) ?: System.getenv("LASTIVKA_KEYSTORE") ?: "${System.getProperty("user.home")}/.lastivka/test-key.jks"
-        val pass = System.getenv("LASTIVKA_KEYSTORE_PASS") ?: "lastivka-test"
+        val pass = System.getenv("LASTIVKA_KEYSTORE_PASS")?.ifEmpty { null } ?: "lastivka-test"
         if (!File(ks).exists()) {
             File(ks).parentFile.mkdirs()
             project.exec { commandLine("keytool", "-genkeypair", "-keystore", ks, "-storepass", pass, "-keypass", pass, "-alias", "lastivka", "-keyalg", "RSA", "-keysize", "3072", "-validity", "10000", "-dname", "CN=Lastivka test") }
@@ -216,3 +247,8 @@ val apk by tasks.registering {
         println("APK: ${out.absolutePath}")
     }
 }
+
+// Перевірки екранів працюють на Java 17 (Robolectric), сама програма — на Java 8 для Android.
+for (c in listOf("testCompileClasspath", "testRuntimeClasspath")) configurations[c].attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin") { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
+tasks.named<JavaCompile>("compileTestJava") { sourceCompatibility = "17"; targetCompatibility = "17" }

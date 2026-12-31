@@ -12,3 +12,4 @@ server/.wrangler/
 google-services.json
 local.properties
 .dev.vars
+/build/

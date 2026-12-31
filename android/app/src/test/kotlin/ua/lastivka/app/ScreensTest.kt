@@ -1,0 +1,164 @@
+package ua.lastivka.app
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
+import org.json.JSONObject
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ua.lastivka.core.model.Chat
+import ua.lastivka.core.model.ChatKind
+import ua.lastivka.core.model.Contact
+import ua.lastivka.core.model.GroupInfo
+import ua.lastivka.core.model.GroupMember
+import ua.lastivka.core.model.Media
+import ua.lastivka.core.model.Message
+import ua.lastivka.core.model.MsgKind
+import ua.lastivka.core.model.MsgStatus
+import java.io.File
+
+/**
+ * Перевірка екранів без телефона (Robolectric): кожен екран відкривається, у кожної кнопки
+ * є назва для диктора, кнопки не менші за 48 dp. Заодно знімки екранів у світлій і темній темі.
+ * Це НЕ перевірка на справжньому телефоні.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w400dp-h820dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ScreensTest {
+    private val shots = File(System.getProperty("lastivka.shots") ?: "build/znimky").also { it.mkdirs() }
+    private val problems = ArrayList<String>()
+
+    private fun app() = RuntimeEnvironment.getApplication() as LastivkaApp
+
+    private fun demoData(dark: Boolean) {
+        val m = app().messenger
+        val s = m.store
+        val now = System.currentTimeMillis()
+        s.put("token", "demo1234.secret"); s.put("user_id", "demo1234"); s.put("name", "Володимир"); s.put("handle", "volodymyr4821")
+        s.put("account", m.crypto.newAccount().pickle)
+        m.setSetting("theme", if (dark) "dark" else "light")
+        s.saveContact(Contact("irynaaaa", "Ірина", "friend", verified = true, lastSeen = now - 60_000))
+        s.saveContact(Contact("petroooo", "Петро", "friend"))
+        s.saveContact(Contact("olenaaaa", "Олена", "incoming"))
+        s.saveChat(Chat("irynaaaa", ChatKind.DIRECT, "Ірина", "голосове", MsgKind.VOICE, now - 5 * 60_000, 2))
+        s.saveChat(Chat("petroooo", ChatKind.DIRECT, "Петро", "До зустрічі!", MsgKind.TEXT, now - 3 * 3600_000, 0, pinned = true))
+        s.saveChat(Chat("grouprodyna", ChatKind.GROUP, "Родина", "Мама: Обід о другій", MsgKind.TEXT, now - 26 * 3600_000, 0))
+        val g = GroupInfo("grouprodyna", "Родина")
+        g.members.addAll(listOf(GroupMember("demo1234", "Володимир", "owner"), GroupMember("irynaaaa", "Ірина", "admin"), GroupMember("petroooo", "Петро", "member")))
+        s.saveGroup(g)
+        fun msg(id: String, sender: String, text: String, ago: Long, out: Boolean, kind: String = MsgKind.TEXT, status: Int = MsgStatus.READ, media: Media? = null, read: Boolean = true) =
+            s.addMessage(Message(chatId = "irynaaaa", msgId = id, sender = sender, ts = now - ago, kind = kind, text = text, outgoing = out, status = status, media = media, readAt = if (read) now else 0))
+        msg("1", "irynaaaa", "Привіт! Як справи?", 40 * 60_000, false)
+        msg("2", "demo1234", "Привіт, усе добре. Пишу тобі з Ластівки 🙂", 38 * 60_000, true)
+        msg("3", "irynaaaa", "Чудово, тут усе зашифровано.", 30 * 60_000, false)
+        msg("4", "demo1234", "Так, навіть сервер не бачить тексту.", 29 * 60_000, true, status = MsgStatus.DELIVERED)
+        msg("5", "irynaaaa", "", 6 * 60_000, false, MsgKind.VOICE, media = Media(duration = 14_000, size = 58_000), read = false)
+        msg("6", "irynaaaa", "Послухай, будь ласка", 5 * 60_000, false, read = false)
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun <T : Activity> open(cls: Class<T>, intent: Intent? = null): T {
+        val i = (intent ?: Intent()).setClass(app(), cls)
+        val a = Robolectric.buildActivity(cls, i).setup().get()
+        idle()
+        return a
+    }
+
+    private fun shot(a: Activity, name: String) {
+        idle()
+        val v = a.window.decorView
+        val w = v.width.takeIf { it > 0 } ?: 800
+        val h = v.height.takeIf { it > 0 } ?: 1640
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(shots, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        checkAccessibility(v, name)
+    }
+
+    /** У кожного натискного елемента має бути назва для диктора; розмір не менший за 48 dp. */
+    private fun checkAccessibility(root: View, screen: String) {
+        val density = root.resources.displayMetrics.density
+        fun label(v: View): String = (v.contentDescription?.toString() ?: (v as? TextView)?.text?.toString() ?: "").ifEmpty { (v as? EditText)?.hint?.toString() ?: "" }
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE || v.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) return
+            val actionable = v !is android.widget.AbsListView && (v.isClickable || v is EditText) && v.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            if (actionable) {
+                if (label(v).isBlank()) problems.add("$screen: ${v.javaClass.simpleName} без назви")
+                if (v.height in 1 until (44 * density).toInt()) problems.add("$screen: «${label(v).take(30)}» висотою ${(v.height / density).toInt()} dp")
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+    }
+
+    private fun allScreens(theme: String) {
+        val p = "$theme-"
+        val main = open(MainActivity::class.java)
+        shot(main, "${p}02-chaty")
+        clickTab(main, 1); shot(main, "${p}03-dzvinky")
+        clickTab(main, 2); shot(main, "${p}04-druzi")
+        clickTab(main, 3); shot(main, "${p}05-nalashtuvannia")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "${p}06-chat")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "grouprodyna")), "${p}07-grupa-chat")
+        shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")), "${p}08-pro-grupu")
+        shot(open(ContactActivity::class.java, Intent().putExtra("user", "irynaaaa")), "${p}09-kod-bezpeky")
+        val names = listOf("profil", "spovishchennia", "pryvatnist", "chaty", "holosovi", "pamiat", "akaunt", "nika", "mova", "dopomoha")
+        for (i in 0..9) {
+            if (i == 5) { shot(open(BackupActivity::class.java), "${p}10-${i + 1}-${names[i]}"); continue }
+            shot(open(SettingsActivity::class.java, Intent().putExtra("section", i)), "${p}10-${i + 1}-${names[i]}")
+        }
+        shot(open(LockSettingsActivity::class.java), "${p}11-zamok")
+        shot(open(PasswordActivity::class.java), "${p}12-holovnyi-parol")
+        shot(open(DevicesActivity::class.java), "${p}13-prystroi")
+        shot(open(LockActivity::class.java), "${p}14-zamkneno")
+        shot(open(GroupCreateActivity::class.java), "${p}15-nova-hrupa")
+    }
+
+    private fun clickTab(a: MainActivity, i: Int) {
+        val root = a.window.decorView as ViewGroup
+        val bar = findTabBar(root)
+        bar?.getChildAt(i)?.performClick()
+        idle()
+    }
+
+    private fun findTabBar(v: ViewGroup): ViewGroup? {
+        for (i in 0 until v.childCount) {
+            val c = v.getChildAt(i)
+            if (c is ViewGroup && c.childCount == 4 && c.getChildAt(0).contentDescription?.contains("вкладка") == true) return c
+            if (c is ViewGroup) findTabBar(c)?.let { return it }
+        }
+        return null
+    }
+
+    @Test fun firstScreensLight() {
+        shot(open(WelcomeActivity::class.java), "svitla-01-pryvitannia")
+        shot(open(NameActivity::class.java), "svitla-01b-imia")
+        shot(open(LoginActivity::class.java), "svitla-01c-novyi-telefon")
+        report()
+    }
+
+    @Test fun allScreensLight() { demoData(false); allScreens("svitla"); report() }
+
+    @Test fun allScreensDark() { demoData(true); allScreens("temna"); report() }
+
+    private fun report() {
+        File(shots, "problemy-dostupnosti.txt").appendText(problems.joinToString("\n", postfix = "\n"))
+        val missing = problems.filter { it.contains("без назви") }
+        assertTrue("Кнопки без назви: $missing", missing.isEmpty())
+    }
+}

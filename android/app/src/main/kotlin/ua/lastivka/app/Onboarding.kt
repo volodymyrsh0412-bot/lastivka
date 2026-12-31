@@ -132,7 +132,7 @@ class LoginActivity : BaseActivity() {
         val googleTicket = intent.getStringExtra("google_ticket")
         screen(getString(R.string.login_title)) {
             addView(ui.text(getString(R.string.login_explain)))
-            val handle = ui.input(getString(R.string.login_handle)).apply { contentDescription = getString(R.string.login_handle); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD }
+            val handle = ui.input(getString(R.string.login_handle)).apply { inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD; typeface = android.graphics.Typeface.DEFAULT }
             if (googleTicket == null) addView(handle)
             val hintText = ui.text("", 16, p.text2)
             addView(hintText)

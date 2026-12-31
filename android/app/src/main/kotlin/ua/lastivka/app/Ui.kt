@@ -111,6 +111,7 @@ open class Ui(val ctx: Context, val p: Palette) {
 
     fun password(hint: String): EditText = input(hint).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        typeface = android.graphics.Typeface.DEFAULT // підказка звичайним шрифтом, а не моноширинним
     }
 
     fun check(text: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox = CheckBox(ctx).apply {

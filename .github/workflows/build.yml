@@ -1,0 +1,51 @@
+# Збирає Ластівку на GitHub: перевірки, шифрування, сервер, APK.
+# Адреса сервера береться зі змінної репозиторію LASTIVKA_SERVER
+# (її ставить файл встановлення сервера). Ключ підпису — із секретів
+# LASTIVKA_KEYSTORE_B64 і LASTIVKA_KEYSTORE_PASS; без них APK
+# підписується одноразовим ключем лише для перевірки.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Інструменти
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aapt dalvik-exchange zipalign apksigner android-framework-res openjdk-17-jdk-headless
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Перевірки (шифрування, сервер, обмін повідомленнями)
+        run: |
+          (cd server && npm ci)
+          sh tools/test-all.sh
+      - name: Бібліотека шифрування для Android
+        run: sh tools/build-crypto-android.sh
+      - name: Ключ підпису
+        env:
+          KS: ${{ secrets.LASTIVKA_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.lastivka
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.lastivka/release.jks; echo "LASTIVKA_KEYSTORE=$HOME/.lastivka/release.jks" >> $GITHUB_ENV; fi
+      - name: APK
+        env:
+          LASTIVKA_KEYSTORE_PASS: ${{ secrets.LASTIVKA_KEYSTORE_PASS }}
+          SERVER: ${{ vars.LASTIVKA_SERVER }}
+        run: |
+          cd android
+          gradle :app:apk -Plastivka.build=${{ github.run_number }} ${SERVER:+-Plastivka.server=$SERVER}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lastivka-${{ github.run_number }}
+          path: build/lastivka-*.apk

@@ -151,7 +151,7 @@ class ChatActivity : BaseActivity() {
         val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)); minimumHeight = ui.dp(64) }
         val white = 0xFFFFFFFF.toInt()
         bar.addView(ui.icon(R.drawable.ic_arrow_back, getString(R.string.back), white) { finish() })
-        val col = ui.vertical().apply { setPadding(ui.dp(8), 0, 0, 0); isFocusable = true; background = ui.ripple(null, white); isClickable = true
+        val col = ui.vertical().also { headerInfo = it }.apply { setPadding(ui.dp(8), 0, 0, 0); isFocusable = true; background = ui.ripple(null, white); isClickable = true
             setOnClickListener { openInfo() } }
         col.addView(TextView(this).apply { text = m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
@@ -163,6 +163,8 @@ class ChatActivity : BaseActivity() {
         bar.addView(ui.icon(R.drawable.ic_more_vert, getString(R.string.more), white) { moreMenu() })
         return bar
     }
+
+    private var headerInfo: View? = null
 
     private fun updateSubtitle() {
         val t = if (isGroup) {
@@ -181,6 +183,7 @@ class ChatActivity : BaseActivity() {
             }
         }
         subtitle.text = t
+        headerInfo?.contentDescription = listOf(m.chatTitle(chatId), t).filter { it.isNotEmpty() }.joinToString(", ")
         subtitle.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
     }
 

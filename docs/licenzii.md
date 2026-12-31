@@ -1,0 +1,35 @@
+# Чужі бібліотеки, картинки і звуки
+
+## Бібліотеки
+
+| Що | Навіщо | Ліцензія |
+|---|---|---|
+| vodozemac (Matrix.org) | шифрування Olm і Megolm | Apache 2.0 |
+| RustCrypto: argon2, chacha20poly1305, sha2 | копії, головний пароль | MIT або Apache 2.0 |
+| jni (Rust) | зв'язок Rust і Kotlin | MIT або Apache 2.0 |
+| serde, serde_json, base64, rand, zeroize (Rust) | службове | MIT або Apache 2.0 |
+| Kotlin stdlib (JetBrains) | мова програми | Apache 2.0 |
+| OkHttp, Okio (Square) | з'єднання з сервером | Apache 2.0 |
+| org.json | розбір JSON у перевірках | JSON License (лише в перевірках, у програму не входить) |
+| Robolectric | перевірка екранів на комп'ютері (у програму не входить) | MIT |
+| Cloudflare Workers, wrangler | сервер | Apache 2.0 / MIT |
+| Бібліотеки Android (android-all з Maven Central) | лише для збірки, у програму не входять | Apache 2.0 |
+
+## Значки кнопок
+
+Material Icons від Google, ліцензія Apache 2.0. Джерело: github.com/google/material-design-icons.
+Використано: chat, call, group, settings, add, search, mic, send, attach_file, videocam, arrow_back,
+more_vert, close, lock, person_add, share, content_copy, sms, play_arrow, pause, check, done_all,
+schedule, error, photo, insert_drive_file, download, push_pin, volume_off, reply, edit, delete,
+forward, block, flag, cloud, vpn_key, fingerprint, info, help, backup, person, photo_camera,
+call_missed, visibility, phone_missed. Файли SVG лежать в `art/icons/`.
+
+## Малюнки «Ластівки»
+
+Значок (три варіанти), малюнок привітального екрана, силует для сповіщень і смужка вишивки
+намальовані для «Ластівки» (файл `art/swallow.py`, код малює їх фігурами). Автор: Claude для проєкту «Ластівка».
+Ліцензія та сама, що й у коду програми. Чужих картинок немає.
+
+## Звуки
+
+Чужих звуків немає. Сигнал перед записом голосового — стандартний тон Android (ToneGenerator).

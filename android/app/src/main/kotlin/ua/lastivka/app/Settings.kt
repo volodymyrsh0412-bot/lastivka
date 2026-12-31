@@ -235,7 +235,7 @@ class LockSettingsActivity : BaseActivity() {
 
     private fun askPin(done: (String) -> Unit) {
         val box = ui.vertical(20)
-        val e = ui.password(getString(R.string.pin_field)).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD; contentDescription = getString(R.string.pin_field) }
+        val e = ui.password(getString(R.string.pin_field)).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD; typeface = android.graphics.Typeface.DEFAULT }
         box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e)
         AlertDialog.Builder(this).setTitle(R.string.pin_new).setView(box).setPositiveButton(R.string.save) { _, _ ->
             val pin = e.text.toString()
