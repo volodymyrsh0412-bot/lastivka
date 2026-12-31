@@ -4,13 +4,14 @@ name = "lastivka-server"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
 
 [vars]
 JURISDICTION = "eu"
 POW_BITS = "18"
 REGISTER_PER_IP = "5"
 DOWNLOAD_URL = ""
-APK_CERT_SHA256 = ""
+APK_CERT_SHA256 = "29:37:E8:DE:04:79:5F:67:DE:10:92:57:B5:A3:C5:75:E2:79:93:87:3A:9F:FE:9C:9E:BD:AA:8A:57:D3:ED:87"
 
 [[durable_objects.bindings]]
 name = "DIRECTORY"
