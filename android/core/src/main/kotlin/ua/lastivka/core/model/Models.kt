@@ -40,13 +40,22 @@ data class Chat(
     var muted: Boolean = false,
     var draft: String = "",
     var lastOutgoing: Boolean = false,
+    /** Звук вимкнено до цього часу (мс). Long.MAX_VALUE — назавжди. 0 — звук є. */
+    var mutedUntil: Long = 0,
+    /** Своя мелодія чату: "" — як для всіх, "none" — без звуку, інакше адреса звуку. */
+    var sound: String = "",
 ) {
+    /** Звук вимкнено зараз. Після закінчення строку вмикається сам. */
+    fun isMuted(now: Long = System.currentTimeMillis()): Boolean = muted || mutedUntil > now
+
     fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("title", title).put("lt", lastText).put("lk", lastKind)
         .put("ts", lastTs).put("unread", unread).put("pinned", pinned).put("muted", muted).put("draft", draft).put("lo", lastOutgoing)
+        .put("mu", mutedUntil).put("snd", sound)
 
     companion object {
         fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
-            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"))
+            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"),
+            o.optLong("mu"), o.optString("snd"))
     }
 }
 

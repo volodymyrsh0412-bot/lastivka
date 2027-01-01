@@ -117,7 +117,8 @@ class Notifier(private val ctx: Context) {
     private val nm = ctx.getSystemService(NotificationManager::class.java)!!
 
     init {
-        nm.createNotificationChannel(NotificationChannel(CH_MESSAGES, ctx.getString(R.string.ch_messages), NotificationManager.IMPORTANCE_HIGH))
+        // Старий спільний канал повідомлень замінено каналами з мелодіями (див. ChannelBook).
+        try { nm.deleteNotificationChannel(CH_MESSAGES) } catch (e: Exception) { }
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, ctx.getString(R.string.ch_quiet), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, ctx.getString(R.string.ch_alerts), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN))
@@ -133,25 +134,34 @@ class Notifier(private val ctx: Context) {
 
     fun message(chat: Chat, msg: Message, sender: String) {
         val m = ctx.app.messenger
-        if (chat.muted) return
+        if (chat.isMuted()) return
         val locked = ctx.app.lock.enabled
         val show = m.setting("notif_show", "text")
         val title: String
         val text: String
+        var showsTime = false
         when {
             locked && !m.settingBool("lock_show_name", false) -> { title = ctx.getString(R.string.app_name); text = ctx.getString(R.string.notif_new_message) }
             locked || show == "name" -> { title = if (chat.kind == "group") chat.title else sender; text = ctx.getString(R.string.notif_new_message) }
             show == "none" -> { title = ctx.getString(R.string.app_name); text = ctx.getString(R.string.notif_new_message) }
             else -> {
-                title = if (chat.kind == "group") chat.title else sender
+                // Вигляд сповіщення вибирає людина: частини і їхній порядок (А3).
+                val type = SoundTypes.of(chat)
+                val order = ua.lastivka.core.ReadOrder.decode(m.setting("nf_$type", ""), ua.lastivka.core.ReadOrder.NOTIF_PARTS, ua.lastivka.core.ReadOrder.notifDefault(type))
+                val style = ua.lastivka.core.TimeStyle.decode(m.setting("nfs_$type", ""))
                 val body = when (msg.kind) { MsgKind.VOICE -> ctx.getString(R.string.kind_voice); MsgKind.PHOTO -> ctx.getString(R.string.kind_photo); MsgKind.FILE -> ctx.getString(R.string.kind_file); else -> msg.text }
-                text = if (chat.kind == "group") "$sender: $body" else body
+                val values = mapOf("name" to sender, "title" to (if (type == "direct") "" else chat.title), "text" to body)
+                title = ""
+                text = ua.lastivka.core.Phrase.compose(order, style, values, msg.ts, System.currentTimeMillis())
+                showsTime = order.enabled.any { it == "date" || it == "time" }
             }
         }
         val quiet = quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
         val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(ctx, if (quiet) CH_QUIET else CH_MESSAGES).setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
+        val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat), chat)
+        val n = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
+            .setShowWhen(!showsTime) // якщо час уже в тексті, Android його не показує вдруге
             .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
             .setColor(0xFF1A4FA0.toInt()).setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setNumber(chat.unread).build()
@@ -172,7 +182,7 @@ class Notifier(private val ctx: Context) {
     }
 
     fun simple(id: Int, title: String, text: String) {
-        val n = Notification.Builder(ctx, CH_MESSAGES).setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text).setAutoCancel(true)
+        val n = Notification.Builder(ctx, ChannelBook(ctx).channelFor("direct", null)).setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java).putExtra("tab", 2), PendingIntent.FLAG_IMMUTABLE)).build()
         nm.notify(id, n)
     }

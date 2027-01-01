@@ -260,7 +260,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         }
         bottom.addView(TextView(a).apply { text = preview; textSize = 16f; setTextColor(p.text2); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (c.pinned) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_push_pin); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
-        if (c.muted) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_volume_off); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
+        if (c.isMuted()) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_volume_off); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
         if (c.unread > 0) bottom.addView(ui.badge(c.unread))
         mid.addView(bottom)
         row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -269,12 +269,12 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         if (preview.isNotEmpty()) parts.add(preview)
         if (c.lastTs > 0) parts.add(time(c.lastTs))
         if (c.pinned) parts.add(a.getString(R.string.pinned))
-        if (c.muted) parts.add(a.getString(R.string.muted))
+        if (c.isMuted()) parts.add(mutedText(a, c))
         mid.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         row.contentDescription = parts.joinToString(", ")
         row.accessibilityActions(listOf(
             a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { a.app.messenger.setPinned(c.id, !c.pinned) },
-            a.getString(if (c.muted) R.string.unmute else R.string.mute) to { a.app.messenger.setMuted(c.id, !c.muted) },
+            a.getString(if (c.isMuted()) R.string.unmute else R.string.mute) to { a.muteChat(c.id) { reload() } },
         ))
         return row
     }

@@ -96,7 +96,7 @@ abstract class BaseActivity : Activity() {
         else -> getString(R.string.err_generic, e.message ?: e.javaClass.simpleName)
     }
 
-    fun showError(e: Exception) = info(getString(R.string.error_title), errorText(e))
+    fun showError(e: Exception) { ChatSounds.play(this, "error"); info(getString(R.string.error_title), errorText(e)) }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 

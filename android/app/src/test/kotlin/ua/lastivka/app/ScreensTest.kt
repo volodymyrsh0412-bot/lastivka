@@ -135,6 +135,13 @@ class ScreensTest {
         shot(open(DevicesActivity::class.java), "${p}13-prystroi")
         shot(open(LockActivity::class.java), "${p}14-zamkneno")
         shot(open(GroupCreateActivity::class.java), "${p}15-nova-hrupa")
+        // Частина А (завдання 0.3)
+        shot(open(SoundsActivity::class.java), "${p}20-melodii")
+        shot(open(SoundsActivity::class.java, Intent().putExtra("type", "group")), "${p}20b-melodiia-hrup")
+        shot(open(SoundsActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "${p}20c-melodiia-chatu")
+        shot(open(LookActivity::class.java, Intent().putExtra("mode", "notif")), "${p}21-vyhliad-spovishchennia")
+        shot(open(LookActivity::class.java, Intent().putExtra("mode", "msg")), "${p}22-yak-chytaty-povidomlennia")
+        shot(open(ChatSoundsActivity::class.java), "${p}23-zvuky-v-chati")
     }
 
     private fun clickTab(a: MainActivity, i: Int) {

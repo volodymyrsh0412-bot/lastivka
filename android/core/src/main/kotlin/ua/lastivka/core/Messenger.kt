@@ -318,7 +318,10 @@ class Messenger(
     }
 
     fun setPinned(chatId: String, pinned: Boolean) { store.chat(chatId)?.let { it.pinned = pinned; store.saveChat(it); emit(Event.ChatsChanged) } }
-    fun setMuted(chatId: String, muted: Boolean) { store.chat(chatId)?.let { it.muted = muted; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setMuted(chatId: String, muted: Boolean) = muteUntil(chatId, if (muted) Long.MAX_VALUE else 0)
+    /** Вимкнути звук чату до часу until (мс). 0 — увімкнути, Long.MAX_VALUE — назавжди. */
+    fun muteUntil(chatId: String, until: Long) { store.chat(chatId)?.let { it.muted = false; it.mutedUntil = until; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setChatSound(chatId: String, sound: String) { store.chat(chatId)?.let { it.sound = sound; store.saveChat(it); emit(Event.ChatsChanged) } }
     fun setDraft(chatId: String, draft: String) { store.chat(chatId)?.let { if (it.draft != draft) { it.draft = draft; store.saveChat(it) } } }
 
     fun clearChat(chatId: String) {

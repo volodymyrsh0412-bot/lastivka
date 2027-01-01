@@ -108,7 +108,10 @@ class SettingsActivity : BaseActivity() {
     // 2. Сповіщення
     private fun notifications() {
         check("notif_sound", true, R.string.notif_sound)
-        check("notif_vibrate", true, R.string.notif_vibrate)
+        check("notif_vibrate", true, R.string.notif_vibrate) { ChannelBook(this).rebuildAll() }
+        body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
+        body.addView(ui.row(getString(R.string.chat_snd_title), getString(R.string.chat_snd_sub)) { startActivity(Intent(this, ChatSoundsActivity::class.java)) })
         radio(R.string.notif_show, "notif_show", "text", listOf("text" to R.string.notif_show_text, "name" to R.string.notif_show_name, "none" to R.string.notif_show_none))
         check("quiet_on", false, R.string.quiet_hours) { build() }
         if (m.settingBool("quiet_on", false)) {
@@ -150,6 +153,7 @@ class SettingsActivity : BaseActivity() {
         radio(R.string.theme, "theme", "system", listOf("system" to R.string.theme_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark))
         check("pattern", true, R.string.chat_pattern)
         check("enter_sends", false, R.string.enter_sends)
+        body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
     }
 
     // 5. Голосові

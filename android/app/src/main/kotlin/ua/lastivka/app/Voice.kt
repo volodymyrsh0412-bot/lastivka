@@ -78,8 +78,9 @@ class VoiceRecorder(private val ctx: Context) {
 
     companion object {
         /** Короткий сигнал перед записом, щоб людина знала, що можна говорити. */
-        fun beep(after: () -> Unit) {
-            try { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (e: Exception) { }
+        /** Звук «початок запису» (свій, з перемикачем у «Звуках у чаті»), потім запис. */
+        fun beep(ctx: android.content.Context, after: () -> Unit) {
+            ChatSounds.play(ctx, "rec_start")
             Handler(Looper.getMainLooper()).postDelayed(after, 350)
         }
     }

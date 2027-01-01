@@ -128,6 +128,7 @@ class ChatActivity : BaseActivity() {
             is Event.Incoming -> if (e.chat.id == chatId) {
                 val what = when (e.message.kind) { MsgKind.VOICE -> getString(R.string.kind_voice); MsgKind.PHOTO -> getString(R.string.kind_photo); MsgKind.FILE -> getString(R.string.kind_file); else -> e.message.text }
                 announce(getString(R.string.new_from, e.senderName, what))
+                ChatSounds.play(this, "received")
                 bg { m.markRead(chatId) }
                 if (e.message.kind == MsgKind.VOICE && m.settingBool("voice_autoplay", true) && VoicePlayer.playing) { /* дограє чергу */ }
             }
@@ -203,7 +204,8 @@ class ChatActivity : BaseActivity() {
         val chat = m.store.chat(chatId) ?: return
         val items = mutableListOf<Pair<String, () -> Unit>>(
             getString(R.string.search_in_chat) to { searchInChat() },
-            getString(if (chat.muted) R.string.unmute else R.string.mute) to { m.setMuted(chatId, !chat.muted); toast(getString(if (chat.muted) R.string.unmuted else R.string.muted_done)) },
+            getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
+            getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) },
             getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) },
             getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } },
         )
@@ -284,7 +286,7 @@ class ChatActivity : BaseActivity() {
         val ed = editing
         input.setText("")
         if (ed != null) { editing = null; bg { m.edit(ed, text) } }
-        else { val r = replyTo?.msgId ?: ""; bg { m.sendText(chatId, text, replyTo = r) } }
+        else { val r = replyTo?.msgId ?: ""; bg { m.sendText(chatId, text, replyTo = r) }; ChatSounds.play(this, "sent") }
         clearReply()
         // Після надсилання фокус лишається в полі для тексту.
         input.requestFocus()
@@ -301,8 +303,8 @@ class ChatActivity : BaseActivity() {
         announce(getString(R.string.recording_started))
         // Пауза, щоб диктор договорив і його голос не потрапив у запис.
         app.main.postDelayed({
-            VoiceRecorder.beep {
-                if (!recorder.start()) { info(getString(R.string.error_title), getString(R.string.mic_error)); return@beep }
+            VoiceRecorder.beep(this) {
+                if (!recorder.start()) { ChatSounds.play(this, "error"); info(getString(R.string.error_title), getString(R.string.mic_error)); return@beep }
                 recordBar.visibility = View.VISIBLE
                 updateAction()
                 tick()
@@ -321,10 +323,12 @@ class ChatActivity : BaseActivity() {
         recordBar.visibility = View.GONE
         if (!send) { recorder.cancel(); announce(getString(R.string.recording_cancelled)); updateAction(); return }
         val r = recorder.stop()
+        ChatSounds.play(this, "rec_end")
         updateAction()
         if (r == null) { announce(getString(R.string.recording_too_short)); return }
         announce(getString(R.string.voice_sent))
         bg { m.sendMedia(chatId, MsgKind.VOICE, r.first, "audio/mp4", "voice.m4a", durationMs = r.second); r.first.delete() }
+        ChatSounds.play(this, "sent")
     }
 
     private fun recordPanel(): LinearLayout = ui.horizontal().apply {
@@ -444,12 +448,16 @@ class ChatActivity : BaseActivity() {
 
     // ---------- опис повідомлення для диктора: хто, текст, час, прочитано чи ні
 
+    /** Як диктор читає повідомлення: частини і порядок вибирає людина (А4), від початку як раніше. */
+    private val readOrder by lazy { ua.lastivka.core.ReadOrder.decode(m.setting("mf", ""), ua.lastivka.core.ReadOrder.MESSAGE_PARTS, ua.lastivka.core.ReadOrder.messageDefault) }
+    private val readStyle by lazy { ua.lastivka.core.TimeStyle.decode(m.setting("mfs", "")) }
+
     fun describe(msg: Message): String {
         val who = if (msg.outgoing) getString(R.string.you) else if (msg.kind == MsgKind.SYSTEM) "" else m.nameOf(msg.sender)
-        val parts = mutableListOf<String>()
-        if (who.isNotEmpty()) parts.add(who)
-        if (msg.forwarded) parts.add(getString(R.string.forwarded_mark))
-        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.let { parts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
+        val textParts = mutableListOf<String>()
+        if (msg.forwarded) textParts.add(getString(R.string.forwarded_mark))
+        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.let { textParts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
+        val parts = textParts
         parts.add(when {
             msg.deleted -> getString(R.string.message_deleted)
             msg.kind == MsgKind.VOICE -> getString(R.string.voice_desc, (msg.media?.duration ?: 0) / 1000) + if (VoicePlayer.currentId == msg.msgId) ", " + getString(R.string.playing) else ""
@@ -458,14 +466,23 @@ class ChatActivity : BaseActivity() {
             else -> msg.text
         })
         if (msg.edited) parts.add(getString(R.string.edited))
-        if (msg.kind != MsgKind.SYSTEM) parts.add(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.ts)))
-        if (msg.outgoing) parts.add(getString(when (msg.status) {
-            MsgStatus.SENDING -> R.string.st_sending; MsgStatus.SENT -> R.string.st_sent; MsgStatus.DELIVERED -> R.string.st_delivered
-            MsgStatus.READ -> R.string.st_read; else -> R.string.st_failed
-        })) else if (msg.kind != MsgKind.SYSTEM && msg.readAt == 0L) parts.add(getString(R.string.st_new))
         val r = msg.reactions
         if (r.length() > 0) parts.add(getString(R.string.reactions_desc, r.keys().asSequence().map { r.getString(it) }.groupBy { it }.map { "${it.key} ${it.value.size}" }.joinToString(" ")))
-        return parts.joinToString(", ")
+        if (msg.kind == MsgKind.SYSTEM) return parts.joinToString(", ")
+        val read = if (msg.outgoing) getString(when (msg.status) {
+            MsgStatus.SENDING -> R.string.st_sending; MsgStatus.SENT -> R.string.st_sent; MsgStatus.DELIVERED -> R.string.st_delivered
+            MsgStatus.READ -> R.string.st_read; else -> R.string.st_failed
+        }) else if (msg.readAt == 0L) getString(R.string.st_new) else ""
+        // Час як раніше («21:44»), якщо людина не вибрала «5 хвилин тому».
+        val timeText = if (readStyle.relative) ua.lastivka.core.Phrase.time(msg.ts, System.currentTimeMillis(), true) else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.ts))
+        val out = ArrayList<String>()
+        for (p in readOrder.enabled) when (p) {
+            "name" -> if (who.isNotEmpty()) out.add(who)
+            "text" -> out.add(parts.joinToString(", "))
+            "time" -> out.add(timeText)
+            "read" -> if (read.isNotEmpty()) out.add(read)
+        }
+        return out.joinToString(", ")
     }
 }
 

@@ -69,6 +69,9 @@
         <activity android:name=".SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".LockSettingsActivity" android:exported="false"/>
         <activity android:name=".DevicesActivity" android:exported="false"/>
+        <activity android:name=".SoundsActivity" android:exported="false"/>
+        <activity android:name=".LookActivity" android:exported="false"/>
+        <activity android:name=".ChatSoundsActivity" android:exported="false"/>
         <activity android:name=".BackupActivity" android:exported="false"/>
         <activity android:name=".ContactActivity" android:exported="false"/>
         <activity android:name=".GroupCreateActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
