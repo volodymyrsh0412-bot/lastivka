@@ -869,8 +869,6 @@ object Calls {
     // ------------------------------------------------------------ звук дзвінка: режим, фокус, динамік для диктора
 
     private var focus: android.media.AudioFocusRequest? = null
-    private var prox: android.hardware.SensorEventListener? = null
-    private var near = false
     /** Звичайний телефонний дзвінок поставив нашу розмову на утримання — після нього продовжуємо. */
     private var systemHold = false
 
@@ -912,35 +910,14 @@ object Calls {
         manualRoute = false
         val r = routes(ctx)
         val head = headsetRoute(ctx)
-        // Навушники — туди; відео, «Починати дзвінок через динамік» або працює диктор — динамік; інакше слухавка.
-        val toSpeaker = head == null && (video || msgr.settingBool("call_start_speaker", false) || readerOn(ctx))
+        // Голосовий дзвінок починається у слухавку, як звичайний телефон, з диктором так само (рішення власника, 1 січня 2027).
+        // Динамік — лише для відео або коли людина сама ввімкнула «Починати дзвінок через динамік». Датчик вихід звуку не перемикає.
+        val toSpeaker = head == null && (video || msgr.settingBool("call_start_speaker", false))
         applyRoute(ctx, head ?: r.first { it.id == if (toSpeaker) -2 else -1 })
-        if (head == null && !video && toSpeaker) watchEar(ctx)
-    }
-
-    private fun readerOn(ctx: Context) = ctx.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
-
-    /** Піднесли до вуха — слухавка, забрали від вуха — динамік. Лише поки людина сама нічого не вибирала. */
-    private fun watchEar(ctx: Context) {
-        val sm = ctx.getSystemService(android.hardware.SensorManager::class.java) ?: return
-        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) ?: return
-        val far = Runnable { if (active && !manualRoute && !near && headsetRoute(ctx) == null) applyRoute(ctx, routes(ctx).first { it.id == -2 }) }
-        prox = object : android.hardware.SensorEventListener {
-            override fun onSensorChanged(e: android.hardware.SensorEvent) {
-                val n = e.values[0] < minOf(5f, sensor.maximumRange)
-                if (n == near) return
-                near = n
-                if (!active || manualRoute || headsetRoute(ctx) != null) return
-                main.removeCallbacks(far)
-                if (n) applyRoute(ctx, routes(ctx).first { it.id == -1 }) else main.postDelayed(far, 700)
-            }
-            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
-        }.also { sm.registerListener(it, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL, main) }
     }
 
     /** Звичайний режим і звичайний вихід звуку. Кличеться після кінця останньої розмови і після запуску, якщо програма впала. */
     fun restoreAudio(ctx: Context) {
-        prox?.let { ctx.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(it) }; prox = null; near = false
         systemHold = false
         val am = ctx.getSystemService(AudioManager::class.java)
         Tones.release()
