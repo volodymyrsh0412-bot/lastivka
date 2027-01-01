@@ -220,6 +220,9 @@ export class Mailbox extends DurableObject<Env> {
       has_password: this.get("login_verifier") !== null,
       hint: this.get("hint") ?? "",
       google: this.get("google_sub") !== null,
+      // Останній сигнал через Google: коли і що відповів Google (200 — прийняв, 404 — адреса не діє, 0 — ключ сервера не підійшов).
+      push_at: Number((this.get("push_last") ?? "0:0").split(":")[0]),
+      push_code: Number((this.get("push_last") ?? "0:0").split(":")[1]),
     };
   }
 
@@ -653,6 +656,7 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   async inbox(limit = 100) {
+    this.fetched++;
     if (this.fresh) return [];
     const rows = this.sql.exec("SELECT seq, id, sender, type, body, grp, ts FROM messages ORDER BY seq LIMIT ?", Math.min(limit, 200)).toArray();
     return rows.map((r) => ({
@@ -674,7 +678,23 @@ export class Mailbox extends DurableObject<Env> {
       try { ws.send('{"t":"new"}'); } catch { /* закритий */ }
     }
     if (!sockets.length) await this.pushWake("new");
+    else if (!this.pushTimer) this.ctx.waitUntil(this.pushIfSilent(this.fetched));
     await this.ensureAlarm();
+  }
+
+  /** Скільки разів телефон забирав повідомлення (для pushIfSilent). */
+  private fetched = 0;
+  private pushTimer = false;
+
+  /**
+   * З'єднання відкрите, але телефон міг «заморозити» програму з вимкненим екраном (OnePlus): сигнал у з'єднання
+   * тоді губиться, і дзвінок починався лише після відкриття програми. Якщо за 2 секунди ніхто не забрав нове —
+   * будимо телефон через Google. Двох однакових сповіщень не буде: сигнал порожній, повідомлення має свій номер.
+   */
+  private async pushIfSilent(before: number) {
+    this.pushTimer = true;
+    try { await new Promise((r) => setTimeout(r, 2000)); } finally { this.pushTimer = false; }
+    if (this.fetched === before) await this.pushWake("new");
   }
 
   private async pushWake(kind: string) {
@@ -682,8 +702,10 @@ export class Mailbox extends DurableObject<Env> {
     if (token && this.env.FCM_SERVICE_ACCOUNT) {
       try {
         // Зб. 11: адреса більше не діє — забуваємо її, щоб не слати даремно. Програма покладе нову сама.
-        if ((await sendPush(this.env, token, kind)) === 404) this.set("push_token", null);
-      } catch { /* сповіщення не обов'язкове */ }
+        const code = await sendPush(this.env, token, kind);
+        this.set("push_last", `${now()}:${code}`);
+        if (code === 404) this.set("push_token", null);
+      } catch { this.set("push_last", `${now()}:0`); /* сповіщення не обов'язкове */ }
     }
   }
 

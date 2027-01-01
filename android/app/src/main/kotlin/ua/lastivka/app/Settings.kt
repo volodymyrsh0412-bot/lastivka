@@ -193,6 +193,13 @@ class SettingsActivity : BaseActivity() {
         }
         // Рядок лише для читання: не кнопка (нічого не відкриває), тому не натискається.
         body.addView(ui.row(getString(R.string.push_how), getString(how)) {}.apply { isClickable = false; background = null })
+        if (Push.working(this)) {
+            // Чи доходить сигнал від Google до цього телефона: час від сервера і час на телефоні.
+            val row = ui.text(getString(R.string.sig_title) + ". " + Push.lastSignal(this, m.serverSettings()), 15, p.text2)
+            body.addView(row)
+            app.bg { m.updateProfile(JSONObject()); app.main.post { if (!isFinishing) row.text = getString(R.string.sig_title) + ". " + Push.lastSignal(this, m.serverSettings()) } }
+        }
+        Calls.soundReport(this).let { if (it.isNotEmpty()) body.addView(ui.text(it, 15, p.text2)) }
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
         // Зб. 11, пункт 2: на Samsung — кроки про «сплячі програми».
         if (Diagnostics.isSamsung()) body.addView(ui.row(getString(R.string.samsung_title), getString(R.string.samsung_row_sub)) { Diagnostics.samsungSteps(this) })
@@ -374,7 +381,7 @@ class SettingsActivity : BaseActivity() {
             body.postDelayed({
                 val am = getSystemService(android.media.AudioManager::class.java)
                 info(getString(R.string.restore_sound), getString(if (am?.mode == android.media.AudioManager.MODE_NORMAL) R.string.restore_sound_done else R.string.restore_sound_still))
-            }, 1300)
+            }, 1800)
         })
         body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
             val text = getString(R.string.about_build, BuildInfo.BUILD) + "\nAndroid ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}"

@@ -45,6 +45,20 @@ def whoosh():
     return out
 
 
+def pop():
+    """Текст надіслано: м'який щиглик і короткий висхідний тон, 0,13 с — чути і в навушниках Bluetooth."""
+    import math as _m
+    n = int(RATE * 0.13); out = []; ph = 0.0
+    for i in range(n):
+        t = i / n
+        ph += 2 * _m.pi * (620 + 520 * t) / RATE
+        out.append(_m.sin(ph) * (1 - t) ** 2 * min(1.0, i / (RATE * 0.004)))
+    c = soft_click()
+    for i in range(min(len(c), n)):
+        out[i] = 0.6 * out[i] + 0.6 * c[i]
+    return out
+
+
 def soft_click():
     # Текст надіслано: м'який низький щиглик, 45 мс.
     n = int(0.045 * RATE); out = []
@@ -66,9 +80,26 @@ def typewriter_key():
     return out
 
 
+def mic_double():
+    """Початок запису: подвійний щиглик «тік-так», 0,13 с. Один клац на 60 мс губився в навушниках Bluetooth."""
+    a = mic_click(); b = mic_click(); gap = int(RATE * 0.07)
+    out = [0.0] * (gap + len(b))
+    for i, x in enumerate(a): out[i] += 0.8 * x
+    for i, x in enumerate(b): out[gap + i] += x
+    return out
+
+
+def louder(name, vol):
+    """Готовий звук — гучніше, без зміни самого звуку."""
+    with wave.open(os.path.join(OUT, name), "rb") as w:
+        d = struct.unpack("<%dh" % w.getnframes(), w.readframes(w.getnframes()))
+    write(name, [x / 32768 for x in d], vol)
+
+
 if __name__ == "__main__":
-    write("snd_rec_start.wav", mic_click(), 0.35)
-    write("snd_voice_sent.wav", whoosh(), 0.35)
-    write("snd_sent.wav", soft_click(), 0.3)
-    write("snd_typing.wav", typewriter_key(), 0.3)
+    write("snd_rec_start.wav", mic_double(), 0.9)
+    write("snd_voice_sent.wav", whoosh(), 0.9)
+    write("snd_sent.wav", pop(), 0.8)
+    write("snd_typing.wav", typewriter_key(), 0.6)
+    for f in ("snd_received.wav", "snd_rec_end.wav", "snd_error.wav"): louder(f, 0.8)
     print("готово")

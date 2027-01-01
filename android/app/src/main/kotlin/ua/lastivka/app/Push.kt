@@ -64,6 +64,20 @@ object Push {
 
     fun working(ctx: Context) = state(ctx) == State.OK
 
+    fun noteReceived(ctx: Context) = prefs(ctx).edit().putLong("got_at", System.currentTimeMillis()).apply()
+
+    /** Рядок «Сигнал від Google»: чи надсилав його сервер, що відповів Google і чи дійшов він до телефона. */
+    fun lastSignal(ctx: Context, server: JSONObject): String {
+        fun time(t: Long) = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
+        val at = server.optLong("push_at"); val code = server.optInt("push_code"); val got = prefs(ctx).getLong("got_at", 0)
+        val a = when {
+            at == 0L -> ctx.getString(R.string.sig_not_sent)
+            code in 200..299 -> ctx.getString(R.string.sig_sent, time(at))
+            else -> ctx.getString(R.string.sig_refused, time(at), code.toString())
+        }
+        return a + " " + if (got == 0L) ctx.getString(R.string.sig_never) else ctx.getString(R.string.sig_got, time(got))
+    }
+
     /** Отримати (або оновити) адресу і покласти її в усі акаунти. Викликати не з головного потоку. */
     @Synchronized fun refresh(ctx: Context) {
         if (!available(ctx)) return
@@ -78,6 +92,12 @@ object Push {
             }
             p.edit().remove("error").apply()
             upload(ctx, token)
+            // Google сказав серверу, що ця адреса вже не діє: беремо нову, а не кладемо ту саму ще раз.
+            if (ctx.app.readyMessengers().any { (_, m) -> m.serverSettings().let { it.optInt("push_code", 200) == 404 && it.optLong("push_at") > p.getLong("token_at", 0) } }) {
+                val t = register(ctx, fisAuth(ctx))
+                p.edit().putString("token", t).putLong("token_at", System.currentTimeMillis()).apply()
+                upload(ctx, t)
+            }
         } catch (e: Exception) {
             p.edit().putString("error", e.javaClass.simpleName + ": " + (e.message ?: "").take(80)).apply()
             android.util.Log.w(TAG, "error " + e.javaClass.simpleName + " " + (e.message ?: "").take(80))
@@ -236,6 +256,7 @@ class PushReceiver : BroadcastReceiver() {
         if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
         val real = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("wrapped_intent", Intent::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra("wrapped_intent")) ?: intent
         if (real.action != null && real.action != "com.google.android.c2dm.intent.RECEIVE") return
+        Push.noteReceived(ctx)
         val kind = real.getStringExtra("t") ?: real.getStringExtra("message_type") ?: "new"
         val app = ctx.app
         val pending = goAsync()

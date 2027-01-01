@@ -229,7 +229,8 @@ class LastivkaApp : Application() {
      */
     fun wakeFromPush(kind: String, done: () -> Unit) {
         pushWakeUntil = android.os.SystemClock.elapsedRealtime() + 60_000L
-        main.post { try { connect() } catch (e: Exception) { } }
+        // Сигнал прийшов, хоч з'єднання ніби відкрите: воно «висить» після сну телефона — відкриваємо нове.
+        main.post { try { val stale = readyMessengers().filter { it.second.socketOpen }; connect(); for ((_, mm) in stale) mm.reconnectNow() } catch (e: Exception) { } }
         pool.execute {
             try { for ((_, mm) in readyMessengers()) try { mm.sync() } catch (e: Exception) { } } catch (e: Throwable) { }
             done()
