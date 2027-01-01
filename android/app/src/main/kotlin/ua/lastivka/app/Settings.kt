@@ -154,6 +154,19 @@ class SettingsActivity : BaseActivity() {
         check("pattern", true, R.string.chat_pattern)
         check("enter_sends", false, R.string.enter_sends)
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
+        body.addView(ui.row(getString(R.string.quick_replies), getString(R.string.quick_replies_sub)) { editQuickReplies() })
+        check("share_button_a11y", false, R.string.share_button_a11y)
+        body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
+    }
+
+    /** Список швидких відповідей: торкнутися, щоб прибрати; останній пункт — додати свою. */
+    private fun editQuickReplies() {
+        val list = QuickReplies.list(this)
+        choose(getString(R.string.quick_replies), list.map { getString(R.string.quick_remove, it) } + getString(R.string.quick_add)) { i ->
+            if (i == list.size) askLine(getString(R.string.quick_new), getString(R.string.quick_new), getString(R.string.save)) { t ->
+                if (t.isNotEmpty()) QuickReplies.save(this, list + t); editQuickReplies()
+            } else { QuickReplies.save(this, list.filterIndexed { j, _ -> j != i }); editQuickReplies() }
+        }
     }
 
     // 5. Голосові

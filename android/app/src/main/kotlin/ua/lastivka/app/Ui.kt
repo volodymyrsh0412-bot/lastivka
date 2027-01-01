@@ -269,3 +269,22 @@ fun avatarColor(key: String): Int {
     for (ch in key) { h = h xor ch.code; h *= 0x01000193 }
     return AVATAR_COLORS[(h ushr 1) % AVATAR_COLORS.size]
 }
+
+/** Вибір кількох пунктів (прапорці). Диктор читає кожен пункт із станом «позначено». */
+fun Activity.pickMany(title: String, items: List<String>, ok: String, onDone: (List<Int>) -> Unit) {
+    val checked = BooleanArray(items.size)
+    AlertDialog.Builder(this).setTitle(title)
+        .setMultiChoiceItems(items.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+        .setPositiveButton(ok) { _, _ -> onDone(checked.indices.filter { checked[it] }) }
+        .setNegativeButton(R.string.cancel, null).show()
+}
+
+/** Один рядок тексту. Порожній рядок теж передається (наприклад, «без тексту»). */
+fun Activity.askLine(title: String, hint: String, ok: String, initial: String = "", onText: (String) -> Unit) {
+    val e = android.widget.EditText(this).apply { this.hint = hint; contentDescription = hint; setText(initial); setSingleLine(false); maxLines = 4 }
+    val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; val d = (20 * resources.displayMetrics.density).toInt(); setPadding(d, d / 2, d, 0); addView(e) }
+    AlertDialog.Builder(this).setTitle(title).setView(box)
+        .setPositiveButton(ok) { _, _ -> onText(e.text.toString().trim()) }
+        .setNegativeButton(R.string.cancel, null).show()
+    e.requestFocus()
+}

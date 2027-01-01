@@ -56,6 +56,7 @@ class MainActivity : BaseActivity() {
         }
         ConnectionService.update(this)
         askInstantOnce()
+        try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
     }
 
     /**
@@ -232,7 +233,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     private val p = a.p
 
     fun reload() {
-        val all = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotEmpty() }
+        val all = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.id == ChatKind.SAVED_ID || it.draft.isNotEmpty() }
         items = if (filter.isBlank()) all else all.filter { it.title.contains(filter, true) || it.lastText.contains(filter, true) }
         notifyDataSetChanged()
     }

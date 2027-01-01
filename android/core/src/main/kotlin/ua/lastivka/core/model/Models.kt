@@ -25,7 +25,12 @@ data class Contact(
     }
 }
 
-object ChatKind { const val DIRECT = "direct"; const val GROUP = "group" }
+object ChatKind {
+    const val DIRECT = "direct"; const val GROUP = "group"
+    /** «Збережене»: чат із собою для нотаток і файлів. Живе лише на телефоні (і в копії). */
+    const val SAVED = "saved"
+    const val SAVED_ID = "saved"
+}
 
 /** Чат: на двох (id = id друга) або група (id = id групи). */
 data class Chat(

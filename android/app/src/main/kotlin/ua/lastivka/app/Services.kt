@@ -88,6 +88,23 @@ class LoginAnswerReceiver : BroadcastReceiver() {
     }
 }
 
+/** Відповідь, написана або вибрана у сповіщенні. */
+class ReplyReceiver : BroadcastReceiver() {
+    companion object { const val KEY = "reply_text" }
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val chat = intent.getStringExtra("chat") ?: return
+        val text = android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY)?.toString()?.trim() ?: return
+        if (text.isEmpty()) return
+        val app = ctx.app
+        val pending = goAsync()
+        app.pool.execute {
+            try { app.messenger.sendText(chat, text); app.messenger.markRead(chat) } catch (e: Exception) { }
+            app.notifier.cancelChat(chat)
+            pending.finish()
+        }
+    }
+}
+
 /** Свій простий постачальник файлів (замість FileProvider з AndroidX): ділитися копією та вкладеннями. */
 class FilesProvider : ContentProvider() {
     override fun onCreate() = true
@@ -160,12 +177,20 @@ class Notifier(private val ctx: Context) {
         val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat), chat)
-        val n = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
+        val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
             .setShowWhen(!showsTime) // якщо час уже в тексті, Android його не показує вдруге
             .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
             .setColor(0xFF1A4FA0.toInt()).setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
-            .setNumber(chat.unread).build()
-        nm.notify(chat.id.hashCode(), n)
+            .setNumber(chat.unread)
+        // Відповідь прямо зі сповіщення, зі швидкими відповідями (Б10). Коли телефон заблоковано Ластівкою — ні.
+        if (!locked && chat.id != ua.lastivka.core.model.ChatKind.SAVED_ID) {
+            val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY).setLabel(ctx.getString(R.string.reply_in_notif))
+                .setChoices(QuickReplies.list(ctx).take(5).toTypedArray()).build()
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(ctx, chat.id.hashCode(), Intent(ctx, ReplyReceiver::class.java).putExtra("chat", chat.id), flags)
+            nb.addAction(Notification.Action.Builder(null, ctx.getString(R.string.reply_in_notif), pi).addRemoteInput(input).build())
+        }
+        nm.notify(chat.id.hashCode(), nb.build())
     }
 
     fun cancelChat(chatId: String) = nm.cancel(chatId.hashCode())

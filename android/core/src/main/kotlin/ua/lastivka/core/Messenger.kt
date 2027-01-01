@@ -393,6 +393,7 @@ class Messenger(
         store.addMessage(m)
         touchChat(m, false)
         emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+        if (chatId == ChatKind.SAVED_ID) { m.status = MsgStatus.READ; store.updateMessage(m); emit(Event.MessagesChanged(chatId)); return m }
         try {
             uploadMedia(media)
             store.updateMessage(m)
@@ -492,6 +493,7 @@ class Messenger(
             touchChat(m, false)
             emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
         }
+        if (m.chatId == ChatKind.SAVED_ID) { m.status = MsgStatus.READ; store.updateMessage(m); emit(Event.MessagesChanged(m.chatId)); return }
         val group = store.group(m.chatId)
         try {
             if (group != null) queueGroup(group, m.msgId, payload) else queueDirect(m.chatId, m.msgId, payload)
@@ -626,6 +628,7 @@ class Messenger(
     }
 
     private fun sendToChat(chatId: String, payload: JSONObject) {
+        if (chatId == ChatKind.SAVED_ID) return // «Збережене» нікуди не надсилається
         val group = store.group(chatId)
         try {
             if (group != null) queueGroup(group, payload.getString("id"), payload) else queueDirect(chatId, payload.getString("id"), payload)
@@ -643,6 +646,11 @@ class Messenger(
     }
 
     /** Відкрили чат: усе прочитано. Позначку «прочитано» друг побачить, якщо вона увімкнена. */
+    /** Створює чат «Збережене», якщо його ще немає. */
+    fun ensureSaved(title: String) {
+        if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
+    }
+
     /** Голосові, які вже прослухали (для запису біля вуха: спершу непрослухане). */
     private val heard: MutableSet<String> by lazy { (store.get("heard")?.let { org.json.JSONArray(it) }?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()).toMutableSet() }
     fun isHeard(m: Message): Boolean = synchronized(heard) { "${m.chatId}:${m.msgId}" in heard }

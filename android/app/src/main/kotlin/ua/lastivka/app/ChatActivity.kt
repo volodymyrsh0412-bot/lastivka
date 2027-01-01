@@ -59,11 +59,13 @@ class ChatActivity : BaseActivity() {
     private val recorder by lazy { VoiceRecorder(this) }
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
     private var firstLoad = true
+    private var isSaved = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         chatId = intent.getStringExtra("chat") ?: run { finish(); return }
         isGroup = m.store.group(chatId) != null || m.store.chat(chatId)?.kind == ChatKind.GROUP
+        isSaved = chatId == ChatKind.SAVED_ID
         val root = ui.vertical()
         root.addView(header())
         // Озвучення нових повідомлень без перестрибування фокуса диктора.
@@ -118,8 +120,8 @@ class ChatActivity : BaseActivity() {
         app.notifier.cancelChat(chatId)
         m.addListener(listener)
         reload()
-        bg { m.markRead(chatId) }
-        if (!isGroup) bg { try { m.fetchProfile(chatId); runOnUiThread { updateSubtitle() } } catch (e: Exception) { } }
+        if (!isSaved) bg { m.markRead(chatId) }
+        if (!isGroup && !isSaved) bg { try { m.fetchProfile(chatId); runOnUiThread { updateSubtitle() } } catch (e: Exception) { } }
     }
 
     override fun onResume() {
@@ -206,8 +208,10 @@ class ChatActivity : BaseActivity() {
         subtitle = TextView(this).apply { setTextColor(0xFFDDE7F5.toInt()); textSize = 14f; maxLines = 1 }
         col.addView(subtitle)
         bar.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(ui.icon(R.drawable.ic_call, getString(R.string.voice_call), white) { info(getString(R.string.voice_call), getString(R.string.calls_later)) })
-        bar.addView(ui.icon(R.drawable.ic_videocam, getString(R.string.video_call), white) { info(getString(R.string.video_call), getString(R.string.calls_later)) })
+        if (!isSaved) {
+            bar.addView(ui.icon(R.drawable.ic_call, getString(R.string.voice_call), white) { info(getString(R.string.voice_call), getString(R.string.calls_later)) })
+            bar.addView(ui.icon(R.drawable.ic_videocam, getString(R.string.video_call), white) { info(getString(R.string.video_call), getString(R.string.calls_later)) })
+        }
         bar.addView(ui.icon(R.drawable.ic_more_vert, getString(R.string.more), white) { moreMenu() })
         return bar
     }
@@ -215,7 +219,7 @@ class ChatActivity : BaseActivity() {
     private var headerInfo: View? = null
 
     private fun updateSubtitle() {
-        val t = if (isGroup) {
+        val t = if (isSaved) getString(R.string.saved_sub) else if (isGroup) {
             val g = m.store.group(chatId)
             if (g == null) "" else if (g.left) getString(R.string.group_left_status) else resources.getQuantityString(R.plurals.members, g.members.size, g.members.size)
         } else {
@@ -244,12 +248,14 @@ class ChatActivity : BaseActivity() {
         val chat = m.store.chat(chatId) ?: return
         val items = mutableListOf<Pair<String, () -> Unit>>(
             getString(R.string.search_in_chat) to { searchInChat() },
+            getString(R.string.quick_replies) to { quickReply() },
             getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
             getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) },
             getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) },
             getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } },
         )
-        if (!isGroup) {
+        if (isSaved) { /* «Збережене»: без блокування і коду безпеки */ }
+        else if (!isGroup) {
             val blocked = m.store.contact(chatId)?.state == "blocked"
             items.add(getString(if (blocked) R.string.unblock else R.string.block) to {
                 if (blocked) task({ m.block(chatId, false) }, { toast(getString(R.string.unblocked)) })
@@ -258,6 +264,23 @@ class ChatActivity : BaseActivity() {
             items.add(getString(R.string.safety_code) to { startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId).putExtra("code", true)) })
         } else items.add(getString(R.string.group_info) to { openInfo() })
         choose(getString(R.string.more), items.map { it.first }) { items[it].second() }
+    }
+
+    // ---------- швидкі відповіді (Б10)
+
+    private fun quickReply() {
+        if (!canWrite()) return
+        val list = QuickReplies.list(this)
+        val items = list + getString(R.string.quick_add)
+        choose(getString(R.string.quick_replies), items) { i ->
+            if (i == list.size) askLine(getString(R.string.quick_new), getString(R.string.quick_new), getString(R.string.save)) { t ->
+                if (t.isNotEmpty()) { QuickReplies.save(this, list + t); quickReply() }
+            } else {
+                bg { m.sendText(chatId, list[i]) }
+                ChatSounds.play(this, "sent")
+                announce(getString(R.string.voice_sent_text, list[i]))
+            }
+        }
     }
 
     private fun searchInChat() {
@@ -442,7 +465,8 @@ class ChatActivity : BaseActivity() {
     private fun attach() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite()) return
-        choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file))) { i ->
+        choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file), getString(R.string.quick_replies))) { i ->
+            if (i == 2) { quickReply(); return@choose }
             val type = if (i == 0) "image/*" else "*/*"
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), if (i == 0) 10 else 11)
         }
@@ -465,6 +489,7 @@ class ChatActivity : BaseActivity() {
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             a.add(getString(R.string.forward) to { forward(msg) })
+            a.add(getString(R.string.share) to { Share.open(this, msg) })
             if (msg.outgoing && msg.kind == MsgKind.TEXT) a.add(getString(R.string.edit) to { startEdit(msg) })
             if (BuildInfo.LEVEL >= 2) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
@@ -624,6 +649,14 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         row.addView(bubble, lp)
         bubble.layoutParams = (bubble.layoutParams as LinearLayout.LayoutParams).apply { if (msg.outgoing) leftMargin = ui.dp(48) else rightMargin = ui.dp(48) }
         bubble.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (!msg.deleted && msg.kind != MsgKind.SYSTEM) {
+            // Значок «Поділитися» для зрячих. Для диктора дія є в меню; окрема кнопка — лише якщо людина її ввімкне.
+            val share = ui.icon(R.drawable.ic_share, a.getString(R.string.share), p.text2) { Share.open(a, msg) }
+            share.isFocusable = false
+            if (!m.settingBool("share_button_a11y", false)) share.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            if (msg.outgoing) row.addView(share, 0) else row.addView(share)
+            row.gravity = if (msg.outgoing) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+        }
         row.contentDescription = a.describe(msg)
         row.accessibilityActions(a.actionsFor(msg))
         return row

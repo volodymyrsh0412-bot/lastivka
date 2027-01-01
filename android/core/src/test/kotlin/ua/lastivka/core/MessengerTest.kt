@@ -178,6 +178,21 @@ class MessengerTest {
         a.sync()
     }
 
+    /** Б5: «Збережене» живе лише на телефоні, на сервер нічого не йде. */
+    @Test fun savedMessagesStayOnPhone() {
+        val a = phone("Нотатки")
+        a.ensureSaved("Збережене")
+        val before = Api(server).also { it.token = a.store.get("token") }.get("/v1/me")
+        a.sendText(ua.lastivka.core.model.ChatKind.SAVED_ID, "купити хліб")
+        val f = File.createTempFile("nota", ".m4a").apply { writeBytes(ByteArray(1000) { 1 }) }
+        a.sendMedia(ua.lastivka.core.model.ChatKind.SAVED_ID, MsgKind.VOICE, f, "audio/mp4", "nota.m4a", durationMs = 1000)
+        val msgs = a.messages(ua.lastivka.core.model.ChatKind.SAVED_ID)
+        assertEquals(listOf(MsgStatus.READ, MsgStatus.READ), msgs.map { it.status })
+        assertEquals("купити хліб", msgs.first().text)
+        assertTrue(a.store.outbox().isEmpty())
+        assertNotNull(before)
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

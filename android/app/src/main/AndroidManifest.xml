@@ -89,6 +89,7 @@
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
         </receiver>
         <receiver android:name=".LoginAnswerReceiver" android:exported="false"/>
+        <receiver android:name=".ReplyReceiver" android:exported="false"/>
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>
     </application>
