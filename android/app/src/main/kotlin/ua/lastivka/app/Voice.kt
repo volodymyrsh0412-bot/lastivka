@@ -44,7 +44,7 @@ class VoiceRecorder(private val ctx: Context) {
             r.setAudioEncodingBitRate(32000)
             r.setOutputFile(f.absolutePath)
             r.prepare(); r.start()
-            rec = r; file = f; startedAt = System.currentTimeMillis()
+            rec = r; file = f; startedAt = System.currentTimeMillis(); active = true
             Nika.event(ctx, "recording", true)
             true
         } catch (e: Exception) {
@@ -56,7 +56,7 @@ class VoiceRecorder(private val ctx: Context) {
     fun stop(): Pair<File, Long>? {
         val r = rec ?: return null
         val dur = elapsed
-        rec = null
+        rec = null; active = false
         try { r.stop() } catch (e: Exception) { r.release(); release(); file?.delete(); return null }
         r.release(); release()
         return if (dur < 700) { file?.delete(); null } else file!! to dur
@@ -64,7 +64,7 @@ class VoiceRecorder(private val ctx: Context) {
 
     fun cancel() {
         rec?.let { try { it.stop() } catch (e: Exception) { }; it.release() }
-        rec = null
+        rec = null; active = false
         file?.delete()
         release()
     }
@@ -77,6 +77,8 @@ class VoiceRecorder(private val ctx: Context) {
     }
 
     companion object {
+        /** Чи йде запис зараз (для оновлення і Ніки). */
+        @Volatile var active = false
         /** Короткий сигнал перед записом, щоб людина знала, що можна говорити. */
         /** Звук «початок запису» (свій, з перемикачем у «Звуках у чаті»), потім запис. */
         fun beep(ctx: android.content.Context, after: () -> Unit) {

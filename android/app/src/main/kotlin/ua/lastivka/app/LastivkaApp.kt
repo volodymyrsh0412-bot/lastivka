@@ -47,6 +47,7 @@ class LastivkaApp : Application() {
             override fun onActivityDestroyed(a: Activity) {}
         })
         scheduleSync(this)
+        try { Updates.schedule(this) } catch (e: Exception) { }
     }
 
     val messenger: Messenger

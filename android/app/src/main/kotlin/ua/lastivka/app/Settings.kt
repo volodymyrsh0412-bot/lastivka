@@ -98,6 +98,7 @@ class SettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         section = intent.getIntExtra("section", 0)
         body = screen(getString(SettingsMenu.sections[section].first)) {}
+        if (intent.getBooleanExtra("check_update", false) && Updates.available) Updates.checkNow(this)
     }
 
     override fun onResume() { super.onResume(); build() }
@@ -297,6 +298,13 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) {
             info(getString(R.string.about), getString(R.string.about_text, BuildInfo.BUILD))
         })
+        // Оновлення (розділ 11): лише в збірці з адресою випусків.
+        if (Updates.available) {
+            body.addView(ui.text(getString(R.string.upd_section), 18).apply { setPadding(0, ui.dp(16), 0, ui.dp(4)) })
+            body.addView(ui.row(getString(R.string.upd_check), getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_system_update) { Updates.checkNow(this) })
+            check("upd_auto", false, R.string.upd_auto)
+            check("upd_wifi", true, R.string.upd_wifi)
+        }
     }
 }
 

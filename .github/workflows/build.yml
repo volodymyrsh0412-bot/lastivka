@@ -46,12 +46,15 @@ jobs:
         run: |
           cd android
           # Номер збірки на GitHub іде після збірок 1–4, тож завжди новий.
-          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY}
+          # Оновлення (розділ 11) беруться з публічного репозиторію lastivka-updates того самого власника.
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY} -Plastivka.updates=https://github.com/${{ github.repository_owner }}/lastivka-updates/releases/latest/download/
       - name: Збірка для перевірки на віртуальному телефоні
         run: |
           cd android
           # Пробну збірку підписує одноразовий ключ: справжній ключ і його пароль тут не потрібні.
-          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) -Plastivka.testServer=http://10.0.2.2:8799 -Plastivka.keystore=$HOME/.lastivka/test-key.jks
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) -Plastivka.testServer=http://10.0.2.2:8799 -Plastivka.keystore=$HOME/.lastivka/test-key.jks -Plastivka.updates=http://10.0.2.2:8798/
+          # Друга пробна збірка з більшим номером, тим самим одноразовим ключем: на ній перевіряється оновлення (11.7).
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 100004 )) -Plastivka.testServer=http://10.0.2.2:8799 -Plastivka.keystore=$HOME/.lastivka/test-key.jks -Plastivka.updates=http://10.0.2.2:8798/ -Plastivka.testApkName=lastivka-perevirka-nova.apk
       - uses: actions/upload-artifact@v4
         with:
           name: lastivka-${{ github.run_number }}
@@ -59,7 +62,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dlia-perevirky
-          path: build/perevirka/lastivka-perevirka.apk
+          path: |
+            build/perevirka/lastivka-perevirka.apk
+            build/perevirka/lastivka-perevirka-nova.apk
 
   # Перевірка на віртуальному телефоні: встановлення, вхід, листування, голосові, група, налаштування.
   # Якщо перевірка не пройшла, програма однаково лишається в збірці, а звіт лежить у perevirka-telefona.
@@ -110,7 +115,7 @@ jobs:
           profile: ${{ matrix.profile }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
-          script: MALYI=${{ matrix.malyi }} bash tools/emulator/check.sh
+          script: MALYI=${{ matrix.malyi }} NOVA=$(( ${{ github.run_number }} + 100004 )) bash tools/emulator/check.sh
       - name: Якщо віртуальний телефон не запустився — так і записати у звіт
         if: always()
         run: |
@@ -128,3 +133,5 @@ jobs:
           path: |
             build/perevirka
             !build/perevirka/lastivka-perevirka.apk
+            !build/perevirka/lastivka-perevirka-nova.apk
+            !build/perevirka/onovlennia

@@ -234,6 +234,41 @@ s_calls() {
   ok
 }
 
+# 11.7 Оновлення: стара версія сама оновлюється до нової (той самий ключ), листування лишається.
+s_update() {
+  local NEW="$OUT/lastivka-perevirka-nova.apk" D="$OUT/onovlennia"
+  [ -f "$NEW" ] || die "Немає другої пробної збірки lastivka-perevirka-nova.apk."
+  [ -n "${NOVA:-}" ] || die "Не задано номер нової збірки (NOVA)."
+  mkdir -p "$D"; cp "$NEW" "$D/lastivka.apk"
+  printf '{"version":%s,"name":"%s","size":%s,"sha256":"%s","apk":"lastivka.apk","notes":"Перевірка оновлення"}' \
+    "$NOVA" "$NOVA" "$(stat -c %s "$D/lastivka.apk")" "$(sha256sum "$D/lastivka.apk" | cut -d' ' -f1)" > "$D/version.json"
+  (cd "$D" && exec python3 -m http.server 8798 --bind 127.0.0.1) > "$OUT/onovlennia.log" 2>&1 &
+  echo $! > "$OUT/.httppid"; sleep 2
+  # Дозвіл «Встановлювати невідомі програми» дає людина в налаштуваннях; на віртуальному телефоні — командою.
+  adb shell appops set ua.lastivka.app REQUEST_INSTALL_PACKAGES allow
+  home
+  tap "вкладка 4 з 4"; tap "Інструкція, написати нам"
+  tap "Перевірити оновлення"
+  waitfor "Оновлення Ластівки" 30; shot onovlennia-ye
+  tap "Оновити"
+  # Android питає «Оновити цю програму?» (англійською на віртуальному телефоні: Update / Install).
+  local T=0 done=0
+  while [ $T -lt 90 ]; do
+    for b in "Update" "UPDATE" "Install" "INSTALL" "Оновити" "Встановити"; do
+      if $UI has "$b" >/dev/null 2>&1 && adb shell dumpsys window 2>/dev/null | grep -q "packageinstaller\|PackageInstaller"; then $UI tap "$b" 5 >/dev/null 2>&1; fi
+    done
+    if adb shell dumpsys package ua.lastivka.app 2>/dev/null | grep -q "versionCode=$NOVA "; then done=1; break; fi
+    sleep 3; T=$((T + 3))
+  done
+  kill "$(cat "$OUT/.httppid")" 2>/dev/null
+  [ $done -eq 1 ] || die "Нова версія $NOVA не встановилася за 90 секунд."
+  home
+  tap "Збережене"
+  waitfor "Notatka dlia sebe" 20 || die "Після оновлення зникло повідомлення в «Збереженому»."
+  shot pislia-onovlennia
+  ok
+}
+
 # Малий екран: кожен екран налаштувань догортаємо до кінця; кнопка за краєм — помилка.
 s_small() {
   local bad=0
@@ -279,4 +314,5 @@ run "Записати і надіслати голосове" s_voice s_receive
 run "Повідомлення, коли програма закрита" s_closed s_invite
 run "Група" s_group s_invite
 run "Дзвінки" s_calls s_receive
+run "Оновлення: стара версія ставить нову, листування лишається" s_update s_saved
 finish

@@ -35,6 +35,14 @@ val serverUrl: String = run {
     url
 }
 val googleApiKey = (findProperty("lastivka.googleApiKey") as String?) ?: ""
+// Оновлення (розділ 11): адреса, де лежать version.json і APK. На GitHub — останній випуск
+// публічного репозиторію lastivka-updates власника. Порожньо — програма не показує оновлень.
+val updatesUrl: String = run {
+    val u = ((findProperty("lastivka.updates") as String?) ?: "").trim()
+    if (u.isNotEmpty() && !Regex("^https://github\\.com/[A-Za-z0-9-]+/lastivka-updates/releases/latest/download/$").matches(u) && !Regex("^http://10\\.0\\.2\\.2:[0-9]+/$").matches(u))
+        throw GradleException("Адреса оновлень «$u» неправильна.")
+    u
+}
 val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
 val frameworkRes = (findProperty("lastivka.frameworkRes") as String?) ?: "/usr/share/android-framework-res/framework-res.apk"
 fun tool(name: String, def: String) = (findProperty("lastivka.$name") as String?) ?: def
@@ -117,7 +125,7 @@ tasks.withType<Test>().configureEach {
 
 val buildInfo by tasks.registering {
     val out = gen.map { it.dir("info") }
-    inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert)
+    inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert); inputs.property("updates", updatesUrl)
     outputs.dir(out)
     doLast {
         val f = out.get().file("ua/lastivka/app/BuildInfo.kt").asFile
@@ -131,6 +139,8 @@ val buildInfo by tasks.registering {
                 const val SERVER = "$serverUrl"
                 const val GOOGLE_API_KEY = "$googleApiKey"
                 const val NIKA_CERT = "$nikaCert"
+                /** Звідки брати оновлення (розділ 11). Порожньо — оновлень немає. */
+                const val UPDATES = "$updatesUrl"
                 /** Firebase у програмі поки немає: миттєві сповіщення — через «Завжди на зв'язку». */
                 const val FCM = false
             }
@@ -312,7 +322,8 @@ val apk by tasks.registering {
     dependsOn(packageApk)
     group = "lastivka"
     description = "Збирає lastivka-N.apk"
-    val outFile = rootProject.layout.projectDirectory.file(if (testServer.isNotEmpty()) "../build/perevirka/lastivka-perevirka.apk" else "../build/lastivka-$buildNumber.apk")
+    val testName = (findProperty("lastivka.testApkName") as String?) ?: "lastivka-perevirka.apk"
+    val outFile = rootProject.layout.projectDirectory.file(if (testServer.isNotEmpty()) "../build/perevirka/$testName" else "../build/lastivka-$buildNumber.apk")
     outputs.file(outFile)
     doLast {
         val aligned = work.get().file("aligned.apk").asFile

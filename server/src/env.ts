@@ -16,6 +16,8 @@ export interface Env {
   REGISTER_PER_IP?: string;
   /** Посилання на сторінку завантаження програми. */
   DOWNLOAD_URL?: string;
+  /** Публічний репозиторій з випусками (власник/lastivka-updates). Кнопка «Завантажити» веде на останній випуск. */
+  UPDATES_REPO?: string;
   /** Відбиток ключа підпису програми для assetlinks.json (SHA-256, через двокрапку). */
   APK_CERT_SHA256?: string;
   /** Секрети (задаються через wrangler secret, у код не кладуться). */

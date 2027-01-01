@@ -2,6 +2,13 @@
 
 import type { Env } from "./env";
 
+/** Куди веде «Завантажити»: явна адреса з налаштувань або останній випуск у lastivka-updates (розділ 11.6). */
+export function downloadUrl(env: Env): string {
+  if (env.DOWNLOAD_URL) return env.DOWNLOAD_URL;
+  const r = env.UPDATES_REPO ?? "";
+  return /^[A-Za-z0-9-]+\/lastivka-updates$/.test(r) ? `https://github.com/${r}/releases/latest/download/lastivka.apk` : "";
+}
+
 const STYLE = `
 :root{color-scheme:light dark;--sky:#cfe8ff;--blue:#1a4fa0;--yellow:#f5c400;--text:#10233f;--bg:#f7fbff}
 @media (prefers-color-scheme:dark){:root{--bg:#0e1622;--text:#e8f0fb;--sky:#16324f;--blue:#8db8ff}}
@@ -18,7 +25,7 @@ h1{font-size:28px;margin:8px 0 16px}
 const PICTURE = `<svg class="pic" role="presentation" aria-hidden="true" viewBox="0 0 400 220" width="100%"><rect width="400" height="130" fill="#bfe3ff"/><rect y="130" width="400" height="90" fill="#f5c400"/><path d="M0 150 Q100 135 200 150 T400 150 V220 H0Z" fill="#e9b200"/><path d="M0 180 Q120 165 240 182 T400 178 V220 H0Z" fill="#d9a000"/><g transform="translate(200 78) rotate(-12)"><path d="M-70 4 Q-30 -26 0 -6 Q30 -26 70 -20 Q40 -6 20 6 L60 46 L18 16 L0 30 L-18 16 Q-40 14 -70 4Z" fill="#14213d"/><path d="M-6 -4 Q0 -12 8 -6 L4 4Z" fill="#c1440e"/><path d="M-10 6 Q0 20 12 8 L0 26Z" fill="#fff4dc"/></g></svg>`;
 
 export function landingPage(env: Env, group = false): string {
-  const download = env.DOWNLOAD_URL ?? "";
+  const download = downloadUrl(env);
   return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Запрошення в Ластівку</title><style>${STYLE}</style></head><body><main>
 ${PICTURE}
@@ -53,7 +60,7 @@ ${PICTURE}
 export function homePage(env: Env): string {
   return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ластівка</title><style>${STYLE}</style></head>
 <body><main>${PICTURE}<h1>Ластівка</h1><p>Безкоштовний месенджер з відкритим кодом. Повідомлення шифруються на телефоні, і сервер не може їх прочитати.</p>
-${env.DOWNLOAD_URL ? `<a class="btn primary" href="${env.DOWNLOAD_URL}">Завантажити</a>` : ""}<p><a href="/privacy">Правила приватності</a></p></main></body></html>`;
+${downloadUrl(env) ? `<a class="btn primary" href="${downloadUrl(env)}">Завантажити</a>` : ""}<p><a href="/privacy">Правила приватності</a></p></main></body></html>`;
 }
 
 export function privacyPage(): string {

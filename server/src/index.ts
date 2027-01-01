@@ -8,7 +8,7 @@ import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
 import { Group, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
 import { DAY, HttpError, checkHandle, checkPow, cleanName, json, randomId, sha256b64, verifyEd25519 } from "./util";
-import { landingPage, homePage, privacyPage } from "./pages";
+import { landingPage, homePage, privacyPage, downloadUrl } from "./pages";
 
 export { Directory, Mailbox, Group, Blob };
 
@@ -131,7 +131,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       turn: !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN),
       pow_bits: Number(env.POW_BITS ?? 18),
       max_blob: MAX_BLOB,
-      download: env.DOWNLOAD_URL ?? "",
+      download: downloadUrl(env),
     });
   }
 
