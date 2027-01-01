@@ -34,15 +34,25 @@ die() {
   } >> "$OUT/zvit.txt"
   exit 1
 }
-alive() { $UI crash || die "Програма впала (див. logcat.txt і рядки вище)."; }
-tap() { $UI tap "$1" "${2:-20}"; local r=$?; [ $r -eq 3 ] && die "Програма впала, коли шукали «$1»."; [ $r -ne 0 ] && die "Немає кнопки «$1» (гортали екран)."; alive; }
+alive() { dismiss_anr; $UI crash || die "Програма впала (див. padinnia.txt, logcat.txt і рядки вище)."; }
+# Зб. 10, 12Б: програму відкриваємо через am start (не monkey); вікна «не відповідає» закриваємо кнопкою «Wait».
+launch_app() { adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ua.lastivka.app/.WelcomeActivity >/dev/null 2>&1; }
+in_app() { adb shell dumpsys window 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | grep -q "ua.lastivka.app"; }
+dismiss_anr() {
+  for b in "Wait" "WAIT" "Зачекати" "ЗАЧЕКАТИ"; do
+    if $UI has "$b" >/dev/null 2>&1 && adb shell dumpsys window 2>/dev/null | grep -q "Application Not Responding\|isn't responding\|не відповідає"; then $UI tap "$b" 5 >/dev/null 2>&1; note "закрито системне вікно «не відповідає» (кнопка «$b»)"; fi
+  done
+}
+# Перед дотиком: Ластівка має бути на екрані. Якщо ні (наприклад, зайвий «Назад»), відкриваємо знову й кажемо про це у звіті.
+ensure_app() { [ "${ALLOW_AWAY:-0}" = "1" ] && return; in_app && return; dismiss_anr; note "Ластівка була не на екрані — відкриваю знову"; launch_app; sleep 2; }
+tap() { ensure_app; $UI tap "$1" "${2:-20}"; local r=$?; [ $r -eq 3 ] && die "Програма впала, коли шукали «$1»."; [ $r -ne 0 ] && die "Немає кнопки «$1» (гортали екран)."; alive; }
 waitfor() { $UI wait "$1" "${2:-30}"; local r=$?; [ $r -eq 3 ] && die "Програма впала, поки чекали «$1»."; [ $r -ne 0 ] && die "На екрані не з'явилося «$1» (гортали екран)."; alive; }
 peerpid() { cat "$OUT/.peerpid" 2>/dev/null; }
 waitpeer() { local t=0; while [ ! -f "$PEER/$1" ]; do sleep 2; t=$((t + 2)); [ $t -gt "${2:-300}" ] && die "Другий телефон не дочекався кроку $1 (див. peer.log)."; kill -0 "$(peerpid)" 2>/dev/null || [ -f "$PEER/$1" ] || die "Другий телефон зупинився (див. peer.log)."; done; }
 back() { adb shell input keyevent KEYCODE_BACK; sleep 1; alive; }
 # Повернутися до списку чатів після невдалого кроку, щоб наступні кроки почалися з відомого місця.
 home() {
-  adb shell monkey -p ua.lastivka.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3
+  launch_app; sleep 3
   for _ in 1 2 3 4 5 6; do $UI has "вкладка 1 з 4" >/dev/null 2>&1 && break; adb shell input keyevent KEYCODE_BACK; sleep 1; done
   $UI tap "вкладка 1 з 4" 5 >/dev/null 2>&1 || true
 }
@@ -75,7 +85,7 @@ s_install() {
 }
 
 s_launch() {
-  adb shell monkey -p ua.lastivka.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  launch_app
   waitfor "Почати" 60; alive; shot pryvitannia; ok
 }
 
@@ -106,7 +116,9 @@ s_tabs() {
 s_settings() {
   tap "вкладка 4 з 4"
   for s in "кілька слів про себе" "Звук, вібрація" "Хто бачить" "Розмір тексту" "Швидкість, гучність" "Копія на Google" "головний пароль, пристрої" "Читати вголос, команди" "Українська" "Інструкція, написати нам"; do
-    if $UI has "$s"; then tap "$s"; shot "nalashtuvannia"; back; else note "немає розділу: $s"; fi
+    if $UI has "$s"; then tap "$s"; shot "nalashtuvannia"; back
+    elif [ "$s" = "Читати вголос, команди" ]; then note "розділ «Ніка» видно лише тоді, коли Ніка встановлена — це не помилка"
+    else note "немає розділу: $s"; fi
   done
   $UI has "Пошук у налаштуваннях" || die "Немає пошуку в налаштуваннях."
   # Нові екрани 0.3: пам'ять на телефоні, «Потрібна допомога».
@@ -119,9 +131,9 @@ s_settings() {
 s_saved() {
   tap "Збережене"
   $UI field 1 || die "Немає поля повідомлення в «Збереженому»."
-  $UI type "Notatka dlia sebe"
+  $UI type "note 12345 ok"
   tap "Надіслати"
-  waitfor "Notatka dlia sebe" 10; shot zberezhene
+  waitfor "note 12345 ok" 10; shot zberezhene
   back
   ok
 }
@@ -165,7 +177,7 @@ s_more() {
 s_send() {
   open_petro
   $UI field 1 || die "Немає поля повідомлення."
-  $UI type "Vidpovid z telefona"
+  $UI type "reply 555 ok"
   tap "Надіслати"
   waitpeer got-text.ok 120; ok
 }
@@ -200,6 +212,7 @@ s_voice() {
 
 s_closed() {
   adb shell input keyevent KEYCODE_HOME; sleep 2
+  ALLOW_AWAY=1
   touch "$PEER/closed.ok"
   waitpeer sent-closed.ok 60
   T=0; until adb shell dumpsys notification --noredact 2>/dev/null | grep -q "ua.lastivka.app"; do sleep 3; T=$((T + 3)); [ $T -gt 90 ] && die "Сповіщення не прийшло за 90 секунд."; done
@@ -207,7 +220,7 @@ s_closed() {
 }
 
 s_group() {
-  adb shell monkey -p ua.lastivka.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3; alive
+  launch_app; sleep 3; alive
   while $UI has "Назад"; do back; done
   touch "$PEER/reopened.ok"
   waitpeer group.ok 120
@@ -215,7 +228,7 @@ s_group() {
   tap "Перевірна група"
   waitfor "Всім привіт у групі" 60; shot hrupa
   $UI field 1 || die "Немає поля повідомлення в групі."
-  $UI type "U grupi vse dobre"
+  $UI type "group 777 ok"
   tap "Надіслати"
   waitpeer got-group.ok 120
   tap "Додатково"; waitfor "Теми" 10; shot hrupa-dodatkovo; back
@@ -309,7 +322,7 @@ s_update() {
   [ $done -eq 1 ] || die "Нова версія $NOVA не встановилася за 90 секунд."
   home
   tap "Збережене"
-  waitfor "Notatka dlia sebe" 20 || die "Після оновлення зникло повідомлення в «Збереженому»."
+  waitfor "note 12345 ok" 20 || die "Після оновлення зникло повідомлення в «Збереженому»."
   shot pislia-onovlennia
   ok
 }
@@ -336,6 +349,29 @@ s_small() {
 
 # Пояснення про дзвінки з'являється один раз перед першим дзвінком (зб. 10, пункт 7).
 call_explain_ok() { if $UI wait "Як захищені дзвінки" 3 >/dev/null 2>&1; then shot poiasnennia-dzvinky; note "перед першим дзвінком показано пояснення «Як захищені дзвінки»"; $UI tap "Зрозуміло" 5; fi; }
+
+# Зб. 10, 12А: служби на передньому плані не мають класти програму.
+s_fg_services() {
+  open_petro
+  # Голосове до кінця, потім дзвінок.
+  if $UI has "Ви, Голосове"; then tap "Ви, Голосове"; sleep 8; alive; note "своє голосове прослухано до кінця"; else note "свого голосового в чаті немає"; fi
+  tap "Голосовий виклик"; call_explain_ok
+  sleep 2; alive
+  $UI tap "Завершити" 10 || note "«Завершити» не знайдено"
+  sleep 4; alive; note "дзвінок після голосового — без падіння"
+  # Дзвінок і одразу «Завершити».
+  home; open_petro
+  tap "Голосовий виклик"; call_explain_ok
+  $UI tap "Завершити" 5 || true
+  sleep 5; alive; note "дзвінок, одразу завершений, — без падіння"
+  # Голосове на 1 секунду.
+  home; open_petro
+  tap "Голосове повідомлення"
+  sleep 1
+  $UI tap "Надіслати голосове" 5 || true
+  sleep 4; alive; note "голосове на 1 секунду — без падіння"
+  ok
+}
 
 # ---------------- зб. 10: сповіщення, дзвінки у фоні, замкнена Ластівка
 say() { echo "$2" > "$PEER/say-$1.go"; waitpeer "say-$1.ok" 60; }
@@ -466,7 +502,7 @@ s_call_locked() {
   tap "Відхилити"
   waitpeer hangup-lock.ok 60
   sleep 3
-  adb shell monkey -p ua.lastivka.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3
+  launch_app; sleep 3
   waitfor "Ластівку замкнено" 15 || die "Після дзвінка чати відкрилися без коду."
   note "після дзвінка програма просить код — чати не відкрилися"
   $UI field 1; $UI type "2580"; tap "Відімкнути"; sleep 2
@@ -474,6 +510,19 @@ s_call_locked() {
   ok
 }
 
+# Зб. 10, 12Б: дочекатися повного запуску телефона, сховати системні вікна помилок, вимкнути перевірку правопису.
+prep_phone() {
+  local t=0; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 3; t=$((t + 3)); [ $t -gt 300 ] && break; done
+  sleep 20
+  adb shell settings put global hide_error_dialogs 1 >/dev/null 2>&1
+  adb shell settings put secure spell_checker_enabled 0 >/dev/null 2>&1
+  adb shell settings put secure show_ime_with_hard_keyboard 0 >/dev/null 2>&1
+  adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard >/dev/null 2>&1
+  dismiss_anr
+  note "Телефон запущено повністю; системні вікна помилок сховано"
+}
+export CRASH_LOG="$OUT/padinnia.txt"
+prep_phone
 adb logcat -c || true
 if [ "${MALYI:-0}" = "1" ]; then
   # Малий екран: 480×800 точок, щільність 240 (як старий малий телефон).
@@ -508,6 +557,7 @@ run "Оновлення: стара версія ставить нову, лис
 run "Стан сповіщень, «Завжди на зв’язку», батарея, пробне сповіщення зі звуком" s_always s_register
 run "Вхідний дзвінок у фоні з вимкненим екраном" s_call_bg s_always
 run "Кнопки дзвінка після «Вимкнути мікрофон» і скасування під час підготовки" s_call_ui s_receive
+run "Голосове до кінця і дзвінок, дзвінок і одразу «Завершити», голосове на 1 секунду (без падіння)" s_fg_services s_receive
 run "Повідомлення зі звуком після 5 хвилин у фоні з вимкненим екраном" s_bg5 s_always
 run "Повідомлення зі звуком після обриву інтернету" s_netdrop s_always
 run "Вхідний дзвінок, коли Ластівка замкнена" s_call_locked s_always

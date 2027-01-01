@@ -51,7 +51,7 @@ fun main(args: Array<String>) {
 
     // Відповіді з телефона: текст і голосове.
     // Якщо крок на телефоні не вийшов, скрипт пише skip-<крок>, і другий телефон іде далі, а не чекає марно.
-    softUntil("s_send", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("telefona") } }?.let { mark("got-text.ok") }
+    softUntil("s_send", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("555") } }?.let { mark("got-text.ok") }
     softUntil("s_voice", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing } }?.let { mark("got-voice.ok") }
     // Зб. 10: другий спосіб запису (утримання) — друге голосове.
     softUntil("s_voice", 300) { p.sync(); if (p.messages(phone).count { it.kind == MsgKind.VOICE && !it.outgoing } >= 2) true else null }?.let { mark("got-voice2.ok") }
@@ -67,7 +67,7 @@ fun main(args: Array<String>) {
         val g = p.createGroup("Перевірна група", listOf(phone))
         p.sendText(g.id, "Всім привіт у групі")
         mark("group.ok", g.id)
-        softUntil("s_group", 300) { p.sync(); p.messages(g.id).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("grupi") } }?.let { mark("got-group.ok") }
+        softUntil("s_group", 300) { p.sync(); p.messages(g.id).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("777") } }?.let { mark("got-group.ok") }
     }
     // Дзвінки (розділ 2): телефон дзвонить — другий телефон відхиляє; потім сам дзвонить і кладе слухавку (пропущений).
     val offers = java.util.concurrent.CopyOnWriteArrayList<Event.CallOffer>()

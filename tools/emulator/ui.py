@@ -12,6 +12,7 @@
 Коди виходу tap і wait: 1 — немає на екрані, 3 — програма впала.
 Пошук іде за text і content-desc, без урахування регістру, за частиною рядка.
 """
+import os
 import re
 import subprocess
 import sys
@@ -64,22 +65,42 @@ def find(needle, timeout=20):
 def crashed():
     log = adb("logcat", "-d", "-b", "crash", check=False) + adb("logcat", "-d", "-s", "AndroidRuntime:E", check=False)
     if "FATAL EXCEPTION" in log and PKG in log:
+        # Зб. 10, 12Б: падіння записуємо один раз і чистимо журнал, щоб наступні кроки не вважали, що програма впала знову.
+        path = os.environ.get("CRASH_LOG")
+        if path:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("==== падіння " + time.strftime("%H:%M:%S") + "\n" + log + "\n")
+        adb("logcat", "-c", "-b", "crash", check=False)
+        adb("logcat", "-c", check=False)
         return True
     root = dump()
     # Екран звіту про падіння (Crash.kt): «Ластівка закрилася через помилку».
     return any(True for _ in nodes(root, "закрилася через помилку")) or any(True for _ in nodes(root, "Програма впала"))
 
 
+def in_app():
+    out = adb("shell", "dumpsys", "window", check=False)
+    return any("ua.lastivka.app" in line for line in out.splitlines() if "mCurrentFocus" in line or "mFocusedApp" in line)
+
+
 def keyboard_shown():
-    out = adb("shell", "dumpsys", "input_method", check=False)
-    return "mInputShown=true" in out or "mIsInputViewShown=true" in out
+    # Зб. 10, 12Б: точніше — вікно клавіатури справді видно на екрані, а не лише «служба думає, що показала».
+    imm = adb("shell", "dumpsys", "input_method", check=False)
+    if "mInputShown=true" not in imm and "mIsInputViewShown=true" not in imm:
+        return False
+    win = adb("shell", "dumpsys", "window", "InputMethod", check=False)
+    return "isVisible=true" in win or "mViewVisibility=0x0" in win or "isOnScreen=true" in win
 
 
 def hide_keyboard():
-    # Клавіатура закриває низ екрана: ховаємо її кнопкою «Назад» (лише коли вона справді відкрита).
+    # Клавіатура закриває низ екрана: ховаємо її кнопкою «Назад» лише тоді, коли вона справді відкрита,
+    # а після цього перевіряємо, що Ластівка лишилася на екрані.
     if keyboard_shown():
         adb("shell", "input", "keyevent", "KEYCODE_BACK", check=False)
         time.sleep(0.8)
+        if not in_app():
+            adb("shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", PKG + "/.WelcomeActivity", check=False)
+            time.sleep(1.5)
 
 
 def screen_size():
