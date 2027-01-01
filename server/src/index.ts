@@ -505,6 +505,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const b = await body(req);
     const seqs = (Array.isArray(b.ack) ? b.ack : []).map(Number).filter((x: number) => Number.isFinite(x));
     if (seqs.length) await box.ack(seqs);
+    await box.noteCaps(Array.isArray(b.caps) ? b.caps.map(String) : []);
     return json({ messages: await box.inbox(Number(b.limit ?? 100)), acked: seqs.length });
   }
 
@@ -541,7 +542,17 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       await g.checkSend(me);
       if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
       const ids = (await g.memberIds()).filter((u) => u !== me);
-      await Promise.all(ids.map((u) => mb(env, u).deliver({ id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming)));
+      const msg = { id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming;
+      if (b.store === true && b.comment !== true && (await g.isChannel())) {
+        // 5.2: допис каналу — один раз на сервері; підписникам лише короткий знак, стара програма отримує повний.
+        await g.storePost(b.id, me, b.body);
+        const notice = { id: b.id, sender: me, type: 11, body: "", group: gid } as Incoming;
+        const need = await Promise.all(ids.map(async (u) => ((await mb(env, u).deliverPost(notice)) ? null : u)));
+        const full = need.filter((u): u is string => u !== null);
+        await Promise.all(full.map((u) => mb(env, u).deliver(msg)));
+        return json({ ok: true, delivered: ids.length, stored: true, full: full.length });
+      }
+      await Promise.all(ids.map((u) => mb(env, u).deliver(msg)));
       return json({ ok: true, delivered: ids.length });
     }
     if (action === "/key" && m === "POST") {
@@ -618,6 +629,10 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       await g.removeLink(me, hash);
       await dir(env).removeInviteAny(hash);
       return json({ ok: true });
+    }
+    if (action === "/posts" && m === "GET") {
+      const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
+      return json({ posts: await g.posts(me, after, Number(url.searchParams.get("limit") ?? 100) || 100) });
     }
     if (action === "/seen" && m === "POST") { await g.seen(me, Array.isArray(b.posts) ? b.posts.map(String) : []); return json({ ok: true }); }
     if (action === "/views" && m === "POST") return json({ views: await g.viewCounts(me, Array.isArray(b.posts) ? b.posts.map(String) : []) });

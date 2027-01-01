@@ -458,6 +458,28 @@ class MessengerTest {
         assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "pin"))
     }
 
+    /** 5.2, 5.3 (зб. 10): допис каналу лежить на сервері один раз; новий підписник бачить старі дописи. */
+    @Test fun channelPostsStoredOnceAndHistory() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val ch = a.createGroup("Новини двору", listOf(b.userId), channel = true)
+        b.sync(); b.refreshGroup(ch.id)
+        a.sendText(ch.id, "перший допис"); a.flushOutbox()
+        a.sendText(ch.id, "другий допис"); a.flushOutbox()
+        b.sync()
+        assertEquals(listOf("перший допис", "другий допис"), b.messages(ch.id).filter { it.kind == MsgKind.TEXT && !it.outgoing }.map { it.text })
+        // Повторне забирання не дублює.
+        b.fetchPosts(ch.id); b.sync()
+        assertEquals(2, b.messages(ch.id).count { it.kind == MsgKind.TEXT && !it.outgoing })
+        // Новий підписник приходить пізніше і бачить обидва старі дописи.
+        a.groupAdd(ch.id, listOf(c.userId))
+        var t = 0
+        while (c.messages(ch.id).count { it.kind == MsgKind.TEXT && !it.outgoing } < 2 && t < 10) { c.sync(); a.sync(); a.flushOutbox(); t++ }
+        assertEquals(listOf("перший допис", "другий допис"), c.messages(ch.id).filter { it.kind == MsgKind.TEXT && !it.outgoing }.map { it.text })
+        // І новий допис теж отримує.
+        a.sendText(ch.id, "третій"); a.flushOutbox(); c.sync(); b.sync()
+        assertTrue(c.messages(ch.id).any { it.text == "третій" }); assertTrue(b.messages(ch.id).any { it.text == "третій" })
+    }
+
     /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
     @Test fun reconnectsAfterDropAndSyncs() {
         val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)

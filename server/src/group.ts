@@ -23,6 +23,8 @@ export class Group extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS sent (user TEXT PRIMARY KEY, last INTEGER, win INTEGER, n INTEGER);
       CREATE TABLE IF NOT EXISTS log (ts INTEGER, by TEXT, action TEXT, target TEXT);
       CREATE TABLE IF NOT EXISTS views (post TEXT, user TEXT, PRIMARY KEY (post, user));
+      -- 5.2 (зб. 10): допис каналу зберігається тут один раз, зашифрований; телефони самі його забирають.
+      CREATE TABLE IF NOT EXISTS posts (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, sender TEXT, ts INTEGER, body TEXT);
     `);
   }
 
@@ -266,6 +268,21 @@ export class Group extends DurableObject<Env> {
     for (const p of posts.slice(0, 200)) out[p] = this.sql.exec("SELECT COUNT(*) AS n FROM views WHERE post = ?", p).one().n as number;
     return out;
   }
+
+  /** 5.2: зберегти допис каналу один раз. Тримаємо останні 10 000 дописів. */
+  async storePost(id: string, sender: string, body: string) {
+    this.sql.exec("INSERT OR IGNORE INTO posts (id, sender, ts, body) VALUES (?, ?, ?, ?)", id, sender, now(), body);
+    const n = this.sql.exec("SELECT COUNT(*) AS n FROM posts").one().n as number;
+    if (n > 10000) this.sql.exec("DELETE FROM posts WHERE seq IN (SELECT seq FROM posts ORDER BY seq LIMIT ?)", n - 10000);
+  }
+
+  /** 5.2, 5.3: дописи після номера after (для нового підписника — з початку). Лише учасникам. */
+  async posts(user: string, after: number, limit: number) {
+    if (!this.role(user)) throw new HttpError(403, "not_member");
+    return this.sql.exec("SELECT seq, id, sender, ts, body FROM posts WHERE seq > ? ORDER BY seq LIMIT ?", after, Math.max(1, Math.min(200, limit))).toArray();
+  }
+
+  async isChannel() { return this.get("channel") === "1"; }
 
   async adminLog(by: string) {
     this.requireAdmin(by);

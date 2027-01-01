@@ -474,6 +474,25 @@ export class Mailbox extends DurableObject<Env> {
     return { stored: true };
   }
 
+  /**
+   * 5.2 (зб. 10): чи вміє програма цього користувача забирати дописи каналу з сервера.
+   * Нова програма шле caps ["posts"]; стара — нічого. Якщо за 30 днів заходила стара програма,
+   * їй і далі надсилається повний допис, щоб вона нічого не пропустила.
+   */
+  async noteCaps(caps: string[]) {
+    if (this.fresh) return;
+    if (caps.includes("posts")) { if (this.get("cap_posts") === null) this.set("cap_posts", String(now())); }
+    else if (Number(this.get("old_client") ?? 0) < now() - 3600_000) this.set("old_client", String(now()));
+  }
+
+  /** Короткий знак «новий допис» замість повного. false — треба надіслати повний (стара програма). */
+  async deliverPost(m: Incoming): Promise<boolean> {
+    if (!this.exists()) return true;
+    if (this.get("cap_posts") === null || Number(this.get("old_client") ?? 0) > now() - 30 * 24 * 3600_000) return false;
+    await this.deliver({ ...m, type: 11, body: JSON.stringify({ post: m.id }) });
+    return true;
+  }
+
   async inbox(limit = 100) {
     if (this.fresh) return [];
     const rows = this.sql.exec("SELECT seq, id, sender, type, body, grp, ts FROM messages ORDER BY seq LIMIT ?", Math.min(limit, 200)).toArray();

@@ -607,7 +607,8 @@ class Messenger(
                     val res = if (o.group.isNotEmpty() && o.to.isNotEmpty()) {
                         api.post("/v1/groups/${o.group}/key", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
                     } else if (o.group.isNotEmpty()) {
-                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")))
+                        val chan = store.group(o.group)?.channel == true && !payload.optBoolean("comment")
+                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")).put("store", chan))
                         JSONObject().put("stored", true)
                     } else {
                         api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
@@ -1160,7 +1161,7 @@ class Messenger(
             var ack = pending
             while (true) {
                 val list = try {
-                    if (combinedInbox) try { api.post("/v1/inbox", JSONObject().put("ack", ack).put("limit", 100)).getJSONArray("messages") }
+                    if (combinedInbox) try { api.post("/v1/inbox", JSONObject().put("ack", ack).put("limit", 100).put("caps", JSONArray().put("posts"))).getJSONArray("messages") }
                         catch (e: ApiException) { if (e.status == 404 || e.status == 405) { combinedInbox = false; if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") } else throw e }
                     else { if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") }
                 } catch (e: ApiException) {
@@ -1227,6 +1228,8 @@ class Messenger(
                 if (viaGroup.isNotEmpty() && p.optString("k") != "room_key") return
                 handlePayload(sender, p, null, raw.optLong("ts"))
             }
+            // 5.2 (зб. 10): короткий знак «у каналі новий допис» — сам допис лежить на сервері один раз.
+            11 -> { val group = raw.optString("group"); if (group.isNotEmpty()) fetchPosts(group) }
             10 -> {
                 val group = raw.optString("group")
                 val outer = JSONObject(raw.getString("body"))
@@ -1239,6 +1242,27 @@ class Messenger(
                 store.saveInboundGroupSession(outer.getString("s"), sender, group, d.pickle)
                 handlePayload(sender, JSONObject(d.plaintext), group, raw.optLong("ts"))
             }
+        }
+    }
+
+    /**
+     * 5.2, 5.3: забрати дописи каналу з сервера після останнього забраного номера.
+     * Новий підписник забирає з початку, тож бачить і старі дописи (ключі до них надсилає адміністратор).
+     */
+    fun fetchPosts(group: String) {
+        var after = store.get("posts_after_$group")?.toLongOrNull() ?: 0L
+        for (page in 0 until 20) {
+            val arr = try { api.get("/v1/groups/$group/posts?after=$after&limit=100").getJSONArray("posts") } catch (e: Exception) { return }
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i)
+                after = maxOf(after, p.getLong("seq"))
+                if (p.getString("sender") == userId) continue
+                if (store.message(group, p.getString("id")) != null) continue
+                try { processIncoming(JSONObject().put("sender", p.getString("sender")).put("type", 10).put("body", p.getString("body")).put("group", group).put("ts", p.optLong("ts")).put("id", p.getString("id"))) } catch (e: Exception) { }
+            }
+            store.put("posts_after_$group", after.toString())
+            if (arr.length() < 100) break
         }
     }
 
@@ -1450,14 +1474,22 @@ class Messenger(
 
     private fun onGroupInfo(id: String, info: JSONObject?, event: JSONObject?, ts: Long = System.currentTimeMillis()): GroupInfo {
         val old = store.group(id)
+        // Склад до змін — до fromServer, бо fromServer оновлює той самий об'єкт.
+        val before = old?.members?.map { it.id }?.toSet() ?: emptySet()
+        val wasLeft = old?.left == true
         val g = if (info != null) GroupInfo.fromServer(info, old) else old ?: GroupInfo(id, "")
         val amMember = g.members.any { it.id == userId }
-        val before = old?.members?.map { it.id }?.toSet() ?: emptySet()
         val after = g.members.map { it.id }.toSet()
         // Хтось вийшов: наш ключ більше не годиться, буде новий.
         if (old != null && (before - after).isNotEmpty()) { g.outPickle = ""; g.outSession = ""; g.outMembers = "" }
         g.left = !amMember
         store.saveGroup(g)
+        // 5.3: хтось новий у каналі — надіслати йому ключі до старих дописів; я сам щойно приєднався — забрати дописи.
+        if (old != null && g.channel && amMember) {
+            val added = after - before
+            if (added.isNotEmpty()) try { shareChannelHistory(g, added) } catch (e: Exception) { }
+        }
+        if (g.channel && amMember && (old == null || wasLeft)) try { fetchPosts(id) } catch (e: Exception) { }
         val chat = store.chat(id) ?: Chat(id, ChatKind.GROUP, g.name)
         chat.title = g.name
         store.saveChat(chat)
@@ -1503,13 +1535,22 @@ class Messenger(
                 val n = crypto.groupNew()
                 g.outPickle = n.pickle; g.outSession = n.sessionId; g.outMembers = ""; g.outCount = 0
                 store.saveInboundGroupSession(n.sessionId, userId, g.id, crypto.groupInbound(n.sessionKey).second)
+                // 5.3: у каналі ключ від початку кожної сесії зберігаємо, щоб нові підписники могли прочитати старі дописи.
+                if (g.channel) {
+                    val h = store.get("hist_${g.id}")?.let { JSONArray(it) } ?: JSONArray()
+                    h.put(JSONArray().put(n.sessionId).put(n.sessionKey))
+                    while (h.length() > 100) h.remove(0)
+                    store.put("hist_${g.id}", h.toString())
+                }
             }
             val sent = g.outMembers.split(",").filter { it.isNotEmpty() }.toMutableSet()
             val currentKey = crypto.groupKey(g.outPickle)
             for (m in g.members) {
                 if (m.id == userId || m.id in sent) continue
                 try {
-                    queueDirectGroupKey(m.id, g.id, g.outSession, currentKey)
+                    // У каналі новий підписник отримує ключ від початку сесії (5.3), інакше — з поточного місця.
+                    val hk = if (g.channel && g.perm("history")) historyKey(g.id, g.outSession) else null
+                    queueDirectGroupKey(m.id, g.id, g.outSession, hk ?: currentKey)
                     sent.add(m.id)
                 } catch (e: Exception) { /* цей учасник отримає ключ наступного разу */ }
             }
@@ -1519,6 +1560,26 @@ class Messenger(
             store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
                 .put("comment", payload.optString("cmt").isNotEmpty()).toString(), g.id)
         }
+    }
+
+    private fun historyKey(group: String, session: String): String? {
+        val h = store.get("hist_$group")?.let { JSONArray(it) } ?: return null
+        for (i in 0 until h.length()) h.getJSONArray(i).let { if (it.getString(0) == session) return it.getString(1) }
+        return null
+    }
+
+    /** 5.3: новим підписникам каналу — ключі до старих дописів (надсилає адміністратор, у якого вони є). */
+    private fun shareChannelHistory(g: GroupInfo, newMembers: Collection<String>) {
+        if (!g.channel || !g.isAdmin(userId) || !g.perm("history")) return
+        val h = store.get("hist_${g.id}")?.let { JSONArray(it) } ?: return
+        for (member in newMembers) {
+            if (member == userId) continue
+            for (i in 0 until h.length()) {
+                val e = h.getJSONArray(i)
+                try { queueDirectGroupKey(member, g.id, e.getString(0), e.getString(1)) } catch (x: Exception) { }
+            }
+        }
+        try { flushOutbox() } catch (x: Exception) { }
     }
 
     private fun queueDirectGroupKey(member: String, group: String, session: String, key: String) {
