@@ -387,6 +387,8 @@ class Messenger(
         val ttl = store.chat(chatId)?.ttl ?: 0
         if (ttl > 0) { p.put("ttl", ttl); m.expireAt = m.ts + ttl * 1000 }
         if (silent) { p.put("sil", true); m.silent = true }
+        // «Не дозволяти пересилати мої повідомлення» (В7): програма друга сховає «Переслати» й «Поділитися».
+        if (!settingBool("allow_forward", true)) p.put("nofwd", true)
         return p
     }
 
@@ -622,6 +624,13 @@ class Messenger(
         sendToChat(m.chatId, basePayload("edit", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("text", newText))
     }
 
+    /** Видаляє з телефона лише сам файл; повідомлення лишається, файл можна завантажити знову, поки він є на сервері. */
+    fun deleteLocalMedia(m: Message) {
+        val media = m.media ?: return
+        if (media.local.isNotEmpty()) File(media.local).delete()
+        media.local = ""; store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+    }
+
     fun deleteForMe(m: Message) {
         store.deleteMessage(m)
         refreshChatPreview(m.chatId)
@@ -817,6 +826,39 @@ class Messenger(
         return due.size
     }
 
+    // ---------------------------------------------------------------- фото профілю (В6): зашифроване, лише для друзів
+
+    fun avatarFile(userId: String): File? = (if (userId == this.userId) store.get("my_photo_local") else store.get("avatar_$userId"))?.let { File(it) }?.takeIf { it.exists() }
+
+    /** Нове фото профілю (вже зменшене, JPEG). Друзі отримують його зашифрованим. */
+    fun setMyPhoto(jpeg: File) {
+        val f = File(filesDir, "avatar/me.jpg"); f.parentFile?.mkdirs()
+        if (jpeg.absolutePath != f.absolutePath) jpeg.copyTo(f, overwrite = true)
+        val media = Media(size = f.length(), mime = "image/jpeg", name = "photo.jpg", local = f.absolutePath)
+        uploadMedia(media)
+        store.put("my_photo_local", f.absolutePath)
+        store.put("my_photo_media", media.toJson(withLocal = false).toString())
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendMyPhotoTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+        emit(Event.ContactsChanged)
+    }
+
+    fun removeMyPhoto() {
+        store.get("my_photo_local")?.let { File(it).delete() }
+        store.put("my_photo_local", null); store.put("my_photo_media", null)
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendMyPhotoTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+        emit(Event.ContactsChanged)
+    }
+
+    private fun sendMyPhotoTo(user: String) {
+        val p = basePayload("avatar", newMsgId(), System.currentTimeMillis())
+        store.get("my_photo_media")?.let { p.put("media", JSONObject(it)) }
+        if (!p.has("media") && store.get("my_photo_sent_empty_$user") == "1") return
+        queueDirect(user, p.getString("id"), p)
+        if (!p.has("media")) store.put("my_photo_sent_empty_$user", "1") else store.put("my_photo_sent_empty_$user", null)
+    }
+
     /** Створює чат «Збережене», якщо його ще немає. */
     fun ensureSaved(title: String) {
         if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
@@ -975,6 +1017,7 @@ class Messenger(
                 p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
                 p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
+                if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
                 val ttl = p.optLong("ttl")
                 if (ttl > 0) m.expireAt = maxOf(ts, System.currentTimeMillis() - 60_000) + ttl * 1000
                 if (!store.addMessage(m)) return
@@ -1024,6 +1067,18 @@ class Messenger(
                 if (c.length() == 0) votes.remove(sender) else votes.put(sender, c)
                 it.extra.put("votes", votes); store.updateMessage(it); emit(Event.MessagesChanged(chatId))
             }
+            "avatar" -> if (group == null) {
+                val media = Media.fromJson(p.optJSONObject("media"))
+                val f = File(filesDir, "avatar/$sender.jpg")
+                if (media == null) { f.delete(); store.put("avatar_$sender", null) }
+                else try {
+                    media.local = ""
+                    val tmp = downloadMedia(Message(chatId = sender, msgId = "avatar-" + p.optString("id"), sender = sender, ts = serverTs, kind = MsgKind.PHOTO, media = media))
+                    f.parentFile?.mkdirs(); tmp.copyTo(f, overwrite = true); tmp.delete()
+                    store.put("avatar_$sender", f.absolutePath)
+                } catch (x: Exception) { }
+                emit(Event.ContactsChanged); emit(Event.ChatsChanged)
+            }
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.isAdmin(sender)) return
@@ -1055,6 +1110,7 @@ class Messenger(
                 store.saveContact(c)
                 try { fetchProfile(user) } catch (x: IOException) { }
                 ensureDirectChat(user)
+                try { sendMyPhotoTo(user) } catch (x: Exception) { }
                 emit(Event.ContactsChanged)
                 emit(Event.FriendAdded(user, c.name, e.optString("via")))
             }

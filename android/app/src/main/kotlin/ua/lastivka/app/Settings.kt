@@ -81,7 +81,7 @@ class SettingsActivity : BaseActivity() {
                 isChecked = value == current
                 setOnClickListener {
                     if (server) task({ m.updateProfile(JSONObject().put(key, value)) }, { }) else m.setSetting(key, value)
-                    if (key == "theme") recreate()
+                    if (key == "theme" || key == "accent") recreate()
                 }
             })
         }
@@ -99,10 +99,30 @@ class SettingsActivity : BaseActivity() {
             task({ m.updateProfile(JSONObject().put("name", name.text.toString().trim()).put("about", about.text.toString()).put("handle", handle.text.toString().trim().lowercase())) }, { toast(getString(R.string.saved)) })
         })
         body.addView(ui.space(12))
-        body.addView(ui.text(getString(R.string.photo_later), 15, p.text2))
+        body.addView(ui.text(getString(R.string.photo_explain), 15, p.text2))
+        body.addView(ui.button(getString(R.string.photo_choose), primary = false) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 31)
+        })
+        if (m.avatarFile(m.userId) != null) body.addView(ui.flatButton(getString(R.string.photo_remove)) { task({ m.removeMyPhoto() }, { toast(getString(R.string.photo_removed)); build() }) })
         body.addView(ui.title(getString(R.string.my_link), 20))
         body.addView(ui.text(getString(R.string.my_link_explain), 15, p.text2))
         body.addView(ui.button(getString(R.string.invite), primary = false) { Invite.show(this) })
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != 31 || resultCode != RESULT_OK) return
+        task({
+            // Зменшуємо до 320 точок: мало місця й інтернету.
+            val src = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) } ?: throw java.io.IOException("bad_image")
+            val side = minOf(src.width, src.height)
+            val sq = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            val small = android.graphics.Bitmap.createScaledBitmap(sq, 320, 320, true)
+            val f = java.io.File(cacheDir, "me.jpg")
+            f.outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+            m.setMyPhoto(f); f.delete()
+        }, { toast(getString(R.string.photo_saved)); build() })
     }
 
     // 2. Сповіщення
@@ -136,7 +156,12 @@ class SettingsActivity : BaseActivity() {
     private fun privacy() {
         radio(R.string.who_sees_online, "show_online", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only, "nobody" to R.string.nobody), server = true)
         radio(R.string.who_can_write, "who_can_write", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only), server = true)
+        radio(R.string.who_can_add_group, "who_can_add_group", "friends", listOf("friends" to R.string.add_group_friends, "nobody" to R.string.add_group_nobody), server = true)
+        radio(R.string.who_can_call, "who_can_call", "friends", listOf("friends" to R.string.call_friends, "nobody" to R.string.call_nobody), server = true)
+        body.addView(ui.text(getString(R.string.calls_setting_note), 14, p.text2))
         check("read_receipts", true, R.string.read_receipts)
+        check("allow_forward", true, R.string.allow_forward)
+        body.addView(ui.text(getString(R.string.allow_forward_note), 14, p.text2))
         body.addView(ui.check(getString(R.string.searchable), m.serverSettings().optBoolean("searchable")) { v -> task({ m.updateProfile(JSONObject().put("searchable", v)) }, {}) })
         body.addView(ui.space(8))
         val blocked = m.store.contacts().filter { it.state == "blocked" }
@@ -151,6 +176,7 @@ class SettingsActivity : BaseActivity() {
     private fun chats() {
         body.addView(ui.slider(getString(R.string.text_size), 14, m.setting("text_size", "4").toInt(), { (14 + it * 2).toString() }) { m.setSetting("text_size", it.toString()) })
         radio(R.string.theme, "theme", "system", listOf("system" to R.string.theme_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark))
+        radio(R.string.accent_title, "accent", "blue", listOf("blue" to R.string.accent_blue, "green" to R.string.accent_green, "purple" to R.string.accent_purple, "teal" to R.string.accent_teal, "red" to R.string.accent_red))
         check("pattern", true, R.string.chat_pattern)
         check("enter_sends", false, R.string.enter_sends)
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
@@ -257,7 +283,7 @@ class LockSettingsActivity : BaseActivity() {
     private fun askPin(done: (String) -> Unit) {
         val box = ui.vertical(20)
         val e = ui.password(getString(R.string.pin_field)).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD; typeface = android.graphics.Typeface.DEFAULT }
-        box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e)
+        box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e); box.addView(ui.showPassword(e))
         AlertDialog.Builder(this).setTitle(R.string.pin_new).setView(box).setPositiveButton(R.string.save) { _, _ ->
             val pin = e.text.toString()
             if (pin.length in 4..6 && pin.all { it.isDigit() }) done(pin) else toast(getString(R.string.pin_bad))

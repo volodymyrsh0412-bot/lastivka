@@ -289,7 +289,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
         val c = items[i]
         val row = ui.horizontal().apply { setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10)); minimumHeight = ui.dp(72); background = ui.ripple(null) }
-        row.addView(ui.avatar(c.title, c.id))
+        row.addView(ui.avatar(c.title, c.id, photo = a.app.messenger.avatarFile(c.id)))
         val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0) }
         val top = ui.horizontal()
         top.addView(TextView(a).apply { text = c.title; textSize = 18f; setTextColor(p.text); setTypeface(null, Typeface.BOLD); maxLines = 1 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

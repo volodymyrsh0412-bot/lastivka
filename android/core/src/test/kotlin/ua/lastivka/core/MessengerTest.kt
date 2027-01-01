@@ -242,6 +242,43 @@ class MessengerTest {
         assertEquals(50.45, msgs.last { it.kind == MsgKind.LOCATION }.extra.getDouble("lat"), 0.0001)
     }
 
+    /** В5: зміна головного пароля. Новий пароль працює для входу, старий — ні. Стара копія відкривається лише старим паролем. */
+    @Test fun masterPasswordChange() {
+        val a = phone("Олена")
+        a.setMasterPassword("старий-пароль-1", ""); a.rememberPasswordCheck("старий-пароль-1")
+        val pk = a.javaClass.getDeclaredField("crypto").let { it.isAccessible = true; it.get(a) }
+        val oldKey = pk.javaClass.getDeclaredField("pickleKey").also { it.isAccessible = true }.get(pk) as ByteArray
+        val oldBackup = File.createTempFile("stara", ".zip")
+        Backup.export(a, oldKey, "старий-пароль-1", oldBackup, Backup.Options(), memoryKib = 1024)
+        a.setMasterPassword("новий-пароль-2", "нова підказка"); a.rememberPasswordCheck("новий-пароль-2")
+        assertTrue(a.checkMasterPassword("новий-пароль-2")); assertFalse(a.checkMasterPassword("старий-пароль-1"))
+        assertNotNull(Backup.open(oldBackup, "старий-пароль-1")); assertNull(Backup.open(oldBackup, "новий-пароль-2"))
+        val fresh = Messenger(MemoryStore(), Api(server), Crypto.random(32), File(Files.createTempDirectory("np").toFile(), "f"))
+        assertFailsWith<ApiException> { fresh.login(a.handle, null, "старий-пароль-1", "Інший") }
+        fresh.login(a.handle, null, "новий-пароль-2", "Інший")
+    }
+
+    /** В6: фото профілю доходить до друга зашифрованим і прибирається. */
+    @Test fun profilePhoto() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val jpg = File.createTempFile("foto", ".jpg").apply { writeBytes(ByteArray(3000) { (it % 251).toByte() }) }
+        a.setMyPhoto(jpg); b.sync()
+        assertEquals(3000L, b.avatarFile(a.userId)!!.length())
+        a.removeMyPhoto(); b.sync()
+        assertNull(b.avatarFile(a.userId))
+    }
+
+    /** В7: «Хто може додавати мене в групи: ніхто» — друг не може додати, повідомлення з забороною пересилання позначені. */
+    @Test fun privacyGroupsAndForward() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        b.updateProfile(org.json.JSONObject().put("who_can_add_group", "nobody"))
+        val g = a.createGroup("Без Богдана", listOf(b.userId))
+        assertFalse(g.members.any { it.id == b.userId })
+        b.setSetting("allow_forward", false)
+        b.sendText(a.userId, "не пересилати"); b.flushOutbox(); a.sync()
+        assertTrue(a.messages(b.userId).last { it.text == "не пересилати" }.extra.optBoolean("nofwd"))
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

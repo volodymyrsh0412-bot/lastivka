@@ -179,6 +179,7 @@ class LockActivity : BaseActivity() {
                 typeface = android.graphics.Typeface.DEFAULT
             }
             addView(pin)
+            addView(ui.showPassword(pin))
             addView(ui.button(getString(R.string.unlock)) {
                 if (app.lock.check(pin.text.toString())) finish() else { pin.setText(""); say(getString(R.string.pin_wrong)); pin.error = getString(R.string.pin_wrong) }
             })
@@ -204,7 +205,7 @@ class LockActivity : BaseActivity() {
     private fun forgot() {
         if (!m.hasMasterPassword) { info(getString(R.string.forgot_pin), getString(R.string.forgot_pin_no_password)); return }
         val e = ui.password(getString(R.string.password_field))
-        AlertDialog.Builder(this).setTitle(R.string.forgot_pin).setView(ui.vertical(20).apply { addView(ui.text(getString(R.string.forgot_pin_explain))); addView(e) })
+        AlertDialog.Builder(this).setTitle(R.string.forgot_pin).setView(ui.vertical(20).apply { addView(ui.text(getString(R.string.forgot_pin_explain))); addView(e); addView(ui.showPassword(e)) })
             .setPositiveButton(R.string.ok) { _, _ ->
                 val pw = e.text.toString()
                 task({ m.checkMasterPassword(pw) }, { ok -> if (ok) { app.lock.disable(); toast(getString(R.string.lock_reset)); finish() } else info(getString(R.string.error_title), getString(R.string.err_wrong_password)) })

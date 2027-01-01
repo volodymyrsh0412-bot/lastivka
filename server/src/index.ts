@@ -285,7 +285,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (b.name !== undefined) upd.name = cleanName(b.name);
     if (b.about !== undefined) upd.about = String(b.about).slice(0, 200);
     if (b.handle !== undefined) { requireConfirmed(auth); upd.handle = checkHandle(b.handle); }
-    for (const k of ["who_can_write", "show_online", "searchable", "push_token"]) if (b[k] !== undefined) upd[k] = b[k];
+    for (const k of ["who_can_write", "show_online", "searchable", "push_token", "who_can_add_group", "who_can_call"]) if (b[k] !== undefined) upd[k] = b[k];
     if (upd.name !== undefined || upd.handle !== undefined || upd.searchable !== undefined) {
       await dir(env).update(me, { name: upd.name as string | undefined, handle: upd.handle as string | undefined, searchable: upd.searchable as boolean | undefined });
     }
@@ -487,7 +487,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     await g.create(id, me, await publicName(env, me), cleanName(b.name, 100));
     const members: string[] = Array.isArray(b.members) ? b.members.slice(0, 199).map(String) : [];
     const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
-    const add = members.filter((u) => contacts.get(u)?.state === "friend").map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+    const add = (await allowGroupAdd(env, members.filter((u) => contacts.get(u)?.state === "friend"))).map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
     if (add.length) await g.add(me, add);
     await groupEvent(env, id, { event: "created", by: me });
     return json({ group: id, info: await g.info() });
@@ -519,7 +519,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     }
     if (action === "/add" && m === "POST") {
       const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
-      const add = (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend").map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+      const add = (await allowGroupAdd(env, (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend"))).map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
       await g.add(me, add);
       await groupEvent(env, gid, { event: "added", by: me, users: add.map((a: { id: string }) => a.id) });
       return json({ info: await g.info() });
@@ -614,3 +614,13 @@ export default {
     }
   },
 };
+
+/** Кого можна додати в групу: той, хто вибрав «ніхто», приходить лише за посиланням-запрошенням (В7). */
+async function allowGroupAdd(env: Env, users: string[]): Promise<string[]> {
+  const ok: string[] = [];
+  for (const u of users) {
+    const s = (await mb(env, u).settings()) as { who_can_add_group?: string };
+    if ((s.who_can_add_group ?? "friends") !== "nobody") ok.push(u);
+  }
+  return ok;
+}

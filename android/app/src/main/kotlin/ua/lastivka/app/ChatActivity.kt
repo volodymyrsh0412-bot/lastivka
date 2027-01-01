@@ -638,8 +638,10 @@ class ChatActivity : BaseActivity() {
             }
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
-            a.add(getString(R.string.forward) to { forward(msg) })
-            a.add(getString(R.string.share) to { Share.open(this, msg) })
+            if (msg.outgoing || !msg.extra.optBoolean("nofwd")) {
+                a.add(getString(R.string.forward) to { forward(msg) })
+                a.add(getString(R.string.share) to { Share.open(this, msg) })
+            }
             val pinned = m.store.chat(chatId)?.pinList?.contains(msg.msgId) == true
             a.add(getString(if (pinned) R.string.unpin_msg else R.string.pin_msg) to {
                 task({ m.pinMessage(msg, !pinned) }, { announce(getString(if (pinned) R.string.unpin_msg else R.string.pin_msg)) }, { info(getString(R.string.pin_msg), getString(R.string.only_admin_can)) })
@@ -814,7 +816,7 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
             MsgStatus.SENDING -> "🕓"; MsgStatus.SENT -> "✓"; MsgStatus.DELIVERED -> "✓✓"; MsgStatus.READ -> "✓✓ " + a.getString(R.string.st_read_short); else -> "⚠ " + a.getString(R.string.st_failed)
         } else ""
         val metaRow = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        if (!msg.deleted) {
+        if (!msg.deleted && (msg.outgoing || !msg.extra.optBoolean("nofwd"))) {
             // Значок «Поділитися» для зрячих — у рядку з часом. Для диктора дія є в меню повідомлення;
             // окрема кнопка — лише якщо людина її ввімкне в налаштуваннях чатів.
             val share = ui.icon(R.drawable.ic_share, a.getString(R.string.share), p.text2) { Share.open(a, msg) }

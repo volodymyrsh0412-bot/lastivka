@@ -92,11 +92,13 @@ class LastivkaApp : Application() {
 
     private fun onForeground() {
         if (lock.shouldLockOnReturn()) lock.locked = true
+        try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         connect()
     }
 
     private fun onBackground() {
         lock.wentBackground()
+        try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         main.postDelayed({ if (started == 0) _messenger?.disconnect() }, 30_000)
     }
 

@@ -33,7 +33,8 @@ abstract class BaseActivity : Activity() {
         val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }
         setTheme(if (dark) R.style.Lastivka_Dark else R.style.Lastivka)
         super.onCreate(savedInstanceState)
-        ui = Ui(this, Palette(dark))
+        val accent = if (app.vault.get("pickle_key") != null) m.setting("accent", "blue") else "blue"
+        ui = Ui(this, Palette(dark, accent))
         window.decorView.setBackgroundColor(ui.p.bg)
         if (android.os.Build.VERSION.SDK_INT >= 35) keepInsideBars(dark)
     }

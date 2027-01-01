@@ -33,6 +33,8 @@ class BackupActivity : BaseActivity() {
         fun sz(b: Long) = Attachments.size(this, b)
         fun check(key: String, def: Boolean, label: String) = body.addView(ui.check(label, m.settingBool(key, def)) { m.setSetting(key, it); build() })
 
+        body.addView(ui.row(getString(R.string.storage_title), getString(R.string.storage_sub)) { startActivity(Intent(this, StorageActivity::class.java)) })
+        body.addView(ui.divider())
         // 7.1 Копія на Google Диску
         body.addView(ui.title(getString(R.string.drive_backup), 20))
         if (!GoogleAuth.connected(this)) {
@@ -92,7 +94,7 @@ class BackupActivity : BaseActivity() {
     private fun askPasswordThen(go: (String) -> Unit) {
         if (!m.hasMasterPassword) { confirm(getString(R.string.master_password), getString(R.string.backup_need_password), getString(R.string.password_create)) { startActivity(Intent(this, PasswordActivity::class.java)) }; return }
         val e = ui.password(getString(R.string.password_field))
-        AlertDialog.Builder(this).setTitle(R.string.master_password).setView(ui.vertical(20).apply { addView(e) }).setPositiveButton(R.string.ok) { _, _ ->
+        AlertDialog.Builder(this).setTitle(R.string.master_password).setView(ui.vertical(20).apply { addView(e); addView(ui.showPassword(e)) }).setPositiveButton(R.string.ok) { _, _ ->
             val pw = e.text.toString()
             task({ m.checkMasterPassword(pw) }, { ok -> if (ok) go(pw) else info(getString(R.string.error_title), getString(R.string.err_wrong_password)) })
         }.setNegativeButton(R.string.cancel, null).show()
