@@ -683,7 +683,7 @@ class ChatActivity : BaseActivity() {
         bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actionBtn = ui.icon(R.drawable.ic_mic, getString(R.string.voice_message), p.blue) { onAction() }
         actionLabel = getString(R.string.voice_message)
-        actionBtn.contentDescription = null
+        actionBtn.contentDescription = actionLabel   // для перевірок; диктор бере назву з actionLabel нижче
         actionBtn.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.contentDescription = actionLabel
