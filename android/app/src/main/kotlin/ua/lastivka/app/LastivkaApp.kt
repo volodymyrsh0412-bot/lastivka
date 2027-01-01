@@ -48,6 +48,9 @@ class LastivkaApp : Application() {
         })
         scheduleSync(this)
         try { Updates.schedule(this) } catch (e: Exception) { }
+        // Розділ 9: Ніка знає, коли грає голосове чи аудіо, щоб не говорити поверх нього.
+        var wasPlaying = false
+        VoicePlayer.addListener { val now = VoicePlayer.playing; if (now != wasPlaying) { wasPlaying = now; try { Nika.event(this, "playing", now) } catch (e: Exception) { } } }
     }
 
     val messenger: Messenger
@@ -81,7 +84,11 @@ class LastivkaApp : Application() {
 
     private fun onEvent(e: Event) {
         when (e) {
-            is Event.Incoming -> if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+            is Event.Incoming -> {
+                if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+                // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
+                if (!e.message.silent && _messenger?.settingBool("nika_read_aloud", true) == true) try { Nika.event(this, "new_message", e.chat.title) } catch (x: Exception) { }
+            }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
