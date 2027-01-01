@@ -1505,6 +1505,9 @@ D = {
 "space_no_files": "Auf dem Handy gibt es keine Dateien von Ластівка.",
 "google_not_ready_title": "Google Drive",
 "google_not_ready": "Google Drive ist noch nicht eingerichtet. Die Sicherung kann als Datei gespeichert werden.",
+"room_voice_mic": "Mikrofon per Stimme",
+"room_voice_sens": "Empfindlichkeit",
+"room_voice_mic_note": "Das Mikrofon schaltet sich beim Sprechen von selbst ein und nach kurzer Stille aus. Ohne Kopfhörer können es Stimmen aus dem Lautsprecher einschalten, dann verringern Sie die Empfindlichkeit.",
 }
 PL = {
 'days_n': ('%d Tag', '%d Tage', '%d Tage', '%d Tage'),

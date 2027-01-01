@@ -193,7 +193,10 @@ object Calls {
         val e = EglBase.create()
         egl = e
         val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
-            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
+            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true)
+            // 12: «Мікрофон від голосу» в кімнаті — рівень звуку з мікрофона (лише число гучності, нікуди не йде).
+            .setSamplesReadyCallback { s -> RoomVoice.onSamples(s.data) }
+            .createAudioDeviceModule()
         adm = a
         return PeerConnectionFactory.builder().setAudioDeviceModule(a)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))

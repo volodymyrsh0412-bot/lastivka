@@ -1504,6 +1504,9 @@
     <string name="space_no_files">Na telefonie nie ma plików aplikacji Ластівка.</string>
     <string name="google_not_ready_title">Dysk Google</string>
     <string name="google_not_ready">Dysk Google nie jest jeszcze skonfigurowany. Kopię można zapisać jako plik.</string>
+    <string name="room_voice_mic">Mikrofon włączany głosem</string>
+    <string name="room_voice_sens">Czułość</string>
+    <string name="room_voice_mic_note">Mikrofon włącza się sam, gdy mówisz, i wyłącza po krótkiej ciszy. Bez słuchawek mogą go włączać głosy z głośnika, wtedy zmniejsz czułość.</string>
     <plurals name="days_n">
         <item quantity="one">%d dzień</item>
         <item quantity="few">%d dni</item>

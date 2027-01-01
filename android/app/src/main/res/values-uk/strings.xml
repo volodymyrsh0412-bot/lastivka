@@ -1504,6 +1504,9 @@
     <string name="space_no_files">На телефоні немає файлів Ластівки.</string>
     <string name="google_not_ready_title">Google Диск</string>
     <string name="google_not_ready">Google Диск ще не налаштований. Копію можна зберегти файлом.</string>
+    <string name="room_voice_mic">Мікрофон від голосу</string>
+    <string name="room_voice_sens">Чутливість</string>
+    <string name="room_voice_mic_note">Мікрофон вмикається сам, коли ви говорите, і вимикається після короткої тиші. Без навушників його можуть вмикати голоси з динаміка — тоді зменште чутливість.</string>
     <plurals name="days_n">
         <item quantity="one">%d день</item>
         <item quantity="few">%d дні</item>

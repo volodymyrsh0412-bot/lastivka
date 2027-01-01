@@ -1504,6 +1504,9 @@
     <string name="space_no_files">Auf dem Handy gibt es keine Dateien von Ластівка.</string>
     <string name="google_not_ready_title">Google Drive</string>
     <string name="google_not_ready">Google Drive ist noch nicht eingerichtet. Die Sicherung kann als Datei gespeichert werden.</string>
+    <string name="room_voice_mic">Mikrofon per Stimme</string>
+    <string name="room_voice_sens">Empfindlichkeit</string>
+    <string name="room_voice_mic_note">Das Mikrofon schaltet sich beim Sprechen von selbst ein und nach kurzer Stille aus. Ohne Kopfhörer können es Stimmen aus dem Lautsprecher einschalten, dann verringern Sie die Empfindlichkeit.</string>
     <plurals name="days_n">
         <item quantity="one">%d Tag</item>
         <item quantity="few">%d Tage</item>

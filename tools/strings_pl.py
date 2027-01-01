@@ -1505,6 +1505,9 @@ P = {
 "space_no_files": "Na telefonie nie ma plików aplikacji Ластівка.",
 "google_not_ready_title": "Dysk Google",
 "google_not_ready": "Dysk Google nie jest jeszcze skonfigurowany. Kopię można zapisać jako plik.",
+"room_voice_mic": "Mikrofon włączany głosem",
+"room_voice_sens": "Czułość",
+"room_voice_mic_note": "Mikrofon włącza się sam, gdy mówisz, i wyłącza po krótkiej ciszy. Bez słuchawek mogą go włączać głosy z głośnika, wtedy zmniejsz czułość.",
 }
 PL = {
 'days_n': ('%d dzień', '%d dni', '%d dni', '%d dnia'),

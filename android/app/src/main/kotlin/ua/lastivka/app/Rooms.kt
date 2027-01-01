@@ -124,6 +124,7 @@ object RoomVoice {
         }
         headphonesHint(ctx)
         deviceWatch(true)
+        voiceModeChanged()
         RoomMusic.onEnter(app, mm, id)
         Nika.event(app, "room", true)
         if (RoomPrefs.broadcastOnEnter(mm, id)) main.postDelayed({ if (roomId == id && !broadcast) toggleBroadcast() }, 1500)
@@ -498,7 +499,49 @@ object RoomVoice {
 
     // ------------------------------------------------------------ мікрофон: «Говорити» і «Трансляція»
 
-    private fun wantRecording() = micOpen && !interrupted
+    private fun wantRecording() = (micOpen || voiceMode()) && !interrupted
+
+    // ------------------------------------------------------------ «Мікрофон від голосу» (від початку вимкнено)
+    // Весь цей шматок можна прибрати разом із налаштуванням «Мікрофон від голосу»: решта кімнати від нього не залежить.
+
+    private fun voiceMode(): Boolean { val mm = m ?: return false; val id = roomId ?: return false; return RoomPrefs.voiceMic(mm, id) && !away }
+    @Volatile private var voiceOpen = false
+    @Volatile private var lastLoud = 0L
+    private var voiceThreshold = 900.0
+
+    fun voiceModeChanged() {
+        val mm = m ?: return; val id = roomId ?: return
+        voiceThreshold = 150.0 + 2500.0 * (1.0 - RoomPrefs.voiceSens(mm, id) / 100.0)
+        if (!voiceMode() && voiceOpen) main.post { voiceClose() }
+        applyRecording(); changed()
+    }
+
+    /** Звук з мікрофона (кожні 10 мс, потік звуку). Лише рахуємо гучність; голос іде іншим тільки через увімкнену доріжку. */
+    fun onSamples(data: ByteArray) {
+        if (!active || interrupted || broadcast || holding || !voiceMode()) return
+        var sum = 0.0; var n = 0; var i = 0
+        while (i + 1 < data.size) { val v = ((data[i + 1].toInt() shl 8) or (data[i].toInt() and 0xFF)).toShort().toDouble(); sum += v * v; n++; i += 2 }
+        if (n == 0) return
+        val rms = Math.sqrt(sum / n)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (rms > voiceThreshold) { lastLoud = now; if (!voiceOpen) { voiceOpen = true; main.post { voiceOpenNow() } } }
+        else if (voiceOpen && now - lastLoud > 1200) { voiceOpen = false; main.post { voiceClose() } }
+    }
+
+    private fun voiceOpenNow() {
+        if (!active || micOpen) return
+        micOpen = true
+        synchronized(this) { local?.setEnabled(true) }
+        broadcastState(); RoomMusic.duck(anyoneTalking()); Nika.event(app, "room_talk", true); changed()
+    }
+
+    private fun voiceClose() {
+        voiceOpen = false
+        if (!micOpen || holding || broadcast) return
+        micOpen = false
+        synchronized(this) { local?.setEnabled(false) }
+        broadcastState(); RoomMusic.duck(anyoneTalking()); Nika.event(app, "room_talk", false); changed()
+    }
 
     private fun applyRecording(pc: PeerConnection? = null) {
         val on = wantRecording() || interrupted   // під час дзвінка запис віддаємо дзвінку (звичайний стан WebRTC)
@@ -655,6 +698,9 @@ object RoomPrefs {
     fun ducking(m: Messenger, id: String) = bool(m, id, "duck", true)
     fun headphonesHint(m: Messenger, id: String) = bool(m, id, "hp_hint", true)
     fun micSounds(ctx: Context) = true
+    /** «Мікрофон від голосу»: від початку вимкнено. Чутливість 0–100. */
+    fun voiceMic(m: Messenger, id: String) = bool(m, id, "voice_mic", false)
+    fun voiceSens(m: Messenger, id: String) = int(m, id, "voice_sens", 50)
 
     fun setLastRoom(ctx: Context, id: String) { ctx.getSharedPreferences("rooms", 0).edit().putString("inside", id).apply() }
 }

@@ -596,6 +596,12 @@ class RoomSettingsActivity : BaseActivity() {
         choice(getString(R.string.room_when_enter), "on_enter", "mic_off", listOf("mic_off" to getString(R.string.room_enter_mic_off), "broadcast" to getString(R.string.room_enter_broadcast)))
         check(getString(R.string.room_duck), "duck", true) { RoomMusic.volumeChanged() }
         check(getString(R.string.room_hp_hint), "hp_hint", true) { if (!RoomPrefs.headphonesHint(mm, id)) RoomVoice.hideHint() }
+        // «Мікрофон від голосу»: мікрофон вмикається сам, коли ви говорите. Від початку вимкнено.
+        check(getString(R.string.room_voice_mic), "voice_mic", false) { if (RoomVoice.roomId == id) RoomVoice.voiceModeChanged(); fill() }
+        if (RoomPrefs.voiceMic(mm, id)) {
+            body.addView(ui.slider(getString(R.string.room_voice_sens), 100, RoomPrefs.voiceSens(mm, id), { getString(R.string.percent, it) }) { RoomPrefs.set(mm, id, "voice_sens", it); if (RoomVoice.roomId == id) RoomVoice.voiceModeChanged() })
+            body.addView(ui.text(getString(R.string.room_voice_mic_note), 14, p.text2))
+        }
         if (r.admin) admin(r)
         section("")
         if (r.admin) body.addView(ui.row(getString(R.string.room_delete), "", danger = true) { RoomFlows.delete(this, id) { finish() } })

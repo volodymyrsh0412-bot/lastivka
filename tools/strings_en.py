@@ -1505,6 +1505,9 @@ E = {
 "space_no_files": "There are no Lastivka files on the phone.",
 "google_not_ready_title": "Google Drive",
 "google_not_ready": "Google Drive is not set up yet. You can save the backup as a file.",
+"room_voice_mic": "Voice-activated microphone",
+"room_voice_sens": "Sensitivity",
+"room_voice_mic_note": "The microphone turns on by itself when you talk and turns off after a short silence. Without headphones, voices from the speaker may turn it on; then lower the sensitivity.",
 }
 PL = {
 'days_n': ('%d day', '%d days', '%d days', '%d days'),

@@ -1504,6 +1504,9 @@
     <string name="space_no_files">There are no Lastivka files on the phone.</string>
     <string name="google_not_ready_title">Google Drive</string>
     <string name="google_not_ready">Google Drive is not set up yet. You can save the backup as a file.</string>
+    <string name="room_voice_mic">Voice-activated microphone</string>
+    <string name="room_voice_sens">Sensitivity</string>
+    <string name="room_voice_mic_note">The microphone turns on by itself when you talk and turns off after a short silence. Without headphones, voices from the speaker may turn it on; then lower the sensitivity.</string>
     <plurals name="days_n">
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>
