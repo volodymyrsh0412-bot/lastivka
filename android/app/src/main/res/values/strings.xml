@@ -169,6 +169,12 @@
     <string name="err_too_big">Файл завеликий.</string>
     <string name="err_server">Помилка сервера (%1$s). Спробуйте пізніше.</string>
     <string name="err_network">Немає зв’язку з сервером. Перевірте інтернет.</string>
+    <string name="crash_title">Ластівка закрилася через помилку</string>
+    <string name="crash_text">Надішліть цей звіт розробникові. У ньому лише технічна інформація: модель телефона і місце помилки в програмі. Повідомлень, імен і паролів там немає.</string>
+    <string name="crash_send">Надіслати звіт</string>
+    <string name="crash_copy">Скопіювати звіт</string>
+    <string name="crash_copied">Звіт скопійовано</string>
+    <string name="crash_close">Закрити</string>
     <string name="err_generic">Помилка: %1$s</string>
     <string name="voice_call">Голосовий виклик</string>
     <string name="video_call">Відеовиклик</string>

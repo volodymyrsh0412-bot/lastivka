@@ -30,6 +30,8 @@ class LastivkaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (CrashReport.isReportProcess()) return
+        CrashReport.install(this)
         instance = this
         vault = Vault(this)
         lock = AppLock(this)
@@ -106,7 +108,7 @@ class LastivkaApp : Application() {
         bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
     }
 
-    fun bg(block: () -> Unit) { pool.execute { try { block() } catch (e: Exception) { /* мережа або сервер недоступні */ } } }
+    fun bg(block: () -> Unit) { pool.execute { try { block() } catch (e: Throwable) { /* мережа або сервер недоступні */ } } }
 
     companion object {
         lateinit var instance: LastivkaApp

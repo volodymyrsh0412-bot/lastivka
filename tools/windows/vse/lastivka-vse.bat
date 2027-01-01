@@ -70,16 +70,18 @@ set /p CERT=<"%KEYDIR%\vidbytok-sha256.txt"
 for /f "usebackq delims=" %%c in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" setcert "%KOD%\server\wrangler.toml" "%CERT%"`) do set "CH=%%c"
 if "%CH%"=="changed" git -C "%KOD%" %GITID% commit -q -am "Відбиток ключа підпису для посилань-запрошень" >>"%LOG%" 2>&1
 
+set "NEWREPO=0"
 gh repo view %REPO% --json name >nul 2>nul
 if not errorlevel 1 goto :repo_exists
+set "NEWREPO=1"
 echo Створюю публічний репозиторій %REPO%...
 gh repo create lastivka --public --description "Ластівка: безкоштовний зашифрований месенджер для Android" >>"%LOG%" 2>&1
 if errorlevel 1 goto :repo_failed
 :repo_exists
 git -C "%KOD%" remote set-url origin https://github.com/%REPO%.git >>"%LOG%" 2>&1
-call :push || goto :fail
 
 rem ---------- 3. Ключ у секретах GitHub ----------
+rem Обов'язково до викладання коду: GitHub читає секрети в мить, коли збірка стає в чергу.
 echo Крок 3 з 6. Кладу ключ підпису в секрети GitHub...
 gh secret list -R %REPO% >"%OUT%" 2>&1
 findstr /c:"LASTIVKA_KEYSTORE_B64" "%OUT%" >nul
@@ -88,7 +90,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" b64 "%KEYDIR%\lastiv
 if errorlevel 1 goto :secret_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" text "%KEYDIR%\parol.txt" | gh secret set LASTIVKA_KEYSTORE_PASS -R %REPO% >>"%LOG%" 2>&1
 if errorlevel 1 goto :secret_failed
+rem Якщо код уже був на GitHub без ключа, потрібна нова збірка, підписана справжнім ключем.
+if "%NEWREPO%"=="0" set "FORCE=1"
 :secrets_done
+echo Викладаю код...
+call :push || goto :fail
 
 rem ---------- 4. Сервер ----------
 echo Крок 4 з 6. Ставлю або оновлюю сервер lastivka-server на Cloudflare...

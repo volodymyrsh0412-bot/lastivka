@@ -16,7 +16,7 @@
 
 ## Збірка
 
-Потрібні: JDK 17+, Gradle 8, Rust, пакунки Ubuntu `aapt dalvik-exchange apksigner zipalign android-framework-res clang lld`.
+Потрібні: JDK 17+, Gradle 8, Rust, пакунки Ubuntu Android SDK з d8 (змінна ANDROID_HOME), `aapt apksigner zipalign android-framework-res clang lld`.
 
 ```
 tools/build-crypto-android.sh          # бібліотека шифрування для телефонів

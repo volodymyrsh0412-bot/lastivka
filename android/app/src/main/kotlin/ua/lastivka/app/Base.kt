@@ -48,7 +48,11 @@ abstract class BaseActivity : Activity() {
     fun <T> task(work: () -> T, done: (T) -> Unit, fail: (Exception) -> Unit = { showError(it) }) {
         app.pool.execute {
             try { val r = work(); runOnUiThread { if (!isFinishing) done(r) } }
-            catch (e: Exception) { runOnUiThread { if (!isFinishing) fail(e) } }
+            catch (e: Throwable) {
+                // Не лише Exception: помилки на зразок NoClassDefFoundError теж показуємо, а не падаємо.
+                val x = e as? Exception ?: RuntimeException(e.javaClass.simpleName + ": " + e.message, e)
+                runOnUiThread { if (!isFinishing) fail(x) }
+            }
         }
     }
 
