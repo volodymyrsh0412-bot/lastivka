@@ -202,11 +202,18 @@ class MainActivity : BaseActivity() {
         val empty = ui.text(getString(R.string.no_chats), 17, p.text2).apply { gravity = Gravity.CENTER; setPadding(ui.dp(24), ui.dp(40), ui.dp(24), ui.dp(24)) }
         val adapter = ChatAdapter(this, empty)
         // Папки й архів (Б12): одна кнопка, щоб не гортати зайвого.
-        val folderBtn = ui.button(getString(R.string.folder_button, folderName(adapter.folder)), quiet = true) { }
+        // Зб. 11, пункт 9: кнопка папки тихіша за самі чати — нижча, без рамки, зі значком; місце для дотику 48 dp.
+        val folderBtn = android.widget.Button(this).apply {
+            text = getString(R.string.folder_button, folderName(adapter.folder)); isAllCaps = false; textSize = 15f; setTextColor(p.text2)
+            minHeight = ui.dp(48); minimumHeight = ui.dp(48); gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(12), 0, ui.dp(12), 0); background = ui.ripple(null, p.text); stateListAnimator = null
+            val ic = getDrawable(R.drawable.ic_folder)?.mutate()?.apply { setTint(p.text2); setBounds(0, 0, ui.dp(20), ui.dp(20)) }
+            setCompoundDrawablesRelative(ic, null, null, null); compoundDrawablePadding = ui.dp(10)
+        }
         folderBtn.setOnClickListener { pickFolder(adapter) { folderBtn.text = getString(R.string.folder_button, folderName(adapter.folder)) } }
         if (Help.enabled(this)) col.addView(ui.button(getString(R.string.help_title), danger = true) { Help.press(this) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
-        col.addView(folderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
+        col.addView(folderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(4), 0, ui.dp(12), 0) })
         list.setOnItemLongClickListener { _, _, pos, _ -> val acts = adapter.actions(adapter.items[pos]); choose(getString(R.string.chat_actions), acts.map { it.first }) { acts[it].second() }; true }
         chatAdapter = adapter
         list.adapter = adapter
@@ -331,7 +338,12 @@ class MainActivity : BaseActivity() {
             row.addView(ui.avatar(name, c.peer, photo = m.avatarFile(c.peer)))
             val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
             mid.addView(TextView(this).apply { text = name; textSize = 18f; setTextColor(if (missed) p.danger else p.text); setTypeface(null, Typeface.BOLD) })
-            mid.addView(TextView(this).apply { text = "$res · $kind · ${callTime(c.ts)}"; textSize = 15f; setTextColor(p.text2) })
+            // Зб. 11, пункт 9: стрілка — вихідний, вхідний, пропущений (червоним). Для диктора рядок той самий.
+            val arrow = when { missed -> R.drawable.ic_call_missed; c.outgoing -> R.drawable.ic_call_made; else -> R.drawable.ic_call_received }
+            val line = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+            line.addView(android.widget.ImageView(this).apply { setImageResource(arrow); imageTintList = android.content.res.ColorStateList.valueOf(if (missed) p.danger else p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)).apply { marginEnd = ui.dp(6) })
+            line.addView(TextView(this).apply { text = "$res · $kind · ${callTime(c.ts)}"; textSize = 15f; setTextColor(if (missed) p.danger else p.text2) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            mid.addView(line)
             row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(android.widget.ImageView(this).apply { setImageResource(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call); imageTintList = android.content.res.ColorStateList.valueOf(p.blue); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)))
             list.addView(row)

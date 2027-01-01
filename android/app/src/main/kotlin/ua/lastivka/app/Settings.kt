@@ -18,7 +18,7 @@ import org.json.JSONObject
 object SettingsMenu {
     val sections = listOf(
         Triple(R.string.set_profile, R.string.set_profile_sub, R.drawable.ic_person),
-        Triple(R.string.set_notifications, R.string.set_notifications_sub, R.drawable.ic_sms),
+        Triple(R.string.set_notifications, R.string.set_notifications_sub, R.drawable.ic_notifications),
         Triple(R.string.set_privacy, R.string.set_privacy_sub, R.drawable.ic_lock),
         Triple(R.string.set_chats, R.string.set_chats_sub, R.drawable.ic_chat),
         Triple(R.string.set_voice, R.string.set_voice_sub, R.drawable.ic_mic),

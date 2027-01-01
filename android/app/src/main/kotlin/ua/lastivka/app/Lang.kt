@@ -15,7 +15,11 @@ object Lang {
 
     fun set(ctx: Context, c: String) {
         ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("lang", c).apply()
-        // Написи, які бере сама програма (сповіщення, служби), теж одразу новою мовою.
+        applyToApp(ctx, c)
+    }
+
+    /** Написи, які бере сама програма (сповіщення, служби), — вибраною мовою. */
+    fun applyToApp(ctx: Context, c: String = code(ctx)) {
         try {
             val app = ctx.applicationContext
             val cfg = Configuration(app.resources.configuration)
@@ -27,6 +31,13 @@ object Lang {
     private fun localeFor(c: String): Locale = when (c) {
         SYSTEM -> android.content.res.Resources.getSystem().configuration.locales[0]
         else -> Locale(c)
+    }
+
+    /** Лише мова, решта налаштувань телефона (шрифт, тема) не зачіпається. null — «Як у телефоні». */
+    fun override(base: Context): Configuration? {
+        val c = code(base)
+        if (c == SYSTEM) return null
+        return Configuration().apply { setLocale(Locale(c)) }
     }
 
     fun wrap(base: Context): Context {

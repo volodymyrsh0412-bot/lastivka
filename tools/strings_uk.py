@@ -1246,6 +1246,9 @@ if __name__ == "__main__":
         out.append("    </plurals>")
     out.append("</resources>")
     open(os.path.join(root, "android/app/src/main/res/values/strings.xml"), "w").write("\n".join(out) + "\n")
+    # Зб. 11: та сама українська ще й у values-uk — щоб вибір «Українська» точно брав її (а не англійську) на будь-якому телефоні.
+    os.makedirs(os.path.join(root, "android/app/src/main/res/values-uk"), exist_ok=True)
+    open(os.path.join(root, "android/app/src/main/res/values-uk/strings.xml"), "w").write("\n".join(out) + "\n")
     used = set(open(sys.argv[1]).read().split()) if len(sys.argv) > 1 else set()
     missing = sorted(used - set(S))
     print("missing:", missing)

@@ -31,8 +31,14 @@ class LastivkaApp : Application() {
     // Зб. 11: вибрана мова і для написів самої програми (сповіщення, служби).
     override fun attachBaseContext(base: Context) { super.attachBaseContext(Lang.wrap(base)) }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Lang.applyToApp(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        Lang.applyToApp(this)
         if (CrashReport.isReportProcess()) return
         CrashReport.install(this)
         instance = this

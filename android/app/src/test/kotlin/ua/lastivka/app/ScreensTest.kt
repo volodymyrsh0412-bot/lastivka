@@ -394,7 +394,8 @@ class ScreensTest {
         val end = System.currentTimeMillis() + ms
         fun has(v: View): Boolean = (v is TextView && v.text.toString().contains(text)) || (v is ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
         while (System.currentTimeMillis() < end) { idle(); if (has(a.window.decorView)) return; Thread.sleep(50) }
-        throw AssertionError("На екрані немає «$text»")
+        val seen = ArrayList<String>(); fun all(v: View) { if (v is TextView) seen.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) all(v.getChildAt(i)) }; all(a.window.decorView)
+        throw AssertionError("На екрані немає «$text». Є: " + seen.take(30).joinToString(" | "))
     }
 
     /** Г2: напис «Налаштування» на вкладці з найбільшим шрифтом телефона. */
@@ -432,6 +433,8 @@ class ScreensTest {
     @Test fun devicesOffline() {
         demoData(false)
         val a = open(DevicesActivity::class.java)
+        // Телефон англійською (як у Robolectric), вибрано українську: і вікно, і сповіщення — українською.
+        assertEquals("Спробувати ще раз", app().getString(R.string.try_again))
         waitText(a, "Спробувати ще раз")
         shot(a, "svitla-13b-prystroi-bez-internetu")
         report()
