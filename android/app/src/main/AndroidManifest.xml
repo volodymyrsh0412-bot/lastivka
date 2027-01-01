@@ -86,6 +86,7 @@
         <activity android:name=".LockSettingsActivity" android:exported="false"/>
         <activity android:name=".DevicesActivity" android:exported="false"/>
         <activity android:name=".TfaActivity" android:exported="false"/>
+        <activity android:name=".LinkGoogleActivity" android:exported="false" />
         <activity android:name=".WaitLoginActivity" android:exported="false" android:launchMode="singleTop"/>
         <activity android:name=".NewPasswordAfterResetActivity" android:exported="false"/>
         <activity android:name=".HackedActivity" android:exported="false"/>

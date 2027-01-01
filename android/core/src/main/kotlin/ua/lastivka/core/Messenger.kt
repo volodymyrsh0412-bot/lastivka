@@ -161,6 +161,14 @@ class Messenger(
 
     /** Стан: on, has_password, google, email, young (телефон доданий менш ніж 7 днів тому), email_on (пошта налаштована на сервері). */
     fun tfaState(): JSONObject = api.get("/v1/tfa")
+
+    /** Підключити або замінити Google. Зб. 11: з двофакторним входом — пароль і друге підтвердження старим Google чи поштою. */
+    fun linkGoogle(ticket: String, password: String? = null, secondTicket: String? = null, code: String? = null) {
+        val b = JSONObject().put("ticket", ticket)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (secondTicket != null) b.put("second_ticket", secondTicket); if (code != null) b.put("code", code)
+        api.post("/v1/google/link", b)
+    }
     fun setTfa(on: Boolean, password: String, ticket: String? = null, code: String? = null): JSONObject {
         val b = JSONObject().put("on", on).put("verifier", Crypto.loginVerifier(userId, password))
         if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
@@ -1762,9 +1770,13 @@ class Messenger(
 
     // ---------------------------------------------------------------- видалення акаунта
 
-    fun deleteAccount() {
+    /** Зб. 11: з двофакторним входом — пароль і друге підтвердження (квиток Google або код із пошти). */
+    fun deleteAccount(password: String? = null, ticket: String? = null, code: String? = null) {
         val groups = JSONArray(); store.groups().filter { !it.left }.forEach { groups.put(it.id) }
-        api.delete("/v1/me", JSONObject().put("groups", groups))
+        val b = JSONObject().put("groups", groups)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        api.delete("/v1/me", b)
         wipeLocal()
     }
 

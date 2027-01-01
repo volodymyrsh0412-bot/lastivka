@@ -337,9 +337,10 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   const tfaPaths = ["/v1/tfa", "/v1/email/start", "/v1/email/verify", "/v1/email/remove", "/v1/devices/logout_others", "/v1/password", "/v1/google/link"];
   const tfa = tfaPaths.includes(path) || (path === "/v1/me" && m === "DELETE") ? await box.tfaState(auth.deviceId)
     : { on: false, has_password: false, google: false, email: false, young: false, must_set_password: false };
-  /** Друге підтвердження для важливих змін: квиток Google або код із пошти. */
-  const second = async (b: Record<string, unknown>): Promise<boolean> => {
-    if (typeof b.ticket === "string" && b.ticket) { const t = await dir(env).takeTicket(b.ticket); return !!t && (await box.googleSub()) === t.sub; }
+  /** Друге підтвердження для важливих змін: квиток Google (того Google, що вже підключено) або код із пошти. */
+  const second = async (b: Record<string, unknown>, ticketField = "ticket"): Promise<boolean> => {
+    const tk = b[ticketField];
+    if (typeof tk === "string" && tk) { const t = await dir(env).takeTicket(tk); return !!t && (await box.googleSub()) === t.sub; }
     if (typeof b.code === "string" && b.code) return (await box.codeCheck("second", b.code, auth.deviceId)) !== null;
     return false;
   };
@@ -439,7 +440,12 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/v1/me" && m === "DELETE") {
     // Видалення акаунта: стирається скринька, ключі, друзі, запрошення. Друзям приходить повідомлення.
-    const b = await body(req).catch(() => ({}));
+    const b = (await body(req).catch(() => ({}))) as Record<string, unknown>;
+    // Зб. 11, пункт 4: з двофакторним входом — пароль і друге підтвердження.
+    if (tfa.on) {
+      if (!(await box.checkVerifier(b.verifier))) throw new HttpError(403, "wrong_password");
+      if ((tfa.google || tfa.email) && !(await second(b))) throw new HttpError(403, "need_second");
+    }
     const groups: string[] = Array.isArray(b.groups) ? b.groups.map(String).slice(0, 500) : [];
     for (const gid of groups) {
       const g = grp(env, gid);
@@ -484,10 +490,17 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/v1/google/link" && m === "POST") {
     const b = await body(req);
+    // Зб. 11, пункт 4: з двофакторним входом Google не замінити без пароля і другого підтвердження
+    // (старим Google — second_ticket, або кодом із пошти). Інакше вкрадений телефон міг би підмінити Google.
+    if (tfa.on) {
+      if (!(await box.checkVerifier(b.verifier))) throw new HttpError(403, "wrong_password");
+      if ((tfa.google || tfa.email) && !(await second(b, "second_ticket"))) throw new HttpError(403, "need_second");
+    }
     const t = await dir(env).takeTicket(String(b.ticket ?? ""));
     if (!t) throw new HttpError(403, "bad_ticket");
     await dir(env).update(me, { google_sub: t.sub });
     await box.updateSettings({ google_sub: t.sub });
+    if (tfa.on) await notifySecurity("google_changed");
     return json({ ok: true });
   }
 

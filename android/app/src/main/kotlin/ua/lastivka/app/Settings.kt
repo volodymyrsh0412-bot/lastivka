@@ -314,9 +314,12 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.space(24))
         body.addView(ui.button(getString(R.string.delete_account), danger = true) {
             confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
-                @Suppress("DEPRECATION")
-                val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
-                task({ m.deleteAccount(); app.resetAll() }, { pd.dismiss(); startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) }, { pd.dismiss(); showError(it) })
+                // Зб. 11, пункт 4: з двофакторним входом — пароль і друге підтвердження.
+                guardedAction(this, { pw, t, c ->
+                    @Suppress("DEPRECATION")
+                    val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
+                    task({ m.deleteAccount(pw, t, c); app.resetAll() }, { pd.dismiss(); startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) }, { pd.dismiss(); showError(it) })
+                })
             }
         })
     }

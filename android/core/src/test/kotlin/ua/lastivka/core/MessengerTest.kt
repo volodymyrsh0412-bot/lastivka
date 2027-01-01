@@ -488,6 +488,28 @@ class MessengerTest {
     private fun shift(m: Messenger, ms: Long, account: Boolean = false) { m.api.post("/v1/test/shift", org.json.JSONObject().put("ms", ms).put("account", account)) }
 
     /** Зб. 10, пункт 11: вкрадений пароль без другого підтвердження; забутий пароль через Google; шахрай не виганяє власника. */
+    /** Зб. 11, пункт 4: з двофакторним входом Google не замінити і акаунт не видалити без пароля і другого підтвердження. */
+    @Test fun googleReplaceAndDeleteNeedPasswordAndSecond() {
+        val a = phone("Власник")
+        val sub = "google-old-" + System.nanoTime(); val sub2 = "google-new-" + System.nanoTime()
+        a.setMasterPassword("пароль власника 2", "")
+        a.linkGoogle(testTicket(a, sub))
+        a.setTfa(true, "пароль власника 2")
+        shift(a, 8L * 24 * 3600_000, account = true)   // телефон уже не «молодий»
+        val e1 = assertFailsWith<ApiException> { a.linkGoogle(testTicket(a, sub2)) }
+        assertEquals("wrong_password", e1.code)
+        val e2 = assertFailsWith<ApiException> { a.linkGoogle(testTicket(a, sub2), "пароль власника 2") }
+        assertEquals("need_second", e2.code)
+        // Чужий Google як друге підтвердження не годиться.
+        assertFailsWith<ApiException> { a.linkGoogle(testTicket(a, sub2), "пароль власника 2", testTicket(a, "чужий-$sub2")) }
+        a.linkGoogle(testTicket(a, sub2), "пароль власника 2", testTicket(a, sub))
+        // Видалення: без пароля — ні; з паролем без другого — ні; старий Google уже не підтверджує.
+        assertEquals("wrong_password", assertFailsWith<ApiException> { a.deleteAccount() }.code)
+        assertEquals("need_second", assertFailsWith<ApiException> { a.deleteAccount("пароль власника 2") }.code)
+        assertFailsWith<ApiException> { a.deleteAccount("пароль власника 2", testTicket(a, sub)) }
+        a.deleteAccount("пароль власника 2", testTicket(a, sub2))
+    }
+
     @Test fun twoFactorScammerAndGoogle() {
         val a = phone("Власник"); val f = phone("Друг"); friends(a, f)
         val sub = "google-" + System.nanoTime()
