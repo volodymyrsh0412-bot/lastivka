@@ -234,6 +234,22 @@ s_calls() {
   ok
 }
 
+# Нові екрани 0.6: теми, пошук у чаті, «Про програму» і ліцензії.
+s_new_screens() {
+  home
+  tap "Перевірна група"
+  tap "Додатково"; tap "Теми"; waitfor "Теми: Перевірна група" 10; shot temy; back
+  tap "Додатково"; tap "Пошук у чаті"
+  $UI field 1 || die "Немає поля пошуку."
+  $UI type "grupi"
+  tap "Знайти"; waitfor "Знайдено" 10; shot poshuk; back
+  home
+  tap "вкладка 4 з 4"; tap "Про програму"
+  waitfor "Volodymyr Shubynets" 10; shot pro-prohramu
+  tap "Ліцензії бібліотек"; waitfor "WebRTC" 10; shot litsenzii
+  ok
+}
+
 # Виправлення: вибрана мелодія одразу видна в списку видів, і після перезапуску програми теж.
 s_ringtone() {
   home
@@ -333,6 +349,7 @@ run "Записати і надіслати голосове" s_voice s_receive
 run "Повідомлення, коли програма закрита" s_closed s_invite
 run "Група" s_group s_invite
 run "Дзвінки" s_calls s_receive
+run "Нові екрани: теми, пошук у чаті, «Про програму», ліцензії" s_new_screens s_group
 run "Мелодія для виду сповіщень видна після повернення і перезапуску" s_ringtone s_register
 run "Оновлення: стара версія ставить нову, листування лишається" s_update s_saved
 finish
