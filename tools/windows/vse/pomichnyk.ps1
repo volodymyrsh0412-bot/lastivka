@@ -25,6 +25,12 @@ switch ($cmd) {
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     [Console]::Out.Write([Convert]::ToBase64String($bytes))
   }
+  'stamp' { [IO.File]::WriteAllText($a1, [string][DateTime]::UtcNow.Ticks) }
+  'since' {
+    # Скільки хвилин минуло від позначки (файл з 'stamp').
+    $t = [long]([IO.File]::ReadAllText($a1).Trim())
+    [Console]::Out.Write([Math]::Round(([DateTime]::UtcNow.Ticks - $t) / 600000000.0))
+  }
   'b64' { [Console]::Out.Write([Convert]::ToBase64String([IO.File]::ReadAllBytes($a1))) }
   'text' { [Console]::Out.Write(([IO.File]::ReadAllText($a1)).Trim()) }
   'url' {

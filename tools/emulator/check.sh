@@ -8,6 +8,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT="$ROOT/build/perevirka"
+START=$(date +%s)
 PEER="$OUT/peer"
 APK="$OUT/lastivka-perevirka.apk"
 UI="${UI_CMD:-python3 $ROOT/tools/emulator/ui.py}"
@@ -57,8 +58,12 @@ home() {
   $UI tap "вкладка 1 з 4" 5 >/dev/null 2>&1 || true
 }
 # run "Назва" функція [залежить-від ...]: виконує крок у підоболонці; невдачу позначає і йде далі.
+# Зб. 11, пункт 7: NABIR=short — короткий набір (Android 8 на малому екрані): встановлення, вхід, налаштування,
+# листування, голосове, дзвінки без довгих очікувань. Повний набір — на Android 14.
+SHORT=" s_install s_launch s_register s_password_later s_tabs s_settings s_invite s_receive s_send s_voice s_calls s_call_ui s_fg_services s_always s_call_bg "
 run() {
   local name="$1" fn="$2"; shift 2
+  if [ "$NABIR" = short ] && ! echo "$SHORT" | grep -q " $fn "; then echo "$fn" >> "$OUT/.short-skip"; touch "$PEER/skip-$fn"; return; fi
   N=$((N + 1)); CUR="$name"; echo "== $N. $CUR"
   for dep in "$@"; do
     if grep -qxF "$dep" "$OUT/.failed"; then
@@ -74,6 +79,8 @@ open_petro() { home; tap "Петро"; waitfor "Привіт з перевірк
 finish() {
   kill "$(peerpid)" 2>/dev/null
   adb logcat -d > "$OUT/logcat.txt" 2>&1 || true
+  [ -s "$OUT/.short-skip" ] && echo "Короткий набір: $(wc -l < "$OUT/.short-skip") кроків не запускалися тут, вони йдуть на Android 14." | tee -a "$OUT/zvit.txt"
+  echo "Перевірка тривала: $(( ($(date +%s) - START) / 60 )) хв." | tee -a "$OUT/zvit.txt"
   if [ "$FAILS" -eq 0 ]; then echo "УСЕ ПРОЙШЛО" | tee -a "$OUT/zvit.txt"; echo "RESULT: OK" >> "$OUT/zvit.txt"
   else echo "НЕ ВИЙШЛО КРОКІВ: $FAILS (подробиці вище)" | tee -a "$OUT/zvit.txt"; echo "RESULT: FAIL" >> "$OUT/zvit.txt"; fi
   exit 0

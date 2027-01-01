@@ -139,7 +139,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" alive "%URL%" >nul 2
 if errorlevel 1 (set "ALIVE=0") else (set "ALIVE=1")
 
 rem ---------- 5. Збірка програми на GitHub ----------
-echo Крок 5 з 6. Збираю програму на GitHub і перевіряю її на віртуальному телефоні. Це може тривати до години...
+echo Крок 5 з 6. Збираю програму на GitHub і перевіряю її на двох віртуальних телефонах.
+echo Зазвичай це 40-60 хвилин: збирання близько 20, потім перевірка до 45. Точний час буде видно наприкінці.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" stamp "%STAN%\pochatok-zbirky.txt" >nul 2>nul
 set "SHA="
 for /f "usebackq delims=" %%s in (`git -C "%KOD%" rev-parse HEAD`) do set "SHA=%%s"
 if "%FORCE%"=="1" goto :need_build
@@ -149,7 +151,12 @@ set "RUN="
 for /f "usebackq delims=" %%r in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" findrun %REPO% %SHA% %FORCE%`) do set "RUN=%%r"
 if not defined RUN goto :no_run
 gh run watch %RUN% -R %REPO% --exit-status --interval 30
-if errorlevel 1 goto :build_failed
+set "BUILDERR=%errorlevel%"
+set "MIN="
+for /f "usebackq delims=" %%m in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" since "%STAN%\pochatok-zbirky.txt"`) do set "MIN=%%m"
+if defined MIN echo Збирання і перевірка на GitHub тривали %MIN% хв.
+if defined MIN >>"%STAN%\chas-zbirok.txt" echo %DATE% %TIME%: %MIN% хв.
+if not "%BUILDERR%"=="0" goto :build_failed
 
 rem ---------- 6. APK ----------
 echo Крок 6 з 6. Завантажую програму...

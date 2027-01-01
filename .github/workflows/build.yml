@@ -72,16 +72,15 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 100
+    # Зб. 11, пункт 7: два віртуальні телефони замість трьох. Повний набір — Android 14; короткий — Android 8
+    # на малому екрані (check.sh сам ставить 480×800, щільність 240). Готовий віртуальний телефон береться з кешу.
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
-        # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34) на звичайному екрані (Pixel 6),
-        # і окремо малий екран (check.sh сам ставить 480×800, щільність 240): до кожної кнопки має бути можливо догорнути.
         include:
-          - { api: 26, profile: pixel_6, name: api26, malyi: "0" }
-          - { api: 34, profile: pixel_6, name: api34, malyi: "0" }
-          - { api: 34, profile: pixel_6, name: api34-malyi, malyi: "1" }
+          - { api: 34, profile: pixel_6, name: api34, malyi: "0", nabir: full, minutes: 75 }
+          - { api: 26, profile: pixel_6, name: api26-malyi, malyi: "1", nabir: short, minutes: 35 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -106,6 +105,26 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Кеш віртуального телефона
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api }}-${{ matrix.profile }}-default-v1
+      - name: Підготувати віртуальний телефон для кешу (лише вперше)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: echo "Віртуальний телефон готовий для кешу."
       - name: Перевірка на віртуальному телефоні (${{ matrix.name }})
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -113,9 +132,10 @@ jobs:
           arch: x86_64
           target: default
           profile: ${{ matrix.profile }}
+          force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
-          script: MALYI=${{ matrix.malyi }} NOVA=$(( ${{ github.run_number }} + 100004 )) bash tools/emulator/check.sh
+          emulator-options: -no-window -no-snapshot-save -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: NABIR=${{ matrix.nabir }} MALYI=${{ matrix.malyi }} NOVA=$(( ${{ github.run_number }} + 100004 )) bash tools/emulator/check.sh
       - name: Якщо віртуальний телефон не запустився — так і записати у звіт
         if: always()
         run: |
