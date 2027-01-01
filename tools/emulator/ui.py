@@ -64,14 +64,40 @@ def crashed():
     if "FATAL EXCEPTION" in log and PKG in log:
         return True
     root = dump()
-    return any(True for _ in nodes(root, "Програма впала"))
+    # Екран звіту про падіння (Crash.kt): «Ластівка закрилася через помилку».
+    return any(True for _ in nodes(root, "закрилася через помилку")) or any(True for _ in nodes(root, "Програма впала"))
+
+
+def swipe(up=True):
+    # Гортаємо список: палець знизу вгору (далі) або згори вниз (назад).
+    size = adb("shell", "wm", "size", check=False)
+    m = re.search(r"(\d+)x(\d+)", size)
+    w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+    y1, y2 = (int(h * 0.75), int(h * 0.3)) if up else (int(h * 0.3), int(h * 0.75))
+    adb("shell", "input", "swipe", str(w // 2), str(y1), str(w // 2), str(y2), "300", check=False)
+    time.sleep(0.8)
+
+
+def find_scroll(needle, timeout=20):
+    """Шукає на екрані; якщо немає — гортає вниз до 6 разів, потім угору до 6 разів."""
+    e = find(needle, min(timeout, 4))
+    if e is not None:
+        return e
+    for up in (True, False):
+        for _ in range(6):
+            swipe(up)
+            found = list(nodes(dump(), needle))
+            if found:
+                found.sort(key=lambda x: x.get("clickable") != "true")
+                return found[0]
+    return find(needle, max(1, timeout - 4))
 
 
 def main():
     cmd = sys.argv[1]
     arg = sys.argv[2] if len(sys.argv) > 2 else ""
     if cmd == "tap":
-        e = find(arg, int(sys.argv[3]) if len(sys.argv) > 3 else 20)
+        e = find_scroll(arg, int(sys.argv[3]) if len(sys.argv) > 3 else 20)
         if e is None:
             print(f"немає на екрані: {arg}")
             sys.exit(1)
@@ -102,7 +128,7 @@ def main():
             print(f"не з'явилося за {t} с: {arg}")
             sys.exit(1)
     elif cmd == "has":
-        sys.exit(0 if any(True for _ in nodes(dump(), arg)) else 1)
+        sys.exit(0 if any(True for _ in nodes(dump(), arg)) or find_scroll(arg, 2) is not None else 1)
     elif cmd == "type":
         adb("shell", "input", "text", arg.replace(" ", "%s"))
         time.sleep(0.5)

@@ -38,7 +38,8 @@ object Extras {
         val opts = msg.extra.optJSONArray("o") ?: return msg.text
         val counts = a.m.pollCounts(msg); val mine = a.m.myVote(msg)
         val lines = (0 until opts.length()).map { i -> a.getString(R.string.poll_option_desc, opts.getString(i), counts.getOrElse(i) { 0 }) + if (i in mine) " (" + a.getString(R.string.poll_my) + ")" else "" }
-        return a.getString(R.string.poll_desc, msg.text, lines.joinToString("; "))
+        val q = msg.text.trim().let { if (it.isNotEmpty() && it.last() in "?!.…") it else "$it." }
+        return a.getString(R.string.poll_desc, q, lines.joinToString("; "))
     }
 
     fun vote(a: BaseActivity, msg: Message) {

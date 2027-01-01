@@ -62,7 +62,20 @@ tap "вкладка 4 з 4"
 for s in "кілька слів про себе" "Звук, вібрація" "Хто бачить" "Розмір тексту" "Швидкість, гучність" "Копія на Google" "головний пароль, пристрої" "Читати вголос, команди" "Українська" "Інструкція, написати нам"; do
   if $UI has "$s"; then tap "$s"; shot "nalashtuvannia"; back; else echo "немає розділу: $s" >> "$OUT/zvit.txt"; fi
 done
+$UI has "Пошук у налаштуваннях" || die "Немає пошуку в налаштуваннях."
+# Нові екрани 0.3: пам'ять на телефоні, «Потрібна допомога».
+tap "Копія на Google"; tap "Пам'ять на телефоні"; waitfor "Разом" 20; shot pamiat; back; back
+tap "Хто бачить"; tap "Потрібна допомога"; waitfor "Це не виклик 112" 10; shot dopomoha; back; back
 tap "вкладка 1 з 4"
+ok
+
+step "Збережене"
+tap "Збережене"
+$UI field 1 || die "Немає поля повідомлення в «Збереженому»."
+$UI type "Notatka dlia sebe"
+tap "Надіслати"
+waitfor "Notatka dlia sebe" 10; shot zberezhene
+back
 ok
 
 step "Запрошення від другого телефона"
@@ -86,6 +99,12 @@ tap "Голосове, "
 sleep 2; alive
 if $UI has "Слухати"; then tap "Слухати"; sleep 2; alive; fi
 adb shell input keyevent KEYCODE_BACK; sleep 1
+ok
+
+step "Меню «Додатково» в чаті"
+tap "Додатково"
+waitfor "Пошук у чаті" 10; $UI has "Автовидалення" || die "Немає «Автовидалення» в меню."; shot dodatkovo
+back
 ok
 
 step "Надіслати текст"
@@ -123,7 +142,9 @@ waitfor "Всім привіт у групі" 60; shot hrupa
 $UI field 1 || die "Немає поля повідомлення в групі."
 $UI type "U grupi vse dobre"
 tap "Надіслати"
-waitpeer got-group.ok 120; ok
+waitpeer got-group.ok 120
+tap "Додатково"; waitfor "Теми" 10; shot hrupa-dodatkovo; back
+ok
 
 step "Дзвінки"
 tap "Голосовий виклик"; shot dzvinok; back

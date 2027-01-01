@@ -74,6 +74,7 @@ class ChatActivity : BaseActivity() {
         root.addView(header())
         pinnedBar = ui.text("", 15, p.text).apply {
             setBackgroundColor(p.surface); setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)); visibility = View.GONE
+            minHeight = ui.dp(48); gravity = Gravity.CENTER_VERTICAL; maxLines = 2
             isClickable = true; isFocusable = true; background = ui.ripple(android.graphics.drawable.ColorDrawable(p.surface)); setOnClickListener { showPinned() }
         }
         root.addView(pinnedBar)
@@ -101,7 +102,13 @@ class ChatActivity : BaseActivity() {
         root.addView(recordBar)
         previewBar = previewPanel()
         root.addView(previewBar)
-        root.addView(bottomBar())
+        val bottom = bottomBar()
+        root.addView(bottom)
+        // Канал (Е): підписник не пише дописів — замість поля пояснення, як коментувати.
+        m.store.group(chatId)?.takeIf { it.channel && !it.isAdmin(m.userId) }?.let {
+            bottom.visibility = View.GONE
+            root.addView(ui.text(getString(R.string.channel_readonly), 16, p.text2).apply { setBackgroundColor(p.surface); setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12)) })
+        }
         setContentView(root)
         input.setText(m.store.chat(chatId)?.draft ?: "")
         app.main.postDelayed({ handleNika(intent) }, 600)
@@ -920,6 +927,9 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
             else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
                 // Посилання видно (підкреслені), але відкриваються через меню повідомлення — так зручно і з диктором.
                 if (Links.find(msg.text).isNotEmpty()) { android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS); movementMethod = null; isClickable = false; isFocusable = false; isLongClickable = false } })
+        }
+        if (m.store.group(msg.chatId)?.channel == true && msg.commentOf.isEmpty()) m.comments(msg.chatId, msg.msgId).size.takeIf { it > 0 }?.let {
+            bubble.addView(ui.text(a.getString(R.string.comments_desc, it), 14, p.blue))
         }
         if (msg.reactions.length() > 0) bubble.addView(ui.text(msg.reactions.keys().asSequence().map { msg.reactions.getString(it) }.groupBy { it }.map { "${it.key} ${it.value.size}" }.joinToString("  "), 14))
         val meta = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.ts)) + (if (msg.edited) " · " + a.getString(R.string.edited) else "") + if (msg.outgoing) " " + when (msg.status) {

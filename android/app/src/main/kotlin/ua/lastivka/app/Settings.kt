@@ -29,18 +29,61 @@ object SettingsMenu {
         Triple(R.string.set_help, R.string.set_help_sub, R.drawable.ic_help),
     )
 
+    /** Що можна знайти пошуком (Ж): назва налаштування → розділ або окремий екран. */
+    private val index: List<Pair<Int, Any>> = listOf(
+        R.string.name_field to 0, R.string.about_field to 0, R.string.handle_field to 0, R.string.photo_choose to 0, R.string.my_link to 0,
+        R.string.notif_sound to 1, R.string.notif_vibrate to 1, R.string.snd_title to SoundsActivity::class.java, R.string.look_title to 1,
+        R.string.chat_snd_title to ChatSoundsActivity::class.java, R.string.notif_show to 1, R.string.quiet_hours to 1, R.string.always_connected to 1,
+        R.string.who_sees_online to 2, R.string.who_can_write to 2, R.string.who_can_add_group to 2, R.string.who_can_call to 2, R.string.read_receipts to 2,
+        R.string.allow_forward to 2, R.string.searchable to 2, R.string.blocked_list to 2, R.string.app_lock to LockSettingsActivity::class.java,
+        R.string.help_title to HelpSettingsActivity::class.java,
+        R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
+        R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.voice_send_now to 4, R.string.raise_to_record to 4,
+        R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
+        R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
+        R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
+        R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
+    )
+
+    private fun open(a: BaseActivity, target: Any) {
+        if (target is Int) a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", target))
+        else a.startActivity(Intent(a, target as Class<*>))
+    }
+
     fun build(a: BaseActivity): View {
         val col = a.ui.vertical()
         col.addView(a.ui.vertical(16).apply {
             addView(a.ui.title(a.m.myName, 22))
             addView(a.ui.text("@" + a.m.handle, 16, a.p.text2))
         })
+        // Пошук у налаштуваннях (Ж): пишете слово — знизу з'являються налаштування, торкніться, щоб відкрити.
+        val search = a.ui.input(a.getString(R.string.settings_search)).apply { contentDescription = a.getString(R.string.settings_search) }
+        val results = a.ui.vertical()
+        val sectionBox = a.ui.vertical()
+        col.addView(LinearLayout(a).apply { setPadding(a.ui.dp(12), 0, a.ui.dp(12), a.ui.dp(8)); addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)) })
+        col.addView(results)
+        col.addView(sectionBox)
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable) {
+                val q = e.toString().trim().lowercase()
+                results.removeAllViews()
+                if (q.length < 2) { sectionBox.visibility = View.VISIBLE; return }
+                sectionBox.visibility = View.GONE
+                val found = index.map { a.getString(it.first) to it.second }.filter { it.first.lowercase().contains(q) }.distinctBy { it.first }
+                if (found.isEmpty()) results.addView(a.ui.text(a.getString(R.string.settings_search_none), 16, a.p.text2).apply { setPadding(a.ui.dp(16), a.ui.dp(8), a.ui.dp(16), a.ui.dp(8)) })
+                for ((label, target) in found) { results.addView(a.ui.row(label, "") { open(a, target) }); results.addView(a.ui.divider()) }
+                a.say(if (found.isEmpty()) a.getString(R.string.settings_search_none) else a.getString(R.string.settings_found, found.size))
+            }
+            override fun beforeTextChanged(s: CharSequence, x: Int, y: Int, z: Int) {}
+            override fun onTextChanged(s: CharSequence, x: Int, y: Int, z: Int) {}
+        })
         for ((i, s) in sections.withIndex()) {
             if (i == 7 && !Nika.installed(a)) continue
-            col.addView(a.ui.row(a.getString(s.first), a.getString(s.second), s.third) {
+            sectionBox.addView(a.ui.row(a.getString(s.first), a.getString(s.second), s.third) {
                 a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", i))
             })
-            col.addView(a.ui.divider())
+            sectionBox.addView(a.ui.divider())
         }
         return a.ui.scroll(col)
     }

@@ -75,6 +75,23 @@ class ScreensTest {
         msg("p3", "petroooo", "", 60 * 60_000, false, MsgKind.FILE, media = Media(size = 1_800_000, mime = "application/pdf", name = "Розклад автобусів.pdf"), chat = "petroooo")
         msg("p4", "demo1234", "Завтра похолодання до мінус десяти", 20 * 60_000, true, chat = "petroooo", fwd = true)
         msg("p5", "petroooo", "До зустрічі!", 10 * 60_000, false, chat = "petroooo")
+        // Завдання 0.3: опитування, контакт, місце в групі; закріплене; «Збережене»; канал
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g1", sender = "irynaaaa", ts = now - 50 * 60_000, kind = MsgKind.POLL, text = "Коли обідаємо?",
+            status = MsgStatus.RECEIVED, readAt = now, extra = org.json.JSONObject().put("q", "Коли обідаємо?").put("o", org.json.JSONArray(listOf("О другій", "О третій")))
+                .put("votes", org.json.JSONObject().put("petroooo", org.json.JSONArray(listOf(0))))))
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g2", sender = "petroooo", ts = now - 40 * 60_000, kind = MsgKind.CONTACT, text = "Лікар, +380441234567",
+            status = MsgStatus.RECEIVED, readAt = now, extra = org.json.JSONObject().put("n", "Лікар").put("p", "+380441234567")))
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g3", sender = "demo1234", ts = now - 30 * 60_000, kind = MsgKind.LOCATION, text = "", outgoing = true,
+            status = MsgStatus.READ, readAt = now, extra = org.json.JSONObject().put("lat", 50.45).put("lon", 30.52).put("acc", 15.0)))
+        s.chat("grouprodyna")!!.let { it.pins = "g1"; it.ttl = 7 * 86400; s.saveChat(it) }
+        m.ensureSaved("Збережене")
+        s.addMessage(Message(chatId = "saved", msgId = "s1", sender = "demo1234", ts = now - 2 * 3600_000, kind = MsgKind.TEXT, text = "Купити хліб і молоко", outgoing = true, status = MsgStatus.READ, readAt = now))
+        s.saveChat(Chat("channelnews", ChatKind.GROUP, "Новини громади", "Завтра збори о 18:00", MsgKind.TEXT, now - 4 * 3600_000, 0))
+        val ch = GroupInfo("channelnews", "Новини громади", channel = true)
+        ch.members.addAll(listOf(GroupMember("irynaaaa", "Ірина", "owner"), GroupMember("demo1234", "Володимир", "member")))
+        s.saveGroup(ch)
+        msg("c1", "irynaaaa", "Завтра збори о 18:00 у клубі.", 4 * 3600_000, false, chat = "channelnews")
+        s.addMessage(Message(chatId = "channelnews", msgId = "c2", sender = "petroooo", ts = now - 3 * 3600_000, kind = MsgKind.TEXT, text = "Дякую, прийду", status = MsgStatus.RECEIVED, readAt = now, commentOf = "c1"))
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -142,6 +159,16 @@ class ScreensTest {
         shot(open(LookActivity::class.java, Intent().putExtra("mode", "notif")), "${p}21-vyhliad-spovishchennia")
         shot(open(LookActivity::class.java, Intent().putExtra("mode", "msg")), "${p}22-yak-chytaty-povidomlennia")
         shot(open(ChatSoundsActivity::class.java), "${p}23-zvuky-v-chati")
+        // Частини Б–Ж (завдання 0.3)
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "grouprodyna")), "${p}24-grupa-opytuvannia-kontakt-mistse")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "saved")), "${p}25-zberezhene")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "channelnews")), "${p}26-kanal")
+        shot(open(GroupCreateActivity::class.java, Intent().putExtra("channel", true)), "${p}27-novyi-kanal")
+        shot(open(StorageActivity::class.java), "${p}28-pamiat-na-telefoni")
+        shot(open(HelpSettingsActivity::class.java), "${p}29-potribna-dopomoha")
+        app().messenger.setSetting("help_on", true)
+        shot(open(MainActivity::class.java), "${p}30-chaty-z-knopkoiu-dopomohy")
+        app().messenger.setSetting("help_on", false)
     }
 
     private fun clickTab(a: MainActivity, i: Int) {
@@ -192,6 +219,20 @@ class ScreensTest {
             val need = label.paint.measureText(label.text.toString())
             assertTrue("Напис «${label.text}» не влазить: треба ${need.toInt()}, є $room", need <= room + 1)
             assertTrue("Напис «${label.text}» впирається в край", label.left + (bar.getChildAt(i) as View).left >= 0 && (bar.getChildAt(i) as ViewGroup).paddingLeft > 0)
+        }
+        report()
+    }
+
+    /** Ж: найбільший шрифт телефона і найбільший текст у чаті — у світлій і темній темі. */
+    @Test fun largestFontLightAndDark() {
+        RuntimeEnvironment.setFontScale(2.0f)
+        for (dark in listOf(false, true)) {
+            demoData(dark)
+            app().messenger.setSetting("text_size", "14")
+            val t = if (dark) "temna" else "svitla"
+            shot(open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "$t-31-chat-naibilshyi-shryft")
+            shot(open(SettingsActivity::class.java, Intent().putExtra("section", 3)), "$t-32-nalashtuvannia-naibilshyi-shryft")
+            shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")), "$t-33-hrupa-naibilshyi-shryft")
         }
         report()
     }
