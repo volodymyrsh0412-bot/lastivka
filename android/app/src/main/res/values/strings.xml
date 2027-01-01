@@ -30,6 +30,7 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="diag_fullscreen">Дзвінки на заблокованому екрані</string>
     <string name="voice_choice_title">Голосове, %1$d с</string>
     <string name="battery_title">Працювати без обмежень батареї</string>
     <string name="battery_text">Щоб повідомлення і дзвінки приходили, коли телефон лежить з вимкненим екраном, Android має дозволити Ластівці працювати у фоні. Інакше він через кілька хвилин її присипляє, і повідомлення приходять лише тоді, коли ви відкриєте програму. Заряду це витрачає трохи більше. Зараз Android спитає: «Дозволити?» — виберіть «Дозволити».</string>

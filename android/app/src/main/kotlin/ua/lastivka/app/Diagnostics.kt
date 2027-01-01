@@ -28,6 +28,15 @@ object Diagnostics {
             }.setNegativeButton(R.string.later, null).show()
     }
 
+    /** Android 14+: дозвіл показувати вхідний дзвінок на весь екран, коли телефон заблоковано. */
+    fun fullScreenAllowed(ctx: Context): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 34) ctx.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true else true
+
+    fun openFullScreenSettings(a: Activity) {
+        if (android.os.Build.VERSION.SDK_INT < 34) return
+        try { a.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + a.packageName))) } catch (e: Exception) { openNotificationSettings(a) }
+    }
+
     fun openNotificationSettings(a: Activity) {
         try { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } catch (e: Exception) { }
     }

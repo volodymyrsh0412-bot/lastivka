@@ -181,6 +181,10 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
         body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val full = Diagnostics.fullScreenAllowed(this)
+            body.addView(ui.row(getString(R.string.diag_fullscreen), getString(if (full) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openFullScreenSettings(this) })
+        }
         val problems = Diagnostics.soundProblems(this)
         body.addView(ui.text(if (problems.isEmpty()) getString(R.string.diag_sound_ok) else getString(R.string.diag_sound_problems, problems.joinToString("\n• ", "• ")), 15, if (problems.isEmpty()) p.text2 else p.danger))
         body.addView(ui.button(getString(R.string.notif_test)) {

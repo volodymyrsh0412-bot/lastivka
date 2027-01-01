@@ -205,6 +205,26 @@ class ScreensTest {
     }
 
     /** Виправлення: вибрана мелодія одразу видна в списку видів після повернення назад (onResume). */
+    /** Зб. 10: після «Вимкнути мікрофон» кнопка та сама (фокус диктора не губиться), змінився лише її стан. */
+    @Test fun callButtonsKeptAfterMute() {
+        demoData(false)
+        Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
+        val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app(), CallActivity::class.java)).setup(); idle()
+        fun find(prefix: String): View? {
+            val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, prefix, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); return out.firstOrNull()
+        }
+        val mute = find("Вимкнути мікрофон")!!
+        assertTrue(mute.contentDescription.toString(), mute.contentDescription.toString().endsWith("вимкнено"))
+        val speaker = find("Динамік")
+        mute.performClick(); idle()
+        val after = find("Вимкнути мікрофон")!!
+        assertTrue("та сама кнопка", after === mute)
+        assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("увімкнено"))
+        assertTrue("динамік не перестворено", find("Динамік") === speaker)
+        mute.performClick(); idle()
+        Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
     @Test fun soundNameShownAfterReturn() {
         demoData(false)
         val c = Robolectric.buildActivity(SoundsActivity::class.java, Intent().setClass(app(), SoundsActivity::class.java)).setup()

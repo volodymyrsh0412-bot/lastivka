@@ -143,18 +143,31 @@ object Calls {
 
     // ------------------------------------------------------------ вихідний
 
+    /** Номер спроби: якщо людина завершила дзвінок, поки він готувався, стара спроба далі не йде (зб. 10). */
+    @Volatile private var attempt = 0
+
     fun start(ctx: Context, to: String, withVideo: Boolean) {
         if (active) return
         reset(); peer = to; video = withVideo; outgoing = true; state = State.PREPARING; cameraOn = withVideo
+        val my = ++attempt
+        fun still() = attempt == my && state == State.PREPARING
         changed(); started(ctx)
         app.bg {
             try {
+                if (!still()) return@bg
                 createPc(ctx)
+                if (!still()) return@bg
                 pc!!.createOffer(sdpCreate { offer ->
+                    if (!still()) return@sdpCreate
                     pc?.setLocalDescription(sdpSet { gatherThen { local ->
                         app.bg {
                             try {
-                                callId = app.messenger.startCall(peer, local, video)
+                                // Перевірка перед startCall: завершили під час підготовки — нікому не дзвонимо.
+                                if (!still()) return@bg
+                                val id = app.messenger.startCall(peer, local, video)
+                                // І після: якщо завершили, поки запит ішов, — одразу кладемо слухавку в того, кому дзвонили.
+                                if (!still()) { app.messenger.endCall(to, id, "cancelled"); return@bg }
+                                callId = id
                                 state = State.RINGING_OUT; changed()
                                 // Ніхто не відповів за 45 секунд — кладемо слухавку.
                                 main.postDelayed(timeoutOut, 45_000)
@@ -184,6 +197,8 @@ object Calls {
         if (active || phoneBusy(app)) { app.bg { m.endCall(e.peer, e.callId, "busy") }; return }
         reset(); peer = e.peer; callId = e.callId; video = e.video; outgoing = false; remoteSdp = e.sdp; cameraOn = e.video
         state = State.RINGING_IN; changed()
+        // Зб. 10: телефон спить з вимкненим екраном — тримаємо процесор, поки дзвонить, щоб мелодія і таймер спрацювали.
+        try { app.getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lastivka:ring")?.acquire(55_000) } catch (e: Exception) { }
         main.postDelayed(timeoutIn, 50_000)
         val quiet = Notifier(app).quietNow(m)
         CallNotifier.incoming(app, quiet)
@@ -454,6 +469,7 @@ object Calls {
     }
 
     private fun finish(reason: String, text: String) {
+        attempt++
         val p = peer; val id = callId
         if (id.isNotEmpty()) app.bg { app.messenger.endCall(p, id, reason) }
         cleanup(text)
@@ -509,7 +525,11 @@ object Calls {
         val reader = app.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
         main.postDelayed({
             if (state != State.RINGING_IN) return@postDelayed
-            ring = RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+            // Зб. 10: мелодія з «Мелодії» → «Дзвінки»; «Без звуку» — лише вібрація.
+            val chosen = try { ChannelBook(app).typeSound("call") } catch (e: Exception) { "" }
+            if (chosen == "none") return@postDelayed
+            val uri = if (chosen.isEmpty()) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) else android.net.Uri.parse(chosen)
+            ring = (RingtoneManager.getRingtone(app, uri) ?: RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)))?.apply {
                 audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
                 if (Build.VERSION.SDK_INT >= 28) isLooping = true
                 if (Build.VERSION.SDK_INT >= 28 && reader) volume = 0.6f
@@ -602,6 +622,8 @@ class CallService : Service() {
  * «Звук через…», «Завершити», для відео ще «Камера» і «Повернути камеру».
  */
 class CallActivity : BaseActivity() {
+    /** Зб. 10: коли Ластівка замкнена, відповісти й завершити можна без пароля; чати звідси не відкриваються. */
+    override val lockable = false
     private lateinit var status: TextView
     private lateinit var nameView: TextView
     private lateinit var grid: GridLayout
@@ -694,19 +716,36 @@ class CallActivity : BaseActivity() {
         render()
     }
 
-    private fun cell(icon: Int, label: String, on: Boolean? = null, danger: Boolean = false, action: () -> Unit): View {
+    private class Cell(val box: LinearLayout, val label: TextView)
+    private val cells = HashMap<String, Cell>()
+    private var layoutKey = ""
+
+    private fun cell(key: String, icon: Int, danger: Boolean = false, action: () -> Unit): View {
         val white = 0xFFFFFFFF.toInt()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; minimumWidth = ui.dp(96); minimumHeight = ui.dp(96)
             isClickable = true; isFocusable = true
-            background = ui.ripple(ui.rounded(if (danger) 0xFFC62828.toInt() else if (on == true) 0xFF3D6FB6.toInt() else 0x33FFFFFF, 18), white)
-            contentDescription = label + when (on) { true -> ", " + getString(R.string.state_on); false -> ", " + getString(R.string.state_off); null -> "" }
             setOnClickListener { action() }
         }
         box.addView(android.widget.ImageView(this).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(white); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)))
-        box.addView(TextView(this).apply { text = label; setTextColor(white); textSize = 14f; gravity = Gravity.CENTER; maxLines = 2; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        val label = TextView(this).apply { setTextColor(white); textSize = 14f; gravity = Gravity.CENTER; maxLines = 2; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        box.addView(label)
         box.layoutParams = GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply { width = 0; setMargins(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6)) }
+        box.tag = danger
+        cells[key] = Cell(box, label)
         return box
+    }
+
+    /** Міняє лише напис, опис і колір кнопки — сама кнопка лишається, тож фокус диктора не губиться (зб. 10). */
+    private fun setCell(key: String, text: String, on: Boolean? = null) {
+        val c = cells[key] ?: return
+        val white = 0xFFFFFFFF.toInt()
+        val danger = c.box.tag == true
+        val desc = text + when (on) { true -> ", " + getString(R.string.state_on); false -> ", " + getString(R.string.state_off); null -> "" }
+        if (c.label.text.toString() != text) c.label.text = text
+        if (c.box.contentDescription?.toString() != desc) c.box.contentDescription = desc
+        val color = if (danger) 0xFFC62828.toInt() else if (on == true) 0xFF3D6FB6.toInt() else 0x33FFFFFF
+        if (c.box.getTag(R.id.call_cell_color) != color) { c.box.background = ui.ripple(ui.rounded(color, 18), white); c.box.setTag(R.id.call_cell_color, color) }
     }
 
     private fun render() {
@@ -715,7 +754,8 @@ class CallActivity : BaseActivity() {
         updateStatus()
         if (s == Calls.State.CONNECTED || s == Calls.State.CONNECTING) remote?.let { Calls.attachRemote(it) }
         if (s == Calls.State.ENDED || s == Calls.State.IDLE) {
-            grid.removeAllViews(); endBox.removeAllViews()
+            if (shownState == s) return
+            grid.removeAllViews(); endBox.removeAllViews(); cells.clear(); layoutKey = ""
             val text = Calls.endText.ifEmpty { getString(R.string.call_ended) }
             status.text = text; say(text)
             Calls.clearEnded()
@@ -723,23 +763,35 @@ class CallActivity : BaseActivity() {
             shownState = s
             return
         }
-        // Склад кнопок міняється лише при переході «дзвонить → розмова»; стан (увімкнено/вимкнено) — на місці.
-        // Кнопки перемальовуються на тих самих місцях і в тому самому порядку.
-        grid.removeAllViews(); endBox.removeAllViews()
+        // Склад кнопок будується лише тоді, коли міняється вид: «дзвонить» або «розмова» (з відео чи без).
+        // Далі міняється тільки стан кнопок на тих самих місцях.
+        val key = if (s == Calls.State.RINGING_IN) "in" else if (Calls.video) "talk-video" else "talk"
+        if (key != layoutKey) {
+            grid.removeAllViews(); endBox.removeAllViews(); cells.clear(); layoutKey = key
+            if (s == Calls.State.RINGING_IN) {
+                grid.addView(cell("reject", R.drawable.ic_call_end, danger = true) { Calls.reject() })
+                grid.addView(cell("reply", R.drawable.ic_chat) { replyDialog() })
+                grid.addView(cell("accept", R.drawable.ic_call) { acceptWithPermission() })
+            } else {
+                grid.addView(cell("speaker", R.drawable.ic_volume_up) { Calls.toggleSpeaker(this) })
+                grid.addView(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
+                grid.addView(cell("route", R.drawable.ic_headset) { chooseRoute() })
+                if (Calls.video) {
+                    grid.addView(cell("camera", R.drawable.ic_videocam) { Calls.toggleCamera() })
+                    grid.addView(cell("flip", R.drawable.ic_flip_camera) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
+                }
+                endBox.addView(cell("end", R.drawable.ic_call_end, danger = true) { Calls.hangUp() }.apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(96)).apply { setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0) } })
+            }
+        }
         if (s == Calls.State.RINGING_IN) {
-            grid.addView(cell(R.drawable.ic_call_end, getString(R.string.call_reject), danger = true) { Calls.reject() })
-            grid.addView(cell(R.drawable.ic_chat, getString(R.string.call_reply_message)) { replyDialog() })
-            grid.addView(cell(R.drawable.ic_call, getString(R.string.call_accept)) { acceptWithPermission() })
+            setCell("reject", getString(R.string.call_reject)); setCell("reply", getString(R.string.call_reply_message)); setCell("accept", getString(R.string.call_accept))
             if (shownState != s) say(getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, Calls.name()))
         } else {
-            grid.addView(cell(R.drawable.ic_volume_up, getString(R.string.call_speaker), Calls.speakerOn) { Calls.toggleSpeaker(this) })
-            grid.addView(cell(R.drawable.ic_mic_off, getString(R.string.call_mute), Calls.muted) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
-            grid.addView(cell(R.drawable.ic_headset, if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel)) { chooseRoute() })
-            if (Calls.video) {
-                grid.addView(cell(R.drawable.ic_videocam, getString(R.string.call_camera), Calls.cameraOn) { Calls.toggleCamera() })
-                grid.addView(cell(R.drawable.ic_flip_camera, getString(R.string.call_flip)) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
-            }
-            endBox.addView(cell(R.drawable.ic_call_end, getString(R.string.call_end), danger = true) { Calls.hangUp() }.apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(96)).apply { setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0) } })
+            setCell("speaker", getString(R.string.call_speaker), Calls.speakerOn)
+            setCell("mute", getString(R.string.call_mute), Calls.muted)
+            setCell("route", if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel))
+            if (Calls.video) { setCell("camera", getString(R.string.call_camera), Calls.cameraOn); setCell("flip", getString(R.string.call_flip)) }
+            setCell("end", getString(R.string.call_end))
         }
         if (shownState != s && s == Calls.State.CONNECTED) say(getString(R.string.call_connected))
         shownState = s
