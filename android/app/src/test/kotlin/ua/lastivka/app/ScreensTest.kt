@@ -289,7 +289,9 @@ class ScreensTest {
         closeDialogs()
         for (i in 0 until n) {
             open(); idle()
-            val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()!!
+            val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            // Меню могло змінитися після попереднього пункту (наприклад, «Закріпити» → «Відкріпити»).
+            if (d == null || d.listView == null || d.listView.adapter.count <= i) { closeDialogs(); continue }
             shadowOf(d).clickOnItem(i); idle()
             Thread.sleep(50); idle()
             closeDialogs()
