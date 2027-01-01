@@ -82,7 +82,12 @@ class MainActivity : BaseActivity() {
                 val text = if (info.optString("kind") == "group") getString(R.string.invite_found_group, info.optString("inviter_name"), info.optString("name"))
                 else getString(R.string.invite_found, info.optString("inviter_name"))
                 confirm(getString(R.string.invite_title), text, getString(R.string.accept)) {
-                    task({ m.acceptInvite(code) }, { Invites.clear(this); toast(getString(R.string.invite_accepted)); refresh() })
+                    task({ m.acceptInvite(code) }, { r ->
+                        Invites.clear(this)
+                        if (r.optString("kind") == "group_request") info(getString(R.string.invite_title), getString(R.string.group_request_sent, r.optString("name")))
+                        else toast(getString(R.string.invite_accepted))
+                        refresh()
+                    }, { e -> if ((e as? ua.lastivka.core.net.ApiException)?.code == "banned") info(getString(R.string.invite_title), getString(R.string.group_banned)) else showError(e) })
                 }
             }, { })
         }

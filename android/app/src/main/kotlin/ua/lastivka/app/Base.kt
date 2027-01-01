@@ -93,6 +93,9 @@ abstract class BaseActivity : Activity() {
             "not_admin", "not_owner", "owner" -> getString(R.string.err_not_admin)
             "google_off" -> getString(R.string.err_google_off)
             "too_big" -> getString(R.string.err_too_big)
+            "banned" -> getString(R.string.group_banned)
+            "too_fast" -> getString(R.string.too_fast)
+            "slow_mode" -> getString(R.string.slow_wait, e.detail?.toIntOrNull() ?: 30)
             else -> getString(R.string.err_server, e.code)
         }
         is IOException -> getString(R.string.err_network)

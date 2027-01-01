@@ -111,6 +111,23 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.check(getString(R.string.only_admins_write_option), g.onlyAdminsWrite) { v -> task({ m.groupUpdate(gid, JSONObject().put("only_admins_write", v)) }, { build() }) })
             body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) })
             body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
+            // Порядок у групі (Є)
+            val slowText = when { g.slow <= 0 -> getString(R.string.slow_off); g.slow < 60 -> getString(R.string.slow_sec, g.slow); else -> getString(R.string.slow_min, g.slow / 60) }
+            body.addView(ui.row(getString(R.string.slow_title, slowText), "") {
+                val opts = listOf(0, 10, 30, 60, 300, 900, 3600)
+                choose(getString(R.string.slow_pick), opts.map { when { it == 0 -> getString(R.string.slow_off); it < 60 -> getString(R.string.slow_sec, it); else -> getString(R.string.slow_min, it / 60) } }) { i ->
+                    task({ m.groupUpdate(gid, JSONObject().put("slow", opts[i])) }, { build() })
+                }
+            })
+            body.addView(ui.check(getString(R.string.approve_option), g.approve) { v -> task({ m.groupUpdate(gid, JSONObject().put("approve", v)) }, { build() }) })
+            body.addView(ui.check(getString(R.string.members_add_option), g.membersAdd) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_add", v)) }, { build() }) })
+            body.addView(ui.check(getString(R.string.members_pin_option), g.membersPin) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_pin", v)) }, { build() }) })
+            body.addView(ui.row(getString(R.string.requests_row), getString(R.string.requests_count, g.requests)) { requests() })
+            body.addView(ui.row(getString(R.string.bans_row), "") { bans() })
+            body.addView(ui.row(getString(R.string.log_row), "") { adminLog() })
+            body.addView(ui.text(getString(R.string.group_load_note), 14, p.text2))
+        } else if (g.membersAdd) {
+            body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
         }
         body.addView(ui.title(resources.getQuantityString(R.plurals.members, g.members.size, g.members.size), 20))
         for (mem in g.members.sortedWith(compareBy({ if (it.role == "owner") 0 else if (it.role == "admin") 1 else 2 }, { it.name.lowercase() }))) {
@@ -120,15 +137,54 @@ class GroupActivity : BaseActivity() {
                 if (me) return@row
                 val acts = mutableListOf<Pair<String, () -> Unit>>(getString(R.string.write) to { m.ensureDirectChat(mem.id); startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", mem.id)) })
                 if (g.role(m.userId) == "owner" && mem.role != "owner") acts.add(getString(if (mem.role == "admin") R.string.remove_admin else R.string.make_admin) to { task({ m.groupSetRole(gid, mem.id, mem.role != "admin") }, { build() }) })
-                if (admin && mem.role == "member" || g.role(m.userId) == "owner" && mem.role != "owner") acts.add(getString(R.string.remove_from_group) to {
-                    confirm(getString(R.string.remove_from_group), getString(R.string.remove_from_group_q, mem.name), getString(R.string.remove)) { task({ m.groupRemove(gid, mem.id) }, { build() }) }
-                })
+                if (admin && mem.role == "member" || g.role(m.userId) == "owner" && mem.role != "owner") {
+                    acts.add(getString(R.string.remove_from_group) to {
+                        confirm(getString(R.string.remove_from_group), getString(R.string.remove_from_group_q, mem.name), getString(R.string.remove)) { task({ m.groupRemove(gid, mem.id) }, { build() }) }
+                    })
+                    acts.add(getString(R.string.ban_member) to {
+                        confirm(getString(R.string.ban_member), getString(R.string.ban_member_q, mem.name), getString(R.string.ban_member)) { task({ m.groupBan(gid, mem.id, true) }, { build() }) }
+                    })
+                }
                 choose(mem.name, acts.map { it.first }) { acts[it].second() }
             })
         }
         body.addView(ui.space(16))
         body.addView(ui.button(getString(R.string.leave_group), danger = true) {
             confirm(getString(R.string.leave_group), getString(R.string.leave_group_q, g.name), getString(R.string.leave)) { task({ m.groupLeave(gid) }, { finish() }) }
+        })
+    }
+
+    private fun requests() {
+        task({ m.groupRequests(gid) }, { list ->
+            if (list.isEmpty()) { info(getString(R.string.requests_row), getString(R.string.requests_count, 0)); return@task }
+            val acts = list.flatMap { r -> val n = r.optString("name"); listOf<Pair<String, () -> Unit>>(
+                getString(R.string.request_accept, n) to { task({ m.groupAnswer(gid, r.getString("user"), true) }, { build() }) },
+                getString(R.string.request_decline, n) to { task({ m.groupAnswer(gid, r.getString("user"), false) }, { build() }) }) }
+            choose(getString(R.string.requests_row), acts.map { it.first }) { acts[it].second() }
+        })
+    }
+
+    private fun bans() {
+        task({ m.groupBans(gid) }, { list ->
+            if (list.isEmpty()) { info(getString(R.string.bans_row), getString(R.string.log_empty)); return@task }
+            val names = list.map { m.nameOf(it.getString("user")) }
+            choose(getString(R.string.bans_row), names) { i ->
+                confirm(getString(R.string.unblock), getString(R.string.unban_q, names[i]), getString(R.string.unblock)) { task({ m.groupBan(gid, list[i].getString("user"), false) }, { build() }) }
+            }
+        })
+    }
+
+    private fun adminLog() {
+        task({ m.groupLog(gid) }, { list ->
+            if (list.isEmpty()) { info(getString(R.string.log_row), getString(R.string.log_empty)); return@task }
+            val words = mapOf("added" to "додав", "removed" to "видалив", "banned" to "заблокував", "unbanned" to "розблокував", "approved" to "прийняв", "declined" to "відхилив заявку",
+                "made_admin" to "зробив адміністратором", "removed_admin" to "забрав права адміністратора в", "updated" to "змінив налаштування")
+            val lines = list.map { e ->
+                val t = android.text.format.DateUtils.formatDateTime(this, e.getLong("ts"), android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)
+                val target = e.optString("target").let { if (e.optString("action") == "updated") "" else m.nameOf(it) }
+                "$t: ${m.nameOf(e.getString("by"))} ${words[e.optString("action")] ?: e.optString("action")} $target".trim()
+            }
+            info(getString(R.string.log_row), lines.joinToString("\n"))
         })
     }
 

@@ -174,7 +174,9 @@ class Notifier(private val ctx: Context) {
 
     fun message(chat: Chat, msg: Message, sender: String) {
         val m = ctx.app.messenger
-        if (chat.isMuted()) return
+        // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
+        val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
+        if (chat.isMuted() && !mentioned) return
         val locked = ctx.app.lock.enabled
         val show = m.setting("notif_show", "text")
         val title: String

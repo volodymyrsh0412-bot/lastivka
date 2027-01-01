@@ -595,6 +595,8 @@ class Messenger(
                         emit(Event.MessagesChanged(chatId))
                     }
                 } catch (e: ApiException) {
+                    // Повільний режим групи: повідомлення чекає в черзі й піде пізніше, решта черги йде далі.
+                    if (e.code == "slow_mode" || e.code == "too_fast") continue
                     if (e.status in 400..499 && e.status != 429) {
                         store.removeOutgoing(o.id)
                         val chatId = if (o.group.isNotEmpty()) o.group else o.to

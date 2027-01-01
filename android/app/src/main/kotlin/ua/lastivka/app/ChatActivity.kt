@@ -429,6 +429,18 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    /** Згадати учасника (Є): вставляє «@Ім'я » у поле. Згаданий отримає сповіщення, навіть якщо вимкнув звук групи. */
+    private fun mentionMember() {
+        val g = m.store.group(chatId) ?: return
+        val others = g.members.filter { it.id != m.userId }
+        if (others.isEmpty()) return
+        choose(getString(R.string.mention_member), others.map { it.name }) { i ->
+            val tag = "@" + others[i].name.trim() + " "
+            val pos = input.selectionStart.coerceAtLeast(0)
+            input.text.insert(pos, tag); input.requestFocus()
+        }
+    }
+
     // ---------- швидкі відповіді (Б10)
 
     private fun quickReply() {
@@ -502,6 +514,8 @@ class ChatActivity : BaseActivity() {
             val g = m.store.group(chatId)
             if (g == null || g.left) { info(getString(R.string.app_name), getString(R.string.group_left_status)); return false }
             if (g.onlyAdminsWrite && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.only_admins_write)); return false }
+            val wait = m.slowWait(chatId)
+            if (wait > 0) { info(getString(R.string.app_name), getString(R.string.slow_wait, wait)); return false }
         }
         return true
     }
@@ -634,7 +648,7 @@ class ChatActivity : BaseActivity() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite()) return
         val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
-            getString(R.string.send_later), getString(R.string.send_silent))
+            getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList())
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
@@ -643,6 +657,7 @@ class ChatActivity : BaseActivity() {
                 5 -> { Extras.sendLocation(this, chatId); return@choose }
                 6 -> { sendLater(); return@choose }
                 7 -> { sendSilent(); return@choose }
+                8 -> { mentionMember(); return@choose }
             }
             val type = if (i == 0) "image/*" else "*/*"
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), if (i == 0) 10 else 11)
