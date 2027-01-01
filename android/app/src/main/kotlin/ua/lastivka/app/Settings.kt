@@ -43,6 +43,7 @@ object SettingsMenu {
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
+        R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
     )
 
@@ -298,6 +299,9 @@ class SettingsActivity : BaseActivity() {
         })
         body.addView(ui.row(getString(R.string.master_password), getString(if (m.hasMasterPassword) R.string.password_is_set else R.string.password_not_set)) { startActivity(Intent(this, PasswordActivity::class.java)) })
         body.addView(ui.row(getString(R.string.my_devices), getString(R.string.my_devices_sub)) { startActivity(Intent(this, DevicesActivity::class.java)) })
+        // Зб. 10, пункти 8 і 9.
+        body.addView(ui.row(getString(R.string.tfa_title), getString(R.string.tfa_row_sub)) { startActivity(Intent(this, TfaActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.hacked_title), getString(R.string.hacked_sub)) { startActivity(Intent(this, HackedActivity::class.java)) })
         body.addView(ui.space(24))
         body.addView(ui.button(getString(R.string.delete_account), danger = true) {
             confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
@@ -418,15 +422,33 @@ class DevicesActivity : BaseActivity() {
             body.addView(ui.space(12))
         }
         val list = r.optJSONArray("devices") ?: return
+        if (intent.getBooleanExtra("after_login", false)) body.addView(ui.text(getString(R.string.devices_after_login), 16))
         body.addView(ui.title(getString(R.string.devices_list), 20))
+        val df = android.text.format.DateFormat.getDateFormat(this); val tf = android.text.format.DateFormat.getTimeFormat(this)
+        fun whenText(t: Long) = if (t <= 0) "—" else df.format(java.util.Date(t)) + " " + tf.format(java.util.Date(t))
         for (i in 0 until list.length()) {
             val d = list.getJSONObject(i)
             val current = d.optString("device_id") == r.optString("current")
-            val parts = mutableListOf(d.optString("name"), if (d.optString("role") == "active") getString(R.string.device_active) else getString(R.string.device_old))
+            // Зб. 10: назва, коли додано, коли був у мережі, який цей.
+            val parts = mutableListOf(d.optString("name"), when (d.optString("role")) { "active" -> getString(R.string.device_active); "wait" -> getString(R.string.device_waiting); else -> getString(R.string.device_old) })
             if (d.optLong("pending_since") > 0) parts.add(getString(R.string.device_unconfirmed))
             if (current) parts.add(getString(R.string.this_device))
-            body.addView(ui.text(parts.joinToString(", "), 17))
+            parts.add(getString(R.string.device_added, whenText(d.optLong("created"))))
+            parts.add(getString(R.string.device_last, whenText(d.optLong("last"))))
+            body.addView(ui.text(parts.joinToString(", "), 17).apply { isFocusable = true })
         }
+        body.addView(ui.space(12))
+        if (list.length() > 1) body.addView(ui.button(getString(R.string.logout_others)) {
+            confirm(getString(R.string.logout_others), getString(R.string.logout_others_q), getString(R.string.logout_others)) {
+                task({ m.logoutOthers() }, { toast(getString(R.string.logout_others_done)); load() })
+            }
+        })
+        body.addView(ui.space(8))
+        body.addView(ui.button(getString(R.string.logout_here), danger = true) {
+            confirm(getString(R.string.logout_here), getString(R.string.logout_here_q), getString(R.string.logout_here)) {
+                task({ try { m.logoutHere() } catch (e: Exception) { }; app.resetAll() }, { startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) })
+            }
+        })
     }
 }
 

@@ -754,9 +754,20 @@ class ChatActivity : BaseActivity() {
 
     private fun permLabel(kind: String) = when (kind) { "voice" -> R.string.perm_m_voice; "media" -> R.string.perm_m_media; "files" -> R.string.perm_m_files; "polls" -> R.string.perm_m_polls; "links" -> R.string.perm_m_links; else -> R.string.perm_m_text }
 
+    private var guardPassed = ""
+
     private fun sendText() {
         val text = input.text.toString().trim()
         if (text.isEmpty() || !canWrite("text", text)) return
+        // Зб. 10, пункт 9: пароль або код у повідомленні — спершу попередження.
+        if (text != guardPassed && editing == null && (PasswordGuard.isPassword(this, text) || PasswordGuard.isCode(text))) {
+            val pw = PasswordGuard.isPassword(this, text)
+            AlertDialog.Builder(this).setTitle(R.string.guard_title).setMessage(getString(if (pw) R.string.guard_password else R.string.guard_code) + "\n\n" + getString(R.string.anti_scam))
+                .setPositiveButton(R.string.guard_dont_send) { _, _ -> input.requestFocus() }
+                .setNegativeButton(R.string.guard_send_anyway) { _, _ -> guardPassed = text; sendText() }.show()
+            return
+        }
+        guardPassed = ""
         val ed = editing
         input.setText("")
         if (ed != null) { editing = null; bg { m.edit(ed, text) } }
@@ -1074,7 +1085,7 @@ class ChatActivity : BaseActivity() {
                 })
             }
             if (msg.kind == MsgKind.TEXT && Links.find(msg.text).isNotEmpty()) {
-                a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text) })
+                a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text, if (msg.outgoing) null else msg.sender) })
                 a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
             }
             val gg = m.store.group(chatId)

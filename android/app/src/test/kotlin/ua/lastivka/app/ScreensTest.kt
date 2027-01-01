@@ -186,6 +186,9 @@ class ScreensTest {
         shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna").putExtra("show", "members")), "${p}44-hrupa-uchasnyky")
         shot(open(AboutActivity::class.java), "${p}45-pro-prohramu")
         shot(open(LicensesActivity::class.java), "${p}46-litsenzii")
+        // Зб. 10: нові екрани захисту.
+        shot(open(HackedActivity::class.java), "${p}47-mene-zlamaly")
+        shot(open(NewPasswordAfterResetActivity::class.java), "${p}48-novyi-parol-pislia-zabutoho")
     }
 
     private fun clickTab(a: MainActivity, i: Int) {

@@ -31,6 +31,8 @@ sealed class Event {
     data class FriendAdded(val user: String, val name: String, val via: String) : Event()
     data class LoginAlert(val deviceName: String, val deviceId: String = "") : Event()
     object DeviceReplaced : Event()
+    /** Зб. 10: змінено захист акаунта (пароль, пошта, Google, двофакторний вхід, вихід на інших). */
+    data class Security(val what: String) : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
     data class GroupChanged(val group: String) : Event()
     object Connection : Event()
@@ -1495,6 +1497,7 @@ class Messenger(
 
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
+            "security" -> emit(Event.Security(e.optString("what")))
             "friend" -> {
                 val user = e.getString("user")
                 val c = store.contact(user) ?: Contact(user, e.optString("name"), "friend")

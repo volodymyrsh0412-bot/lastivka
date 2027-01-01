@@ -100,6 +100,10 @@ class LastivkaApp : Application() {
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
             is Event.DeviceReplaced -> notifier.simple(7, getString(R.string.replaced_title), getString(R.string.replaced_text))
+            is Event.Security -> notifier.simple(15, getString(R.string.security_title), getString(when (e.what) {
+                "tfa_on" -> R.string.security_tfa_on; "tfa_off" -> R.string.security_tfa_off; "password_changed" -> R.string.security_password
+                "email_changed" -> R.string.security_email; "email_removed" -> R.string.security_email_removed; "logout_others" -> R.string.security_logout_others
+                else -> R.string.security_other }))
             else -> {}
         }
     }
