@@ -288,11 +288,12 @@ class RestoreActivity : BaseActivity() {
 
 /** Запрошення: посилання з повідомлення або скопійоване перед встановленням. */
 object Invites {
-    private val re = Regex("""(?:/(i|g)/?#|lastivka://(invite|group)#)([A-Za-z0-9_-]{16,64})""")
+    // 12: /k# і lastivka://room# — запрошення в кімнату «Вітальні».
+    private val re = Regex("""(?:/(i|g|k)/?#|lastivka://(invite|group|room)#)([A-Za-z0-9_-]{16,64})""")
 
     fun parse(text: String): Pair<String, String>? {
         val mt = re.find(text) ?: return null
-        val kind = if (mt.groupValues[1] == "g" || mt.groupValues[2] == "group") "group" else "friend"
+        val kind = when { mt.groupValues[1] == "g" || mt.groupValues[2] == "group" -> "group"; mt.groupValues[1] == "k" || mt.groupValues[2] == "room" -> "room"; else -> "friend" }
         return kind to mt.groupValues[3]
     }
 

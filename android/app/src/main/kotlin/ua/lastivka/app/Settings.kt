@@ -45,6 +45,7 @@ object SettingsMenu {
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
         R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
+        R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
@@ -87,6 +88,9 @@ object SettingsMenu {
             })
             sectionBox.addView(a.ui.divider())
         }
+        // 12: журнал дзвінків переїхав сюди з колишньої вкладки «Дзвінки».
+        sectionBox.addView(a.ui.row(a.getString(R.string.call_log_title), a.getString(R.string.call_log_sub), R.drawable.ic_call) { a.startActivity(Intent(a, CallLogActivity::class.java)) })
+        sectionBox.addView(a.ui.divider())
         // «Про програму» — останній рядок налаштувань: автор, авторське право, ліцензії бібліотек.
         sectionBox.addView(a.ui.row(a.getString(R.string.about), a.getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_info) { a.startActivity(Intent(a, AboutActivity::class.java)) })
         return a.ui.scroll(col)
@@ -380,6 +384,7 @@ class SettingsActivity : BaseActivity() {
     // 10. Допомога
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
+        body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
         // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.
         body.addView(ui.row(getString(R.string.restore_sound), getString(R.string.restore_sound_sub)) {

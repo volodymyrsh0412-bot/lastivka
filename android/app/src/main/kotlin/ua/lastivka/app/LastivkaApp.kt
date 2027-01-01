@@ -67,6 +67,7 @@ class LastivkaApp : Application() {
         Lang.applyToApp(this)
         if (CrashReport.isReportProcess()) return
         CrashReport.install(this)
+        RoomVoice.init(this)
         instance = this
         vault = Vault(this)
         lock = AppLock(this)
@@ -193,7 +194,8 @@ class LastivkaApp : Application() {
     private fun onEvent(e: Event, slot: Int = current) {
         val notifyOn = try { messengerFor(slot).settingBool("notif_account_on", true) } catch (x: Exception) { true }
         when (e) {
-            is Event.Incoming -> {
+            // 12: чат кімнати «Вітальні» — свої сповіщення (за налаштуваннями кімнати), не як у звичайних чатах.
+            is Event.Incoming -> if (e.chat.kind == ua.lastivka.core.Rooms.KIND_ROOM) { if (notifyOn) try { RoomNotify.onEvent(this, slot, messengerFor(slot), e) } catch (x: Exception) { } } else {
                 // Зб. 10: сповіщення кожного акаунта можна вимкнути; у сповіщенні сказано, на який акаунт.
                 if (notifyOn && (started == 0 || openChat != e.chat.id || slot != current)) notifier.message(e.chat, e.message, e.senderName, slot)
                 // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
@@ -204,6 +206,8 @@ class LastivkaApp : Application() {
                 main.post { try { VoicePlayer.onDeleted(e.chatId, e.msgId) } catch (x: Exception) { } }
                 if (e.wasUnread) try { notifier.afterDelete(e.chatId, slot) } catch (x: Exception) { }
             }
+            is Event.RoomRequest, is Event.RoomCall, is Event.RoomBoard, is Event.RoomPresence, is Event.RoomAdded, is Event.RoomDeleted ->
+                if (notifyOn) try { RoomNotify.onEvent(this, slot, messengerFor(slot), e) } catch (x: Exception) { }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))

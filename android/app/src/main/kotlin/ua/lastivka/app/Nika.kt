@@ -104,6 +104,9 @@ class NikaService : Service() {
                 "call_end" -> { val a = Calls.active; if (Calls.state == Calls.State.RINGING_IN) Calls.reject() else Calls.hangUp(); answer(a) }
                 "call_mute" -> { if (Calls.active) Calls.toggleMute(); answer(Calls.active, if (Calls.muted) "muted" else "unmuted") }
                 "call_speaker" -> { if (Calls.active) Calls.toggleSpeaker(ctx); answer(Calls.active, if (Calls.speakerOn) "speaker" else "earpiece") }
+                // 12: кімната «Вітальні». room_mic — увімкнути/вимкнути «Трансляцію» (мікрофон без утримування), room_leave — вийти в коридор.
+                "room_mic" -> { if (RoomVoice.active) { RoomVoice.toggleBroadcast(); answer(true, if (RoomVoice.broadcast) "on" else "off") } else answer(false, "no_room") }
+                "room_leave" -> { val a = RoomVoice.active; RoomVoice.leave(ctx); answer(a, if (a) "" else "no_room") }
                 "call_state" -> answer(true, Calls.state.name.lowercase() + (if (Calls.active) ":" + Calls.name() else ""))
                 "open_topics" -> {
                     val id = msg.data.getString("chat")

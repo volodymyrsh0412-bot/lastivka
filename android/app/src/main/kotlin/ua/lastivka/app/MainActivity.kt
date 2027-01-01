@@ -25,7 +25,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Головний екран: вкладки зверху — Чати, Дзвінки, Друзі, Налаштування. */
+/** Головний екран: вкладки зверху — Чати, Вітальня, Друзі, Налаштування. */
 class MainActivity : BaseActivity() {
     private var tab = 0
     private var started = false
@@ -35,6 +35,7 @@ class MainActivity : BaseActivity() {
     private var chatAdapter: ChatAdapter? = null
     private var strip: PlayerStrip? = null
     private var friendsView: FriendsView? = null
+    private var lounge: LoungeView? = null
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +61,7 @@ class MainActivity : BaseActivity() {
         if (p.scene.isNotEmpty() && m.settingBool("pattern", true)) content.background = SceneDrawable(p, resources.displayMetrics.density, resources.displayMetrics.heightPixels, soft = true)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0)
+        tab = savedInstanceState?.getInt("tab") ?: tabFrom(intent, 0)
         showTab(tab)
         handleIntent(intent)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -90,7 +91,21 @@ class MainActivity : BaseActivity() {
             .setNegativeButton(R.string.later, null).show()
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); handleIntent(intent) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        if (intent.hasExtra("tab")) { val t = tabFrom(intent, tab); if (t != tab) showTab(t) }
+        handleIntent(intent)
+    }
+
+    /**
+     * 12: вкладка 1 тепер «Вітальня». Сповіщення про пропущений дзвінок (і ті, що лишилися від старої версії) кладуть tab = 1 —
+     * такі відкривають журнал дзвінків у налаштуваннях. Саму «Вітальню» відкриває позначка lounge.
+     */
+    private fun tabFrom(i: Intent, def: Int): Int {
+        val t = i.getIntExtra("tab", def)
+        if (i.hasExtra("tab") && t == 1 && !i.getBooleanExtra("lounge", false)) { startActivity(Intent(this, CallLogActivity::class.java)); return def }
+        return t
+    }
 
     private fun handleIntent(i: Intent) {
         i.data?.let { Invites.remember(this, it.toString()) }
@@ -98,6 +113,7 @@ class MainActivity : BaseActivity() {
             val code = Invites.pending(this) ?: return
             task({ m.inviteInfo(code) }, { info ->
                 if (!info.optBoolean("valid")) { Invites.clear(this); return@task }
+                if (info.optString("kind") == "room") { RoomFlows.join(this, code, info); return@task }
                 val text = if (info.optString("kind") == "group") getString(R.string.invite_found_group, info.optString("inviter_name"), info.optString("name"))
                 else getString(R.string.invite_found, info.optString("inviter_name"))
                 confirm(getString(R.string.invite_title), text, getString(R.string.accept)) {
@@ -121,19 +137,20 @@ class MainActivity : BaseActivity() {
         refresh()
         updateAccountButton()
         // Повернулися з налаштувань або дзвінка: вкладка одразу показує нові значення (ім'я, журнал дзвінків).
-        if (started && (tab == 3 || tab == 1)) showTab(tab)
+        if (started && tab == 3) showTab(tab)
+        if (tab == 1) lounge?.start()
         started = true
         bg { m.refreshContacts(); m.refreshMe() }
     }
 
-    override fun onStop() { super.onStop(); strip?.stop(); m.removeListener(listener) }
+    override fun onStop() { super.onStop(); strip?.stop(); lounge?.stop(); m.removeListener(listener) }
 
     private fun onEvent(e: Event) {
         when (e) {
             is Event.ChatsChanged, is Event.MessagesChanged, is Event.GroupChanged -> { chatAdapter?.reload(); updateAccountButton() }
             is Event.ContactsChanged -> { friendsView?.reload(); chatAdapter?.reload() }
             is Event.Connection -> updateStatus()
-            is Event.CallsChanged -> callsList?.let { fillCalls(it) }
+            is Event.RoomsChanged, is Event.RoomChanged -> lounge?.update()
             is Event.DeviceReplaced -> updateStatus()
             is Event.LoginAlert -> startActivity(Intent(this, DevicesActivity::class.java))
             else -> {}
@@ -162,7 +179,7 @@ class MainActivity : BaseActivity() {
 
     private fun tabBar(): LinearLayout {
         val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(2)) }
-        val tabs = listOf(R.string.tab_chats to R.drawable.ic_chat, R.string.tab_calls to R.drawable.ic_call, R.string.tab_friends to R.drawable.ic_group, R.string.tab_settings to R.drawable.ic_settings)
+        val tabs = listOf(R.string.tab_chats to R.drawable.ic_chat, R.string.tab_lounge to R.drawable.ic_lounge, R.string.tab_friends to R.drawable.ic_group, R.string.tab_settings to R.drawable.ic_settings)
         for ((i, t) in tabs.withIndex()) {
             val b = ui.vertical().apply {
                 gravity = Gravity.CENTER; minimumHeight = ui.dp(64); isClickable = true; isFocusable = true
@@ -187,7 +204,7 @@ class MainActivity : BaseActivity() {
 
     private fun showTab(i: Int) {
         tab = i
-        val names = listOf(R.string.tab_chats, R.string.tab_calls, R.string.tab_friends, R.string.tab_settings)
+        val names = listOf(R.string.tab_chats, R.string.tab_lounge, R.string.tab_friends, R.string.tab_settings)
         for ((j, b) in tabButtons.withIndex()) {
             b.isSelected = j == i
             b.contentDescription = getString(R.string.tab_desc, getString(names[j]), j + 1, 4) + if (j == i) ", " + getString(R.string.selected) else ""
@@ -195,10 +212,10 @@ class MainActivity : BaseActivity() {
             (b.getChildAt(1) as TextView).setTypeface(null, if (j == i) Typeface.BOLD else Typeface.NORMAL)
         }
         content.removeAllViews()
-        chatAdapter = null; friendsView = null; callsList = null
+        lounge?.stop(); chatAdapter = null; friendsView = null; lounge = null
         when (i) {
             0 -> content.addView(chatsView())
-            1 -> content.addView(callsView())
+            1 -> content.addView(LoungeView(this).also { lounge = it }.view)
             2 -> content.addView(FriendsView(this).also { friendsView = it }.view)
             3 -> content.addView(SettingsMenu.build(this))
         }
@@ -296,73 +313,6 @@ class MainActivity : BaseActivity() {
         choose(title, friends.map { it.name }) { onPick(friends[it]) }
     }
 
-    // ---------------- Дзвінки
-
-    private var callsList: LinearLayout? = null
-
-    /** Вкладка «Дзвінки»: вхідні, вихідні, пропущені. Один дотик — передзвонити тим самим видом дзвінка. */
-    private fun callsView(): View {
-        val col = ui.vertical(16)
-        col.addView(ui.title(getString(R.string.tab_calls)))
-        // Без Firebase дзвінок доходить лише тоді, коли програма на зв'язку (2.7): кажемо про це чесно.
-        if (!m.settingBool("always_connected", false) && !Push.working(this))
-            col.addView(ui.text(getString(R.string.calls_need_always), 16, p.text2))
-        col.addView(ui.button(getString(R.string.calls_new), quiet = true) {
-            pickFriend(getString(R.string.calls_new)) { f -> choose(f.name, listOf(getString(R.string.voice_call), getString(R.string.video_call))) { CallActivity.start(this, f.id, it == 1) } }
-        })
-        val list = ui.vertical().also { callsList = it }
-        col.addView(list)
-        fillCalls(list)
-        return ui.scroll(col)
-    }
-
-    private fun callTime(ts: Long): String = if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
-        else Lang.date(this, "dMMMMHHmm", ts)
-
-    private fun fillCalls(list: LinearLayout) {
-        list.removeAllViews()
-        val log = m.callLog()
-        if (log.isEmpty()) { list.addView(ui.text(getString(R.string.calls_empty), 17, p.text2)); return }
-        for (c in log) {
-            val name = m.chatTitle(c.peer)
-            val kind = getString(if (c.video) R.string.video_call else R.string.voice_call)
-            val res = when (c.result) {
-                "answered" -> getString(if (c.outgoing) R.string.call_log_out else R.string.call_log_in) + (if (c.duration > 0) ", " + CallActivity.formatDuration(c.duration) else "")
-                "missed" -> getString(R.string.call_log_missed)
-                "rejected" -> getString(if (c.outgoing) R.string.call_log_declined_by else R.string.call_log_declined)
-                "no_answer" -> getString(R.string.call_log_no_answer)
-                "busy" -> getString(R.string.call_log_busy)
-                "not_allowed" -> getString(R.string.call_log_not_allowed)
-                "cancelled" -> getString(R.string.call_log_cancelled)
-                else -> getString(R.string.call_log_failed)
-            }
-            val missed = c.result == "missed"
-            val row = ui.horizontal().apply {
-                setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10)); minimumHeight = ui.dp(64); background = ui.ripple(null); isClickable = true; isFocusable = true
-                contentDescription = "$name, $res, $kind, ${callTime(c.ts)}. " + getString(R.string.call_back_hint)
-                setOnClickListener { CallActivity.start(this@MainActivity, c.peer, c.video) }
-                setOnLongClickListener {
-                    choose(name, listOf(getString(R.string.voice_call), getString(R.string.video_call), getString(R.string.write_message))) { i ->
-                        when (i) { 0 -> CallActivity.start(this@MainActivity, c.peer, false); 1 -> CallActivity.start(this@MainActivity, c.peer, true)
-                            else -> startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", c.peer)) }
-                    }; true
-                }
-            }
-            row.addView(ui.avatar(name, c.peer, photo = m.avatarFile(c.peer)))
-            val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
-            mid.addView(TextView(this).apply { text = name; textSize = 18f; setTextColor(if (missed) p.danger else p.text); setTypeface(null, Typeface.BOLD) })
-            // Зб. 11, пункт 9: стрілка — вихідний, вхідний, пропущений (червоним). Для диктора рядок той самий.
-            val arrow = when { missed -> R.drawable.ic_call_missed; c.outgoing -> R.drawable.ic_call_made; else -> R.drawable.ic_call_received }
-            val line = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-            line.addView(android.widget.ImageView(this).apply { setImageResource(arrow); imageTintList = android.content.res.ColorStateList.valueOf(if (missed) p.danger else p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)).apply { marginEnd = ui.dp(6) })
-            line.addView(TextView(this).apply { text = "$res · $kind · ${callTime(c.ts)}"; textSize = 15f; setTextColor(if (missed) p.danger else p.text2) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            mid.addView(line)
-            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(android.widget.ImageView(this).apply { setImageResource(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call); imageTintList = android.content.res.ColorStateList.valueOf(p.blue); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)))
-            list.addView(row)
-        }
-        list.addView(ui.button(getString(R.string.calls_clear), quiet = true) { confirm(getString(R.string.calls_clear), getString(R.string.calls_clear_q), getString(R.string.delete)) { m.clearCallLog() } })
-    }
 }
 
 /** Рядок чату: диктор читає цілим, наприклад «Ірина, 2 нових, голосове, 21:40». */
