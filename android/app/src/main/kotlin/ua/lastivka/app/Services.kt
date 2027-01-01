@@ -44,7 +44,7 @@ class SyncJob : JobService() {
 
 /** Після ввімкнення телефона знову планує перевірку. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent) { LastivkaApp.scheduleSync(ctx) }
+    override fun onReceive(ctx: Context, intent: Intent) { LastivkaApp.scheduleSync(ctx); try { Scheduler.plan(ctx) } catch (e: Exception) { } }
 }
 
 /**
@@ -83,6 +83,29 @@ class LoginAnswerReceiver : BroadcastReceiver() {
         app.pool.execute {
             try { app.messenger.answerLogin(allow, device) } catch (e: Exception) { }
             ctx.getSystemService(NotificationManager::class.java)!!.cancel(Notifier.ID_LOGIN)
+            pending.finish()
+        }
+    }
+}
+
+/** Будильник для «Надіслати пізніше»: будить програму, коли настає час найближчого запланованого. */
+object Scheduler {
+    fun plan(ctx: Context) {
+        val next = ctx.app.messenger.scheduled().minOfOrNull { it.at } ?: return
+        val am = ctx.getSystemService(android.app.AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(ctx, 77, Intent(ctx, ScheduleReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Неточний будильник: дозволу на точні не потрібно. Може спрацювати на кілька хвилин пізніше.
+        am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, next, pi)
+    }
+}
+
+class ScheduleReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val app = ctx.app
+        val pending = goAsync()
+        app.pool.execute {
+            try { app.messenger.flushScheduled(); app.messenger.flushOutboxQuietly() } catch (e: Exception) { }
+            try { Scheduler.plan(ctx) } catch (e: Exception) { }
             pending.finish()
         }
     }
@@ -173,7 +196,7 @@ class Notifier(private val ctx: Context) {
                 showsTime = order.enabled.any { it == "date" || it == "time" }
             }
         }
-        val quiet = quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
+        val quiet = msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
         val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat), chat)

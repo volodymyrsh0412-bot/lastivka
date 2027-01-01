@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.app.AlertDialog
 import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -60,6 +61,7 @@ class ChatActivity : BaseActivity() {
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
     private var firstLoad = true
     private var isSaved = false
+    private lateinit var pinnedBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +70,11 @@ class ChatActivity : BaseActivity() {
         isSaved = chatId == ChatKind.SAVED_ID
         val root = ui.vertical()
         root.addView(header())
+        pinnedBar = ui.text("", 15, p.text).apply {
+            setBackgroundColor(p.surface); setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)); visibility = View.GONE
+            isClickable = true; isFocusable = true; background = ui.ripple(android.graphics.drawable.ColorDrawable(p.surface)); setOnClickListener { showPinned() }
+        }
+        root.addView(pinnedBar)
         // Озвучення нових повідомлень без перестрибування фокуса диктора.
         announcer = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE; textSize = 1f; setTextColor(0) }
         root.addView(announcer, LinearLayout.LayoutParams(1, 1))
@@ -183,6 +190,10 @@ class ChatActivity : BaseActivity() {
 
     private fun reload() {
         val keepFocus = currentFocus
+        m.sweepExpired()
+        val pins = m.pinnedMessages(chatId)
+        if (pins.isEmpty()) pinnedBar.visibility = View.GONE
+        else { pinnedBar.text = getString(R.string.pinned_bar, m.previewText(pins.last()).take(80)); pinnedBar.visibility = View.VISIBLE }
         adapter.items = m.messages(chatId)
         adapter.notifyDataSetChanged()
         if (firstLoad) {
@@ -249,11 +260,17 @@ class ChatActivity : BaseActivity() {
         val items = mutableListOf<Pair<String, () -> Unit>>(
             getString(R.string.search_in_chat) to { searchInChat() },
             getString(R.string.quick_replies) to { quickReply() },
+            getString(R.string.send_later) to { sendLater() },
+            getString(R.string.send_silent) to { sendSilent() },
+            getString(R.string.pinned_list) to { showPinned() },
             getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
             getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) },
+            getString(R.string.autodelete_state, m.ttlText(chat.ttl)) to { autoDelete() },
             getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) },
             getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } },
         )
+        val planned = m.scheduled(chatId)
+        if (planned.isNotEmpty()) items.add(2, getString(R.string.scheduled_list, planned.size) to { showScheduled() })
         if (isSaved) { /* «Збережене»: без блокування і коду безпеки */ }
         else if (!isGroup) {
             val blocked = m.store.contact(chatId)?.state == "blocked"
@@ -264,6 +281,109 @@ class ChatActivity : BaseActivity() {
             items.add(getString(R.string.safety_code) to { startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId).putExtra("code", true)) })
         } else items.add(getString(R.string.group_info) to { openInfo() })
         choose(getString(R.string.more), items.map { it.first }) { items[it].second() }
+    }
+
+    // ---------- закріплені, кілька повідомлень, пізніше, без звуку, автовидалення (Б4, Б6, Б7)
+
+    private fun showPinned() {
+        val pins = m.pinnedMessages(chatId).reversed()
+        if (pins.isEmpty()) { info(getString(R.string.pinned_list), getString(R.string.pinned_none)); return }
+        choose(getString(R.string.pinned_list), pins.map { describe(it) }) { i ->
+            val idx = adapter.items.indexOfFirst { it.msgId == pins[i].msgId }
+            if (idx >= 0) { list.setSelection(idx); list.post { list.getChildAt(idx - list.firstVisiblePosition)?.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED) } }
+            messageMenu(pins[i])
+        }
+    }
+
+    private fun selectMany(first: Message) {
+        val msgs = adapter.items.filter { it.kind != MsgKind.SYSTEM && !it.deleted }.takeLast(200).reversed()
+        val labels = msgs.map { (if (it.msgId == first.msgId) "✓ " else "") + describe(it) }
+        pickMany(getString(R.string.select_messages), labels, getString(R.string.next)) { picked0 ->
+            val picked = (picked0.map { msgs[it] } + first).distinctBy { it.msgId }.sortedBy { it.ts }
+            val acts = listOf(getString(R.string.forward), getString(R.string.delete_for_me))
+            choose(getString(R.string.selected_action, picked.size), acts) { a ->
+                if (a == 0) {
+                    val chats = m.chatList().filter { it.id != chatId }
+                    if (chats.isEmpty()) { info(getString(R.string.forward), getString(R.string.no_chats)); return@choose }
+                    pickMany(getString(R.string.share_pick), chats.map { it.title }, getString(R.string.send)) { to ->
+                        bg { for (t in to) for (msg in picked) try { m.forward(msg, chats[t].id) } catch (e: Exception) { } }
+                        toast(getString(R.string.forwarded))
+                    }
+                } else confirm(getString(R.string.delete_for_me), getString(R.string.delete_selected_q), getString(R.string.delete)) {
+                    bg { for (msg in picked) m.deleteForMe(msg) }
+                }
+            }
+        }
+    }
+
+    private fun sendSilent() {
+        val t = input.text.toString().trim()
+        if (t.isEmpty()) { info(getString(R.string.send_silent), getString(R.string.write_first)); return }
+        if (!canWrite()) return
+        input.setText("")
+        bg { m.sendText(chatId, t, silent = true) }
+        ChatSounds.play(this, "sent")
+        announce(getString(R.string.send_silent_done))
+    }
+
+    private fun sendLater() {
+        val t = input.text.toString().trim()
+        if (t.isEmpty()) { info(getString(R.string.send_later), getString(R.string.write_first)); return }
+        if (!canWrite()) return
+        val cal = java.util.Calendar.getInstance()
+        fun at(h: Int, plusDays: Int): Long = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, plusDays); set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0) }.timeInMillis
+        val options = mutableListOf(getString(R.string.later_1h) to System.currentTimeMillis() + 3600_000L)
+        if (cal.get(java.util.Calendar.HOUR_OF_DAY) < 20) options.add(getString(R.string.later_evening) to at(20, 0))
+        options.add(getString(R.string.later_morning) to at(9, 1))
+        choose(getString(R.string.send_later), options.map { it.first } + getString(R.string.later_pick)) { i ->
+            if (i < options.size) schedule(t, options[i].second)
+            else android.app.DatePickerDialog(this, { _, y, mo, d ->
+                android.app.TimePickerDialog(this, { _, h, mi ->
+                    val c = java.util.Calendar.getInstance().apply { set(y, mo, d, h, mi, 0) }
+                    schedule(t, maxOf(c.timeInMillis, System.currentTimeMillis() + 60_000))
+                }, cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), true).show()
+            }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+                datePicker.minDate = System.currentTimeMillis() - 1000
+            }.show()
+        }
+    }
+
+    private fun whenText(at: Long): String = DateUtils.formatDateTime(this, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_WEEKDAY)
+
+    private fun schedule(text: String, at: Long) {
+        input.setText("")
+        m.scheduleText(chatId, text, at)
+        Scheduler.plan(this)
+        announce(getString(R.string.later_done, whenText(at)))
+        toast(getString(R.string.later_done, whenText(at)))
+    }
+
+    private fun showScheduled() {
+        val l = m.scheduled(chatId)
+        if (l.isEmpty()) return
+        AlertDialog.Builder(this).setTitle(getString(R.string.scheduled_list, l.size))
+            .setItems(l.map { "${whenText(it.at)}: ${it.text}" }.toTypedArray()) { _, i ->
+                confirm(getString(R.string.scheduled_cancel), getString(R.string.scheduled_cancel_q, l[i].text.take(60), whenText(l[i].at)), getString(R.string.scheduled_cancel)) {
+                    m.cancelScheduled(l[i].id); Scheduler.plan(this)
+                }
+            }.setMessage(null).setNegativeButton(R.string.ok, null).show()
+    }
+
+    private fun autoDelete() {
+        val opts = listOf(0L, 86400L, 7 * 86400L, 30 * 86400L)
+        val names = listOf(R.string.ad_off, R.string.ad_1d, R.string.ad_1w, R.string.ad_1m, R.string.ad_custom).map { getString(it) }
+        fun apply(ttl: Long) = task({ m.setChatTtl(chatId, ttl) }, {
+            announce(getString(R.string.autodelete_state, m.ttlText(ttl)))
+            if (ttl > 0) info(getString(R.string.autodelete), getString(R.string.ad_note))
+        }, { info(getString(R.string.autodelete), getString(R.string.only_admin_can)) })
+        choose(getString(R.string.autodelete), names) { i ->
+            if (i < opts.size) apply(opts[i])
+            else askLine(getString(R.string.ad_custom), getString(R.string.ad_hours), getString(R.string.ok)) { t ->
+                val h = t.filter { it.isDigit() }.take(5).toLongOrNull() ?: return@askLine
+                if (h > 0) apply(h * 3600)
+            }
+        }
     }
 
     // ---------- швидкі відповіді (Б10)
@@ -490,6 +610,11 @@ class ChatActivity : BaseActivity() {
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             a.add(getString(R.string.forward) to { forward(msg) })
             a.add(getString(R.string.share) to { Share.open(this, msg) })
+            val pinned = m.store.chat(chatId)?.pinList?.contains(msg.msgId) == true
+            a.add(getString(if (pinned) R.string.unpin_msg else R.string.pin_msg) to {
+                task({ m.pinMessage(msg, !pinned) }, { announce(getString(if (pinned) R.string.unpin_msg else R.string.pin_msg)) }, { info(getString(R.string.pin_msg), getString(R.string.only_admin_can)) })
+            })
+            a.add(getString(R.string.select_many) to { selectMany(msg) })
             if (msg.outgoing && msg.kind == MsgKind.TEXT) a.add(getString(R.string.edit) to { startEdit(msg) })
             if (BuildInfo.LEVEL >= 2) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
@@ -589,6 +714,12 @@ class ChatActivity : BaseActivity() {
 }
 
 /** Повідомлення в чаті: мої праворуч, чужі ліворуч, різного кольору. */
+/** Тексти в бульбашці диктор не читає окремо: їх уже сказано в описі рядка. Кнопки лишаються. */
+private fun hideTextsFromReader(v: View) {
+    if (v is ViewGroup) { v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; for (i in 0 until v.childCount) hideTextsFromReader(v.getChildAt(i)) }
+    else if (!v.isClickable) v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+}
+
 class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
     var items: List<Message> = emptyList()
     private val ui = a.ui
@@ -644,19 +775,22 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         val meta = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.ts)) + (if (msg.edited) " · " + a.getString(R.string.edited) else "") + if (msg.outgoing) " " + when (msg.status) {
             MsgStatus.SENDING -> "🕓"; MsgStatus.SENT -> "✓"; MsgStatus.DELIVERED -> "✓✓"; MsgStatus.READ -> "✓✓ " + a.getString(R.string.st_read_short); else -> "⚠ " + a.getString(R.string.st_failed)
         } else ""
-        bubble.addView(TextView(a).apply { text = meta; textSize = 12f; setTextColor(p.text2); gravity = Gravity.END })
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        row.addView(bubble, lp)
-        bubble.layoutParams = (bubble.layoutParams as LinearLayout.LayoutParams).apply { if (msg.outgoing) leftMargin = ui.dp(48) else rightMargin = ui.dp(48) }
-        bubble.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        if (!msg.deleted && msg.kind != MsgKind.SYSTEM) {
-            // Значок «Поділитися» для зрячих. Для диктора дія є в меню; окрема кнопка — лише якщо людина її ввімкне.
+        val metaRow = ui.horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        if (!msg.deleted) {
+            // Значок «Поділитися» для зрячих — у рядку з часом. Для диктора дія є в меню повідомлення;
+            // окрема кнопка — лише якщо людина її ввімкне в налаштуваннях чатів.
             val share = ui.icon(R.drawable.ic_share, a.getString(R.string.share), p.text2) { Share.open(a, msg) }
             share.isFocusable = false
             if (!m.settingBool("share_button_a11y", false)) share.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            if (msg.outgoing) row.addView(share, 0) else row.addView(share)
-            row.gravity = if (msg.outgoing) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+            metaRow.addView(share, LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)))
         }
+        metaRow.addView(TextView(a).apply { text = meta; textSize = 12f; setTextColor(p.text2); gravity = Gravity.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = ui.dp(8) })
+        bubble.addView(metaRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        row.addView(bubble, lp)
+        bubble.layoutParams = (bubble.layoutParams as LinearLayout.LayoutParams).apply { if (msg.outgoing) leftMargin = ui.dp(48) else rightMargin = ui.dp(48) }
+        bubble.importantForAccessibility = if (m.settingBool("share_button_a11y", false)) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (m.settingBool("share_button_a11y", false)) hideTextsFromReader(bubble)
         row.contentDescription = a.describe(msg)
         row.accessibilityActions(a.actionsFor(msg))
         return row

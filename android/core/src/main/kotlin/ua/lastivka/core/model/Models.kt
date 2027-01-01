@@ -49,18 +49,24 @@ data class Chat(
     var mutedUntil: Long = 0,
     /** Своя мелодія чату: "" — як для всіх, "none" — без звуку, інакше адреса звуку. */
     var sound: String = "",
+    /** Автовидалення нових повідомлень через стільки секунд. 0 — вимкнено. */
+    var ttl: Long = 0,
+    /** Закріплені повідомлення (id через кому), найновіше в кінці. */
+    var pins: String = "",
 ) {
+    val pinList: List<String> get() = pins.split(",").filter { it.isNotEmpty() }
+
     /** Звук вимкнено зараз. Після закінчення строку вмикається сам. */
     fun isMuted(now: Long = System.currentTimeMillis()): Boolean = muted || mutedUntil > now
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("title", title).put("lt", lastText).put("lk", lastKind)
         .put("ts", lastTs).put("unread", unread).put("pinned", pinned).put("muted", muted).put("draft", draft).put("lo", lastOutgoing)
-        .put("mu", mutedUntil).put("snd", sound)
+        .put("mu", mutedUntil).put("snd", sound).put("ttl", ttl).put("pins", pins)
 
     companion object {
         fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
             o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"),
-            o.optLong("mu"), o.optString("snd"))
+            o.optLong("mu"), o.optString("snd"), o.optLong("ttl"), o.optString("pins"))
     }
 }
 
@@ -128,16 +134,21 @@ data class Message(
     var deleted: Boolean = false,
     var reactions: JSONObject = JSONObject(), // user -> emoji
     var readAt: Long = 0,
+    /** Коли повідомлення видалиться само (мс). 0 — ніколи. */
+    var expireAt: Long = 0,
+    /** Надіслано без звуку: у друга сповіщення прийде тихо. */
+    var silent: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("chat", chatId).put("mid", msgId).put("sender", sender).put("ts", ts).put("kind", kind)
         .put("text", text).put("status", status).put("out", outgoing).put("media", media?.toJson()).put("reply", replyTo)
         .put("fwd", forwarded).put("edited", edited).put("deleted", deleted).put("react", reactions).put("read", readAt)
+        .put("exp", expireAt).put("sil", silent)
 
     companion object {
         fun fromJson(id: Long, o: JSONObject) = Message(id, o.getString("chat"), o.getString("mid"), o.getString("sender"), o.getLong("ts"),
             o.getString("kind"), o.optString("text"), o.optInt("status"), o.optBoolean("out"), Media.fromJson(o.optJSONObject("media")),
             o.optString("reply"), o.optBoolean("fwd"), o.optBoolean("edited"), o.optBoolean("deleted"),
-            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"))
+            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"), o.optLong("exp"), o.optBoolean("sil"))
     }
 }
 

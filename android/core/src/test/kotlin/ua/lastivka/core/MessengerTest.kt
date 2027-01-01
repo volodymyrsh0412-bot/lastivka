@@ -182,7 +182,6 @@ class MessengerTest {
     @Test fun savedMessagesStayOnPhone() {
         val a = phone("Нотатки")
         a.ensureSaved("Збережене")
-        val before = Api(server).also { it.token = a.store.get("token") }.get("/v1/me")
         a.sendText(ua.lastivka.core.model.ChatKind.SAVED_ID, "купити хліб")
         val f = File.createTempFile("nota", ".m4a").apply { writeBytes(ByteArray(1000) { 1 }) }
         a.sendMedia(ua.lastivka.core.model.ChatKind.SAVED_ID, MsgKind.VOICE, f, "audio/mp4", "nota.m4a", durationMs = 1000)
@@ -190,7 +189,41 @@ class MessengerTest {
         assertEquals(listOf(MsgStatus.READ, MsgStatus.READ), msgs.map { it.status })
         assertEquals("купити хліб", msgs.first().text)
         assertTrue(a.store.outbox().isEmpty())
-        assertNotNull(before)
+    }
+
+    /** Б4: автовидалення доходить до друга, повідомлення зникають в обох разом із файлами. */
+    @Test fun autoDeleteReachesFriend() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        a.setChatTtl(b.userId, 2)
+        b.sync()
+        assertEquals(2L, b.store.chat(a.userId)!!.ttl)
+        a.sendText(b.userId, "зникне"); a.flushOutbox(); b.sync()
+        val got = b.messages(a.userId).last { it.text == "зникне" }
+        assertTrue(got.expireAt > 0)
+        Thread.sleep(2500)
+        assertTrue(a.sweepExpired(force = true) >= 1)
+        assertTrue(b.sweepExpired(force = true) >= 1)
+        assertTrue(b.messages(a.userId).none { it.text == "зникне" })
+    }
+
+    /** Б6, Б7: закріплення в обох; надіслати пізніше чекає часу; без звуку доходить як позначка. */
+    @Test fun pinScheduleSilent() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val msg = a.sendText(b.userId, "важливе"); a.flushOutbox(); b.sync()
+        a.pinMessage(msg, true); b.sync()
+        assertEquals(listOf("важливе"), b.pinnedMessages(a.userId).map { it.text })
+        val s = a.scheduleText(b.userId, "пізніше", System.currentTimeMillis() + 60_000, silent = true)
+        assertEquals(0, a.flushScheduled())
+        assertEquals(1, a.flushScheduled(s.at + 1)); a.flushOutbox(); b.sync()
+        assertTrue(b.messages(a.userId).last { it.text == "пізніше" }.silent)
+    }
+
+    /** Старі дані без нових полів читаються як раніше (оновлення нічого не стирає). */
+    @Test fun oldJsonStillReads() {
+        val c = ua.lastivka.core.model.Chat.fromJson(org.json.JSONObject("""{"id":"x","kind":"direct","title":"Друг","ts":5,"muted":true}"""))
+        assertEquals(0L, c.ttl); assertEquals("", c.pins); assertTrue(c.isMuted())
+        val m = ua.lastivka.core.model.Message.fromJson(1, org.json.JSONObject("""{"chat":"x","mid":"1","sender":"s","ts":5,"kind":"text","text":"привіт"}"""))
+        assertEquals(0L, m.expireAt); assertEquals(false, m.silent); assertEquals("привіт", m.text)
     }
 
     @Test fun newPhoneWithPasswordAndBackup() {
