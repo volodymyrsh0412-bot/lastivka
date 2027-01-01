@@ -137,6 +137,12 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     });
   }
 
+  // Лише для перевірок на комп'ютері: квиток Google без самого Google.
+  if (path === "/v1/test/ticket" && m === "POST" && env.TEST_HOOKS === "1") {
+    const b = await body(req);
+    return json({ ticket: await dir(env).putTicket({ sub: String(b.sub ?? "test-sub") } as never) });
+  }
+
   if (path === "/v1/register/challenge" && m === "GET") {
     await limit(env, `chal:${ip(req, env)}`, Math.max(30, Number(env.REGISTER_PER_IP ?? 5) * 6), 3600 * 1000);
     return json({ challenge: await dir(env).challenge(), bits: Number(env.POW_BITS ?? 18) });
@@ -316,7 +322,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/test/code" && m === "GET" && env.TEST_HOOKS === "1") return json({ code: await box.testCode() });
   if (path === "/v1/test/shift" && m === "POST" && env.TEST_HOOKS === "1") {
     const b = await body(req);
-    return json(await box.testShift(Number(b.ms ?? 0)));
+    return json(await box.testShift(Number(b.ms ?? 0), b.account === true));
   }
 
   // Новий телефон, вхід ще не підтверджено: писати й читати можна, змінювати акаунт — ні.

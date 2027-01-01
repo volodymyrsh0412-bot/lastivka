@@ -543,7 +543,8 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   /** Лише для автоматичних перевірок (TEST_HOOKS): зсунути час пристроїв у минуле. */
-  async testShift(ms: number) {
+  async testShift(ms: number, account = false) {
+    if (account) this.set("created", String(Number(this.get("created") ?? now()) - ms));
     this.sql.exec("UPDATE devices SET created = created - ?, alert_since = CASE WHEN alert_since > 0 THEN alert_since - ? ELSE 0 END, pending_since = CASE WHEN pending_since > 0 THEN pending_since - ? ELSE 0 END, trusted_at = CASE WHEN trusted_at > 0 THEN trusted_at - ? ELSE 0 END", ms, ms, ms, ms);
     return { ok: true };
   }

@@ -480,6 +480,71 @@ class MessengerTest {
         assertTrue(c.messages(ch.id).any { it.text == "третій" }); assertTrue(b.messages(ch.id).any { it.text == "третій" })
     }
 
+    private fun testTicket(m: Messenger, sub: String): String = m.api.post("/v1/test/ticket", org.json.JSONObject().put("sub", sub)).getString("ticket")
+    private fun shift(m: Messenger, ms: Long, account: Boolean = false) { m.api.post("/v1/test/shift", org.json.JSONObject().put("ms", ms).put("account", account)) }
+
+    /** Зб. 10, пункт 11: вкрадений пароль без другого підтвердження; забутий пароль через Google; шахрай не виганяє власника. */
+    @Test fun twoFactorScammerAndGoogle() {
+        val a = phone("Власник"); val f = phone("Друг"); friends(a, f)
+        val sub = "google-" + System.nanoTime()
+        a.setMasterPassword("пароль власника 1", "")
+        a.api.post("/v1/google/link", org.json.JSONObject().put("ticket", testTicket(a, sub)))
+        a.setTfa(true, "пароль власника 1")
+        shift(a, 2L * 24 * 3600_000, account = true)   // акаунту й першому телефону вже два дні
+        val handle = a.store.get("handle")!!
+        // Шахрай знає пароль, але без другого підтвердження не читає й не пише.
+        val s = phone()
+        s.login(handle, null, "пароль власника 1", "Шахрай")
+        assertTrue(s.loginWaiting)
+        f.sendText(a.userId, "таємне"); f.flushOutbox()
+        assertFailsWith<ApiException> { s.sync() }
+        assertFailsWith<ApiException> { s.sendText(f.userId, "дай гроші"); s.flushOutbox(); s.api.post("/v1/send", org.json.JSONObject().put("to", f.userId).put("id", "x1").put("type", 0).put("body", "x")) }
+        a.sync(); assertTrue(a.messages(f.userId).any { it.text == "таємне" })
+        // Ніхто не відповів добу — вхід шахрая відкрився сам; шахрай молодий телефон і не може міняти захист.
+        shift(a, 25L * 3600_000)
+        assertEquals("active", s.loginStatus().getString("role"))
+        assertFailsWith<ApiException> { s.setMasterPassword("новий від шахрая", "", "пароль власника 1") }
+        assertFailsWith<ApiException> { s.setTfa(false, "пароль власника 1") }
+        assertFailsWith<ApiException> { s.logoutOthers() }
+        // Власник заходить через Google і пароль — одразу робочий; шахрай не може відхилити цей вхід.
+        val o = phone()
+        o.store.put("pending_google_user", a.userId)
+        o.login(null, testTicket(o, sub), "пароль власника 1", "Власник знову")
+        assertFalse(o.loginWaiting)
+        o.sync()
+        val oid = o.store.get("device_id")!!
+        // Шахрай тисне «Ні, це не я» на вході власника — власник лишається в акаунті.
+        try { s.answerLogin(false, oid) } catch (e: ApiException) { }
+        o.sync()
+        assertTrue(o.devices().getJSONArray("devices").let { d -> (0 until d.length()).any { d.getJSONObject(it).getString("device_id") == oid && d.getJSONObject(it).getString("role") == "active" } })
+        assertFailsWith<ApiException> { s.sync() }   // старий телефон шахрая більше нічого не отримує
+        // Забутий пароль через Google: Google, потім «Так, це я» на телефоні власника, новий пароль.
+        val r = phone()
+        r.resetStart(handle, "Після забутого")
+        assertFailsWith<ApiException> { r.loginGoogle(testTicket(r, "чужий-google")) }
+        val g = r.loginGoogle(testTicket(r, sub))
+        assertFalse(g.getBoolean("confirmed"))
+        val pend = o.devices().getJSONObject("pending")
+        assertEquals(r.store.get("device_id"), pend.getString("device_id"))
+        o.answerLogin(true, pend.getString("device_id"))
+        assertEquals("active", r.loginStatus().getString("role"))
+        r.setMasterPassword("зовсім новий пароль", "")
+        r.sync()
+    }
+
+    /** Зб. 10, пункт 11: код із пошти — 5 спроб, потім код не діє; ліміт листів. */
+    @Test fun emailCodeLimits() {
+        val a = phone("Поштар")
+        a.setMasterPassword("пароль поштаря 1", "")
+        a.emailStart("p@example.invalid", "пароль поштаря 1")
+        val code = a.testCode()
+        repeat(5) { assertFailsWith<ApiException> { a.emailVerify(if (code == "111111") "222222" else "111111") } }
+        assertFailsWith<ApiException> { a.emailVerify(code) }   // після 5 помилок навіть правильний не діє
+        // Не більше 5 листів на годину: 1 уже був, ще 4 можна, шостий — ні.
+        repeat(4) { a.emailStart("p@example.invalid", "пароль поштаря 1") }
+        assertFailsWith<ApiException> { a.emailStart("p@example.invalid", "пароль поштаря 1") }
+    }
+
     /** Зб. 10, пункт 8: двофакторний вхід через пошту, очікування нового телефона, «Так, це я», «Забув пароль». */
     @Test fun twoFactorLogin() {
         val a = phone("Аня"); val f = phone("Друг"); friends(a, f)
