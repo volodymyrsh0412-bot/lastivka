@@ -142,7 +142,7 @@ open class Ui(val ctx: Context, val p: Palette) {
         typeface = android.graphics.Typeface.DEFAULT // підказка звичайним шрифтом, а не моноширинним
     }
 
-    fun check(text: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox = CheckBox(ctx).apply {
+    fun check(text: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox = StateCheck(ctx).apply {
         this.text = text; isChecked = checked; setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f); setTextColor(p.text)
         minHeight = dp(52); buttonTintList = ColorStateList.valueOf(p.blue)
         setOnCheckedChangeListener { _, c -> onChange(c) }
@@ -258,6 +258,17 @@ class EmbroideryDrawable(private val p: Palette, private val density: Float) : D
 }
 
 /** Дія з повідомленням у меню дій екранного диктора (custom accessibility action). */
+/** Прапорець каже «увімкнено» чи «вимкнено» мовою програми. Без цього слово бере телефон, і бувало англійське «checked». */
+class StateCheck(c: Context) : CheckBox(c) {
+    override fun setChecked(v: Boolean) { super.setChecked(v); stateDescriptionCompat(context.getString(if (v) R.string.state_on else R.string.state_off)) }
+    init { isChecked = false }
+}
+/** Один варіант зі списку: «вибрано» або «не вибрано». */
+class StateRadio(c: Context) : android.widget.RadioButton(c) {
+    override fun setChecked(v: Boolean) { super.setChecked(v); stateDescriptionCompat(context.getString(if (v) R.string.selected else R.string.not_selected)) }
+    init { isChecked = false }
+}
+
 fun View.accessibilityActions(actions: List<Pair<String, () -> Unit>>) {
     val ids = actions.indices.map { 0x7f0a0000 + it }
     accessibilityDelegate = object : View.AccessibilityDelegate() {

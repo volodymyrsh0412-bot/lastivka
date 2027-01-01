@@ -386,7 +386,7 @@ class LookActivity : BaseActivity() {
         body.removeAllViews()
         if (mode == "notif") {
             val g = RadioGroup(this)
-            for (t in listOf("direct", "group", "channel")) g.addView(RadioButton(this).apply {
+            for (t in listOf("direct", "group", "channel")) g.addView(StateRadio(this).apply {
                 text = SoundTypes.label(this@LookActivity, t); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId()
                 isChecked = t == type
                 setOnClickListener { type = t; build() }
@@ -398,9 +398,8 @@ class LookActivity : BaseActivity() {
         var focusView: View? = null
         for ((i, part) in o.parts.withIndex()) {
             val row = ui.horizontal().apply { minimumHeight = ui.dp(52) }
-            val cb = CheckBox(this).apply {
+            val cb = StateCheck(this).apply {
                 text = partLabel(part.first); textSize = 17f; setTextColor(p.text); isChecked = part.second; minHeight = ui.dp(52)
-                stateDescriptionCompat(getString(R.string.part_position, "", "", i + 1, o.parts.size).trim(',', ' '))
                 setOnCheckedChangeListener { _, v -> m.setSetting(orderKey, order().toggle(part.first, v).encode()) }
                 accessibilityActions(listOfNotNull(
                     if (i > 0) getString(R.string.move_up) to { move(part.first, -1) } else null,

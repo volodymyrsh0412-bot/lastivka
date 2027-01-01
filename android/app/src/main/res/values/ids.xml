@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="call_cell_color" type="id"/>
+    <item name="msg_row" type="id"/>
+    <item name="msg_play" type="id"/>
 </resources>

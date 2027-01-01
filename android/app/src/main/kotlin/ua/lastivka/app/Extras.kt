@@ -23,7 +23,7 @@ object Extras {
     fun newPoll(a: BaseActivity, chatId: String) {
         val q = EditText(a).apply { hint = a.getString(R.string.poll_question); contentDescription = hint }
         val o = EditText(a).apply { hint = a.getString(R.string.poll_options); contentDescription = hint; minLines = 3; setSingleLine(false) }
-        val multi = CheckBox(a).apply { text = a.getString(R.string.poll_multi); textSize = 17f }
+        val multi = StateCheck(a).apply { text = a.getString(R.string.poll_multi); textSize = 17f }
         val box = a.ui.vertical(20).apply { addView(q); addView(o); addView(multi) }
         android.app.AlertDialog.Builder(a).setTitle(R.string.poll_title).setView(box)
             .setPositiveButton(R.string.send) { _, _ ->

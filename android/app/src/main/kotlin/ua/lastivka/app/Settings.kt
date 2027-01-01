@@ -123,7 +123,7 @@ class SettingsActivity : BaseActivity() {
         val g = RadioGroup(this)
         val current = if (server) m.serverSettings().optString(key, def) else m.setting(key, def)
         for ((value, label) in options) {
-            g.addView(RadioButton(this).apply {
+            g.addView(StateRadio(this).apply {
                 text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId()
                 isChecked = value == current
                 setOnClickListener {
@@ -193,13 +193,6 @@ class SettingsActivity : BaseActivity() {
         }
         // Рядок лише для читання: не кнопка (нічого не відкриває), тому не натискається.
         body.addView(ui.row(getString(R.string.push_how), getString(how)) {}.apply { isClickable = false; background = null })
-        if (Push.working(this)) {
-            // Чи доходить сигнал від Google до цього телефона: час від сервера і час на телефоні.
-            val row = ui.text(getString(R.string.sig_title) + ". " + Push.lastSignal(this, m.serverSettings()), 15, p.text2)
-            body.addView(row)
-            app.bg { m.updateProfile(JSONObject()); app.main.post { if (!isFinishing) row.text = getString(R.string.sig_title) + ". " + Push.lastSignal(this, m.serverSettings()) } }
-        }
-        Calls.soundReport(this).let { if (it.isNotEmpty()) body.addView(ui.text(it, 15, p.text2)) }
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
         // Зб. 11, пункт 2: на Samsung — кроки про «сплячі програми».
         if (Diagnostics.isSamsung()) body.addView(ui.row(getString(R.string.samsung_title), getString(R.string.samsung_row_sub)) { Diagnostics.samsungSteps(this) })
@@ -359,11 +352,11 @@ class SettingsActivity : BaseActivity() {
 
     // 9. Мова
     private fun language() {
-        // Зб. 11, пункт 6: українська, English або як у телефоні.
+        // Зб. 11, пункт 6: українська, російська, English або як у телефоні.
         val now = Lang.code(this)
-        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.EN to R.string.lang_en, Lang.SYSTEM to R.string.lang_system)
+        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.RU to R.string.lang_ru, Lang.EN to R.string.lang_en, Lang.SYSTEM to R.string.lang_system)
         body.addView(RadioGroup(this).apply {
-            for ((c, label) in opts) addView(RadioButton(context).apply {
+            for ((c, label) in opts) addView(StateRadio(context).apply {
                 text = getString(label); isChecked = c == now; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48)
                 setOnClickListener { if (c != Lang.code(this@SettingsActivity)) { Lang.set(this@SettingsActivity, c); toast(getString(R.string.lang_changed)); recreate() } }
             })
@@ -416,7 +409,7 @@ class LockSettingsActivity : BaseActivity() {
         body.addView(ui.text(getString(R.string.lock_when), 18))
         val g = RadioGroup(this)
         for ((v, label) in listOf("0" to R.string.lock_now, "1" to R.string.lock_1min, "5" to R.string.lock_5min, "60" to R.string.lock_1h)) {
-            g.addView(RadioButton(this).apply { text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId(); isChecked = m.setting("lock_delay", "0") == v; setOnClickListener { m.setSetting("lock_delay", v) } })
+            g.addView(StateRadio(this).apply { text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId(); isChecked = m.setting("lock_delay", "0") == v; setOnClickListener { m.setSetting("lock_delay", v) } })
         }
         body.addView(g)
         body.addView(ui.check(getString(R.string.lock_show_name), m.settingBool("lock_show_name", false)) { m.setSetting("lock_show_name", it) })

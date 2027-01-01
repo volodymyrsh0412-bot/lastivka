@@ -53,7 +53,7 @@ object Links {
         if (!lookalike && !stranger) { open(a, u); return }
         val reason = if (lookalike) a.getString(R.string.link_lookalike) else a.getString(R.string.link_stranger)
         android.app.AlertDialog.Builder(a).setTitle(R.string.link_warn_title)
-            .setMessage(reason + "\n\n" + a.getString(R.string.link_real_address, spelled(host.ifEmpty { u })))
+            .setMessage(reason + "\n\n" + a.getString(R.string.link_real_address, spelled(a, host.ifEmpty { u })))
             .setPositiveButton(R.string.link_open_anyway) { _, _ -> open(a, u) }
             .setNegativeButton(R.string.cancel, null).show()
     }
@@ -82,13 +82,13 @@ object Links {
     fun readFull(a: BaseActivity, text: String) {
         val list = find(text)
         if (list.isEmpty()) return
-        a.info(a.getString(R.string.read_full_address), list.joinToString("\n\n") { spelled(it) })
+        a.info(a.getString(R.string.read_full_address), list.joinToString("\n\n") { spelled(a, it) })
     }
 
     /** Повна адреса з назвами знаків, щоб диктор прочитав кожну крапку й похилу риску. */
-    private fun spelled(u: String): String = u + "\n" + u.map {
-        when (it) { '.' -> " крапка "; '/' -> " похила риска "; ':' -> " двокрапка "; '-' -> " дефіс "; '_' -> " підкреслення "; '?' -> " знак питання "; '=' -> " дорівнює "; '&' -> " і "; '#' -> " решітка "; else -> it.toString() }
-    }.joinToString("").replace(Regex(" +"), " ").trim()
+    private fun spelled(a: BaseActivity, u: String): String { val w = a.getString(R.string.sign_names).split("|"); return u + "\n" + u.map {
+        val n = "./:-_?=&#".indexOf(it); if (n >= 0 && n < w.size) " " + w[n] + " " else it.toString()
+    }.joinToString("").replace(Regex(" +"), " ").trim() }
 
     fun open(a: BaseActivity, u: String) {
         if (isInvite(u)) {

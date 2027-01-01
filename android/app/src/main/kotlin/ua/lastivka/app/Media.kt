@@ -44,6 +44,9 @@ object VoicePlayer : SensorEventListener {
         private set
     var current: Item? = null
         private set
+    /** 11.5: що показує плеєр угорі. Лишається й після кінця запису, доки людина сама не закриє (close). */
+    var shown: Item? = null
+        private set
     private var queue: List<Item> = emptyList()
     private var onDone: (() -> Unit)? = null
     private var sensorOn = false
@@ -54,8 +57,6 @@ object VoicePlayer : SensorEventListener {
     private var forcedEarpiece = false
     private val main = Handler(Looper.getMainLooper())
     private val listeners = ArrayList<() -> Unit>()
-    /** Коли грати нічого, а запис скінчився сам: куди повернути фокус (чат, повідомлення). */
-    var onFinished: ((String, String) -> Unit)? = null
     var lastError: String? = null
 
     val playing: Boolean get() = player?.isPlaying == true
@@ -118,6 +119,7 @@ object VoicePlayer : SensorEventListener {
         requestFocus(ctx)
         mp.start()
         player = mp; currentId = item.msgId; current = item; onDone = done; lastFile = f
+        if (item.msgId != "preview") shown = item
         if (voice && (forceEarpiece || m.settingBool("voice_earpiece", true))) startSensor(ctx)
         if (item.msgId != "preview") PlayerService.update(ctx)
         changed()
@@ -134,7 +136,7 @@ object VoicePlayer : SensorEventListener {
         stop(keepService = autoplay)
         done?.invoke()
         if (autoplay) startItem(ctx, next!!)
-        else { stopService(); onFinished?.invoke(item.chatId, item.msgId) }
+        else stopService()
     }
 
     /** Почати чергу з повідомлення msg: у черзі голосові й аудіо цього чату по порядку. */
@@ -161,8 +163,10 @@ object VoicePlayer : SensorEventListener {
 
     private fun startItem(ctx: Context, item: Item, forceEarpiece: Boolean = false) {
         val app = ctx.app
-        val msg = app.messenger.store.message(item.chatId, item.msgId) ?: return
-        current = item; currentId = item.msgId; changed()
+        val msg = app.messenger.store.message(item.chatId, item.msgId)
+        if (msg == null || msg.deleted) { if (shown?.msgId == item.msgId) shown = null; changed(); return }
+        ctxRef = ctx.applicationContext
+        current = item; currentId = item.msgId; shown = item; changed()
         app.pool.execute {
             val f = try { app.messenger.downloadMedia(msg) } catch (e: Exception) { null }
             main.post {
@@ -174,14 +178,15 @@ object VoicePlayer : SensorEventListener {
         }
     }
 
-    fun next(ctx: Context) { val i = queue.indexOfFirst { it.msgId == currentId }; if (i >= 0 && i + 1 < queue.size) startItem(ctx, queue[i + 1]) }
+    private fun at(): Int { val id = (if (currentId == "preview") null else currentId) ?: shown?.msgId; return queue.indexOfFirst { it.msgId == id } }
+    fun next(ctx: Context) { val i = at(); if (i >= 0 && i + 1 < queue.size) startItem(ctx, queue[i + 1]) }
     fun prev(ctx: Context) {
         // Як у плеєрах: якщо вже грає понад 3 секунди — на початок, інакше попереднє.
         if (position > 3000) { seekTo(0); return }
-        val i = queue.indexOfFirst { it.msgId == currentId }; if (i > 0) startItem(ctx, queue[i - 1]) else seekTo(0)
+        val i = at(); if (i > 0) startItem(ctx, queue[i - 1]) else if (player != null) seekTo(0) else shown?.let { startItem(ctx, it) }
     }
-    fun hasNext() = queue.indexOfFirst { it.msgId == currentId }.let { it >= 0 && it + 1 < queue.size }
-    fun hasPrev() = queue.indexOfFirst { it.msgId == currentId } > 0
+    fun hasNext() = at().let { it >= 0 && it + 1 < queue.size }
+    fun hasPrev() = at() > 0
 
     fun seekBy(ms: Int) { val p = player ?: return; seekTo((p.currentPosition + ms).coerceIn(0, maxOf(0, p.duration - 200))) }
     fun seekTo(ms: Int) { try { player?.seekTo(ms) } catch (e: Exception) { }; changed() }
@@ -200,14 +205,22 @@ object VoicePlayer : SensorEventListener {
     }
 
     /** «Закрити»: зупинити і сховати смужку плеєра. */
-    fun close() { queue = emptyList(); stop() }
+    fun close() { queue = emptyList(); shown = null; stop() }
+
+    /** «Тільки звук» відео: грає як аудіо, з назвою і в плеєрі. */
+    fun playSoundOf(ctx: Context, msg: Message, f: File, pos: Int) { playFile(ctx, Item(msg.chatId, msg.msgId, msg.media?.name?.ifEmpty { null } ?: ctx.app.messenger.previewText(msg), true), f, {}, seekTo = pos) }
 
     // Зб. 10, 12А: коли нічого не грає, службу не чіпаємо (інакше Android кладе програму).
     fun pause() { val p = player ?: return; if (p.isPlaying) { p.pause(); ctxRef?.let { c -> savePosition(c, currentId ?: "", p.currentPosition, p.duration) } }; if (current != null) ctxRef?.let { PlayerService.update(it) }; changed() }
     fun resume() { val p = player ?: return; if (!p.isPlaying) { ctxRef?.let { c -> requestFocus(c) }; p.start() }; if (current != null) ctxRef?.let { PlayerService.update(it) }; changed() }
 
     fun pauseOrResume(): Boolean {
-        val p = player ?: return false
+        val p = player
+        if (p == null || currentId == "preview") {
+            // Запис уже дограв або плеєр зупинили: грає знову те, що в плеєрі.
+            val s = shown ?: return false; val c = ctxRef ?: return false
+            startItem(c, s); return true
+        }
         if (p.isPlaying) pause() else resume()
         return p.isPlaying
     }

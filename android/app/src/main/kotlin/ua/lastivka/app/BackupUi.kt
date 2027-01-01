@@ -86,7 +86,7 @@ class BackupActivity : BaseActivity() {
     private fun radio(title: Int, key: String, def: String, options: List<Pair<String, Int>>) {
         body.addView(ui.text(getString(title), 18))
         val g = RadioGroup(this)
-        for ((v, label) in options) g.addView(RadioButton(this).apply { text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId(); isChecked = m.setting(key, def) == v; setOnClickListener { m.setSetting(key, v) } })
+        for ((v, label) in options) g.addView(StateRadio(this).apply { text = getString(label); textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48); id = View.generateViewId(); isChecked = m.setting(key, def) == v; setOnClickListener { m.setSetting(key, v) } })
         body.addView(g)
     }
 

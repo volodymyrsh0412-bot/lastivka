@@ -119,10 +119,10 @@ class LastivkaApp : Application() {
         for (l in accountListeners.toList()) try { l() } catch (e: Exception) { }
     }
 
-    /** «Додати акаунт»: новий порожній номер; далі звичайне створення або вхід. Не більше п'яти. */
+    /** «Додати акаунт»: новий порожній номер; далі звичайне створення або вхід. Не більше трьох. */
     fun addAccountSlot(): Int? {
         val list = slots.filter { slotReady(it) || it == current }
-        if (list.size >= 5) return null
+        if (list.size >= Accounts.MAX) return null
         val n = (0..9).first { it !in slots }
         accountPrefs.edit().putString("slots", (list + n).joinToString(",")).putInt("current", n).apply()
         return n

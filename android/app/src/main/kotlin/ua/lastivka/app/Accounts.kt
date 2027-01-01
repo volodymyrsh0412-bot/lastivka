@@ -5,10 +5,12 @@ import android.os.Bundle
 import android.widget.LinearLayout
 
 /**
- * Зб. 10, пункт 10: кілька акаунтів на одному телефоні, до п'яти. Кожен — окремі база, ключі, пароль, друзі,
+ * Зб. 10, пункт 10: кілька акаунтів на одному телефоні, до трьох. Кожен — окремі база, ключі, пароль, друзі,
  * копія і двофакторний вхід. Замок на вхід у програму спільний. Інші люди не бачать, що акаунти належать одній людині.
  */
 object Accounts {
+    /** 11.5 (рішення власника): три безкоштовні акаунти. У кого вже більше — лишаються, нові не додаються. */
+    const val MAX = 3
     /** «Володимир, вибрано, 3 нових» — так рядок читає диктор. */
     fun label(a: BaseActivity, slot: Int): String {
         val app = a.app
@@ -24,7 +26,7 @@ object Accounts {
         val app = a.app
         val ready = app.readyMessengers().map { it.first }
         val items = ready.map { label(a, it) }.toMutableList()
-        val canAdd = ready.size < 5
+        val canAdd = ready.size < MAX
         if (canAdd) items.add(a.getString(R.string.account_add))
         a.choose(a.getString(R.string.accounts_title), items) { i ->
             if (i < ready.size) switchTo(a, ready[i]) else add(a)
@@ -59,7 +61,7 @@ class AccountsActivity : BaseActivity() {
             if (list.size > 1) body.addView(ui.check(getString(R.string.account_notifications, app.accountName(slot)), mm.settingBool("notif_account_on", true)) { v -> mm.setSetting("notif_account_on", v) })
         }
         body.addView(ui.space(12))
-        if (list.size < 5) body.addView(ui.button(getString(R.string.account_add)) { Accounts.add(this) })
+        if (list.size < Accounts.MAX) body.addView(ui.button(getString(R.string.account_add)) { Accounts.add(this) })
         body.addView(ui.space(8))
         body.addView(ui.button(getString(R.string.account_logout), danger = true) {
             confirm(getString(R.string.account_logout), getString(R.string.account_logout_q, app.accountName(app.current)), getString(R.string.account_logout)) {
