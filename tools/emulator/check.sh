@@ -482,6 +482,28 @@ s_call_bg() {
   ok
 }
 
+# Зб. 11, пункт 2: виклик на заблокованому телефоні, який «довго лежав» (режим глибокого сну Android — Doze).
+# Ластівці дозволено працювати у фоні без обмежень (як після кнопки з першого запуску). Справжні 30 хвилин не чекаємо:
+# Android сам уміє одразу перевести телефон у глибокий сон (force-idle).
+s_call_doze() {
+  home
+  adb shell dumpsys deviceidle whitelist +ua.lastivka.app >/dev/null 2>&1
+  adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell input keyevent KEYCODE_SLEEP; sleep 3
+  adb shell dumpsys deviceidle force-idle >/dev/null 2>&1
+  note "стан сну: $(adb shell dumpsys deviceidle get deep 2>/dev/null | tr -d '\r')"
+  sleep 20
+  echo go > "$PEER/callme-doze.go"; waitpeer callme-doze.ok 60
+  waitfor "Вхідний дзвінок" 45 || { adb shell dumpsys deviceidle unforce >/dev/null 2>&1; die "У глибокому сні вхідний дзвінок не з'явився."; }
+  adb shell dumpsys power 2>/dev/null | grep -q "mWakefulness=Awake" && note "екран увімкнувся" || note "екран, схоже, не увімкнувся"
+  shot dzvinok-hlybokyi-son
+  $UI has "Прийняти" || die "Немає «Прийняти» на заблокованому екрані."
+  tap "Відхилити"
+  waitpeer hangup-doze.ok 60
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1
+  note "не перевірено тут: чи чути мелодію і ім'я (на віртуальному телефоні звуку не чути); справжні 30 хвилин не чекали"
+  ok
+}
+
 s_call_ui() {
   open_petro
   # Вихідний: поки другий телефон не відповідає, на екрані є «Вимкнути мікрофон».
@@ -654,6 +676,7 @@ run "Мелодія для виду сповіщень видна після п�
 run "Оновлення: стара версія ставить нову, листування лишається" s_update s_saved
 run "Стан сповіщень, «Завжди на зв’язку», батарея, пробне сповіщення зі звуком" s_always s_register
 run "Вхідний дзвінок у фоні з вимкненим екраном" s_call_bg s_always
+run "Вхідний дзвінок у глибокому сні телефона" s_call_doze s_always
 run "Кнопки дзвінка після «Вимкнути мікрофон» і скасування під час підготовки" s_call_ui s_receive
 run "Дзвінок: гудки, звук після кінця, сповіщення і смужка" s_call_sound s_calls
 run "Голосове до кінця і дзвінок, дзвінок і одразу «Завершити», голосове на 1 секунду (без падіння)" s_fg_services s_receive

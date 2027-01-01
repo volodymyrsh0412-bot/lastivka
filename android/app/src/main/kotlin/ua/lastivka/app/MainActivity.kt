@@ -71,7 +71,7 @@ class MainActivity : BaseActivity() {
      * Тому один раз після входу питаємо. «Так» вмикає «Завжди на зв'язку», «Пізніше» — нічого не змінює.
      */
     private fun askInstantOnce() {
-        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) { offerTfaOnce(this); return }
+        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) { Diagnostics.callReadinessOnce(this) { offerTfaOnce(this) }; return }
         m.setSetting("instant_asked", true)
         android.app.AlertDialog.Builder(this).setTitle(R.string.instant_title).setMessage(R.string.instant_text)
             .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this); Diagnostics.askBattery(this) }

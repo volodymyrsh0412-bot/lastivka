@@ -182,6 +182,8 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
         body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
+        // Зб. 11, пункт 2: на Samsung — кроки про «сплячі програми».
+        if (Diagnostics.isSamsung()) body.addView(ui.row(getString(R.string.samsung_title), getString(R.string.samsung_row_sub)) { Diagnostics.samsungSteps(this) })
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             val full = Diagnostics.fullScreenAllowed(this)
             body.addView(ui.row(getString(R.string.diag_fullscreen), getString(if (full) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openFullScreenSettings(this) })
