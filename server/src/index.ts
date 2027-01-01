@@ -500,6 +500,13 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (path === "/v1/inbox" && m === "GET") return json({ messages: await box.inbox(Number(url.searchParams.get("limit") ?? 100)) });
+  // 7.4: один запит замість двох — підтвердити отримане минулого разу і забрати нове.
+  if (path === "/v1/inbox" && m === "POST") {
+    const b = await body(req);
+    const seqs = (Array.isArray(b.ack) ? b.ack : []).map(Number).filter((x: number) => Number.isFinite(x));
+    if (seqs.length) await box.ack(seqs);
+    return json({ messages: await box.inbox(Number(b.limit ?? 100)), acked: seqs.length });
+  }
 
   if (path === "/v1/ack" && m === "POST") {
     const b = await body(req);

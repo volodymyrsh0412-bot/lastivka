@@ -1153,21 +1153,39 @@ class Messenger(
         if (!isRegistered || replaced) return 0
         var total = 0
         synchronized(lock) {
+            // 7.4: між сторінками підтвердження отриманого йде разом із запитом наступної сторінки (один запит замість двох).
+            // Уже оброблене, але ще не підтверджене (зв'язок обірвався), лежить у pending_ack: удруге не обробляємо.
+            val pending = store.get("pending_ack")?.let { JSONArray(it) } ?: JSONArray()
+            val done = HashSet<Long>().apply { for (i in 0 until pending.length()) add(pending.getLong(i)) }
+            var ack = pending
             while (true) {
-                val list = try { api.get("/v1/inbox?limit=100").getJSONArray("messages") } catch (e: ApiException) {
+                val list = try {
+                    if (combinedInbox) try { api.post("/v1/inbox", JSONObject().put("ack", ack).put("limit", 100)).getJSONArray("messages") }
+                        catch (e: ApiException) { if (e.status == 404 || e.status == 405) { combinedInbox = false; if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") } else throw e }
+                    else { if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") }
+                } catch (e: ApiException) {
                     if (e.code == "device_replaced") { replaced = true; emit(Event.DeviceReplaced) }
                     throw e
                 }
+                done.clear(); store.put("pending_ack", null)
                 if (list.length() == 0) break
                 val seqs = JSONArray()
                 for (i in 0 until list.length()) {
                     val raw = list.getJSONObject(i)
-                    try { processIncoming(raw) } catch (e: Exception) { /* збережено як «не вдалося розшифрувати» */ }
-                    seqs.put(raw.getLong("seq"))
+                    val seq = raw.getLong("seq")
+                    if (seq !in done) try { processIncoming(raw) } catch (e: Exception) { /* збережено як «не вдалося розшифрувати» */ }
+                    seqs.put(seq); done.add(seq)
                 }
-                api.post("/v1/ack", JSONObject().put("seqs", seqs))
+                store.put("pending_ack", seqs.toString())
+                ack = seqs
                 total += list.length()
                 if (list.length() < 100) break
+            }
+            // Останню сторінку підтверджуємо одразу: якщо чекати до наступного разу, після переїзду на новий телефон
+            // сервер віддав би ці повідомлення ще раз. Так підтвердження йде разом із запитом лише між сторінками.
+            if (ack.length() > 0 && store.get("pending_ack") != null) {
+                api.post("/v1/ack", JSONObject().put("seqs", ack))
+                store.put("pending_ack", null)
             }
             sendPendingReceipts()
         }
@@ -1178,11 +1196,15 @@ class Messenger(
         return total
     }
 
+    /** Чат, відкритий зараз на екрані: там повідомлення одразу прочитане, тож окремого «доставлено» не треба (7.4). */
+    @Volatile var openChatId: String? = null
+    @Volatile private var combinedInbox = true
+
     private fun sendPendingReceipts() {
         if (pendingReceipts.isEmpty()) return
         val copy = HashMap(pendingReceipts)
         pendingReceipts.clear()
-        for ((peer, ids) in copy) sendControl(peer, basePayload("receipt", newMsgId(), System.currentTimeMillis()).put("ids", ids).put("s", "delivered"))
+        for ((peer, ids) in copy) if (peer != openChatId) sendControl(peer, basePayload("receipt", newMsgId(), System.currentTimeMillis()).put("ids", ids).put("s", "delivered"))
     }
 
     private fun processIncoming(raw: JSONObject) {

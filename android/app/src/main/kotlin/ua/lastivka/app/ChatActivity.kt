@@ -148,6 +148,7 @@ class ChatActivity : BaseActivity() {
         VoicePlayer.onFinished = { c, id -> if (c == chatId) focusMessage(id) }
         refreshPlayerBar()
         app.openChat = chatId
+        m.openChatId = chatId
         app.notifier.cancelChat(chatId)
         m.setComposeContext(chatId, currentTopic, commentsOf)
         commentsOf?.let { c -> bg { m.markCommentsRead(chatId, c) } }
@@ -194,6 +195,7 @@ class ChatActivity : BaseActivity() {
         VoicePlayer.removeListener(playerListener)
         VoicePlayer.onFinished = null
         app.openChat = null
+        m.openChatId = null
         m.removeListener(listener)
         m.setDraft(chatId, input.text.toString())
         if (recorder.recording) { recorder.cancel(); endRecordSession() }
@@ -1030,6 +1032,13 @@ class ChatActivity : BaseActivity() {
             val reactKey = if (msg.commentOf.isNotEmpty()) "c_react" else "m_react"
             if (BuildInfo.LEVEL >= 2 && (gg == null || gg.isAdmin(m.userId) || gg.perm(reactKey))) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
+            // 7.3: голосове в текст на самому телефоні; де телефон не вміє — пункту немає.
+            if (msg.kind == MsgKind.VOICE && Transcribe.available(this)) a.add(getString(R.string.voice_to_text) to {
+                say(getString(R.string.voice_to_text_wait))
+                task({ m.downloadMedia(msg) }, { f ->
+                    Transcribe.run(this, f, { t -> info(getString(R.string.voice_to_text), t) }, { info(getString(R.string.voice_to_text), getString(R.string.voice_to_text_failed)) })
+                })
+            })
         }
         a.add(getString(R.string.delete_for_me) to { confirm(getString(R.string.delete_for_me), getString(R.string.delete_q), getString(R.string.delete)) { bg { m.deleteForMe(msg) } } })
         if (msg.outgoing && !msg.deleted) a.add(getString(R.string.delete_for_both) to { confirm(getString(R.string.delete_for_both), getString(R.string.delete_both_q), getString(R.string.delete)) { bg { m.deleteForBoth(msg) } } })

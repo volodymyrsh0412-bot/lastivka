@@ -51,6 +51,20 @@ abstract class BaseActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
+    /** Назва рядка, з якого людина пішла на інший екран: після повернення фокус диктора стає на нього ж. */
+    var lastTapKey: String? = null
+
+    override fun onPostResume() {
+        super.onPostResume()
+        val key = lastTapKey ?: return
+        lastTapKey = null
+        window.decorView.postDelayed({
+            val v = window.decorView.findViewWithTag<View>("row:$key") ?: return@postDelayed
+            v.requestFocus()
+            v.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }, 350)
+    }
+
     override fun onResume() {
         super.onResume()
         if (lockable && app.lock.locked) startActivity(Intent(this, LockActivity::class.java))

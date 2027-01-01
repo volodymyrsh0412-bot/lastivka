@@ -30,6 +30,12 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="voice_to_text">Перетворити на текст</string>
+    <string name="voice_to_text_wait">Розпізнаю голосове на телефоні</string>
+    <string name="voice_to_text_failed">Не вдалося розпізнати це голосове на телефоні.</string>
+    <string name="browser_pick">Браузер для посилань</string>
+    <string name="browser_default">як вирішить телефон</string>
+    <string name="open_in_app">Відкривати в програмі, якщо вона є (наприклад, YouTube)</string>
     <string name="ban_hour">На годину</string>
     <string name="ban_day">На добу</string>
     <string name="ban_week">На тиждень</string>

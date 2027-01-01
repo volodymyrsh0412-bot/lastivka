@@ -211,10 +211,13 @@ class Notifier(private val ctx: Context) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat, msg), chat)
         val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
-            .setShowWhen(!showsTime) // якщо час уже в тексті, Android його не показує вдруге
-            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
+            // 7.5: час — лише так, як людина вибрала у «Вигляді сповіщення» (у тексті); свого Android не додає.
+            .setShowWhen(false)
+            .setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
             .setColor(0xFF1A4FA0.toInt()).setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setNumber(chat.unread)
+        // 7.5: довгий текст розгортається; короткий — без розгорнутого вигляду, щоб диктор не читав його двічі.
+        if (text.length > 80) nb.setStyle(Notification.BigTextStyle().bigText(text))
         // Відповідь прямо зі сповіщення, зі швидкими відповідями (Б10). Коли телефон заблоковано Ластівкою — ні.
         if (!locked && chat.id != ua.lastivka.core.model.ChatKind.SAVED_ID) {
             val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY).setLabel(ctx.getString(R.string.reply_in_notif))

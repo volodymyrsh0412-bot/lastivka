@@ -28,6 +28,7 @@ import java.util.Locale
 /** Головний екран: вкладки зверху — Чати, Дзвінки, Друзі, Налаштування. */
 class MainActivity : BaseActivity() {
     private var tab = 0
+    private var started = false
     private lateinit var content: FrameLayout
     private val tabButtons = ArrayList<LinearLayout>()
     private lateinit var status: TextView
@@ -99,6 +100,9 @@ class MainActivity : BaseActivity() {
         super.onStart()
         m.addListener(listener)
         refresh()
+        // Повернулися з налаштувань або дзвінка: вкладка одразу показує нові значення (ім'я, журнал дзвінків).
+        if (started && (tab == 3 || tab == 1)) showTab(tab)
+        started = true
         bg { m.refreshContacts(); m.refreshMe() }
     }
 

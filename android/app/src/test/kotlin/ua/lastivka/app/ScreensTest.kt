@@ -204,6 +204,20 @@ class ScreensTest {
         return null
     }
 
+    /** Виправлення: вибрана мелодія одразу видна в списку видів після повернення назад (onResume). */
+    @Test fun soundNameShownAfterReturn() {
+        demoData(false)
+        val c = Robolectric.buildActivity(SoundsActivity::class.java, Intent().setClass(app(), SoundsActivity::class.java)).setup()
+        idle()
+        fun rowText(): String = (c.get().window.decorView.findViewWithTag<View>("row:" + SoundTypes.label(app(), "direct"))?.contentDescription ?: "").toString()
+        assertTrue("спершу стандартний: ${rowText()}", rowText().contains("Стандартний"))
+        // Людина пішла на екран виду, вибрала «Без звуку» і повернулася.
+        c.pause()
+        ChannelBook(app()).setTypeSound("direct", "none")
+        c.resume(); c.postResume(); idle()
+        assertTrue("після повернення: ${rowText()}", rowText().contains("Без звуку"))
+    }
+
     @Test fun firstScreensLight() {
         shot(open(WelcomeActivity::class.java), "svitla-01-pryvitannia")
         shot(open(NameActivity::class.java), "svitla-01b-imia")

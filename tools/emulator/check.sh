@@ -234,6 +234,25 @@ s_calls() {
   ok
 }
 
+# Виправлення: вибрана мелодія одразу видна в списку видів, і після перезапуску програми теж.
+s_ringtone() {
+  home
+  tap "вкладка 4 з 4"; tap "Звук, вібрація"; tap "Мелодії"
+  tap "Особисті"
+  tap "Вибрати зі звуків телефона"
+  local NAME; NAME=$($UI ringtone) || die "Не відкрилося вікно вибору мелодії."
+  [ -n "$NAME" ] || die "Не вдалося вибрати мелодію."
+  note "вибрано мелодію: $NAME"
+  sleep 2; back
+  waitfor "$NAME" 10; shot melodiia-v-spysku
+  adb shell am force-stop ua.lastivka.app; sleep 2
+  home
+  tap "вкладка 4 з 4"; tap "Звук, вібрація"; tap "Мелодії"
+  waitfor "$NAME" 10 || die "Після перезапуску в списку немає мелодії «$NAME»."
+  shot melodiia-pislia-perezapusku
+  ok
+}
+
 # 11.7 Оновлення: стара версія сама оновлюється до нової (той самий ключ), листування лишається.
 s_update() {
   local NEW="$OUT/lastivka-perevirka-nova.apk" D="$OUT/onovlennia"
@@ -314,5 +333,6 @@ run "Записати і надіслати голосове" s_voice s_receive
 run "Повідомлення, коли програма закрита" s_closed s_invite
 run "Група" s_group s_invite
 run "Дзвінки" s_calls s_receive
+run "Мелодія для виду сповіщень видна після повернення і перезапуску" s_ringtone s_register
 run "Оновлення: стара версія ставить нову, листування лишається" s_update s_saved
 finish

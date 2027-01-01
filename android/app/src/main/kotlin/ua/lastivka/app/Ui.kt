@@ -186,7 +186,9 @@ open class Ui(val ctx: Context, val p: Palette) {
         addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         contentDescription = if (subtitle.isEmpty()) title else "$title, $subtitle"
         isFocusable = true; isClickable = true
-        setOnClickListener { onClick() }
+        // Після повернення з іншого екрана фокус диктора повертається на цей самий рядок (BaseActivity.onPostResume).
+        tag = "row:$title"
+        setOnClickListener { (ctx as? BaseActivity)?.lastTapKey = title; onClick() }
     }
 
     fun divider(): View = View(ctx).apply { setBackgroundColor(p.divider); layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)) }

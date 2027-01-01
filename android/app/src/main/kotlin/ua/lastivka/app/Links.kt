@@ -63,9 +63,29 @@ object Links {
         }
         when (a.m.setting("link_open", "system")) {
             "browser" -> browser(a, u)
-            "ask" -> a.choose(a.getString(R.string.link_how, pretty(u)), listOf(a.getString(R.string.link_in_app), a.getString(R.string.link_in_browser))) { if (it == 0) system(a, u) else browser(a, u) }
-            else -> system(a, u)
+            "ask" -> a.choose(a.getString(R.string.link_how, pretty(u)), listOf(a.getString(R.string.link_in_app), a.getString(R.string.link_in_browser))) { if (it == 0) inApp(a, u) else browser(a, u) }
+            else -> inApp(a, u)
         }
+    }
+
+    /** Встановлені браузери (7.1): програми, що відкривають будь-яку адресу в інтернеті. */
+    fun browsers(ctx: android.content.Context): List<Pair<String, String>> {
+        val pm = ctx.packageManager
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)
+        @Suppress("DEPRECATION")
+        return pm.queryIntentActivities(probe, android.content.pm.PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+    }
+
+    /** «Відкривати в програмі, якщо вона є» (7.1): посилання YouTube — у YouTube тощо; інакше — у вибраному браузері. */
+    private fun inApp(a: BaseActivity, u: String) {
+        if (!a.m.settingBool("open_in_app", true)) { browser(a, u); return }
+        val pm = a.packageManager
+        val browserPkgs = browsers(a).map { it.first }.toSet()
+        @Suppress("DEPRECATION")
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE), android.content.pm.PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName }.filter { it !in browserPkgs && it != a.packageName }
+        if (apps.isNotEmpty()) system(a, u) else browser(a, u)
     }
 
     private fun system(a: BaseActivity, u: String) {
@@ -74,6 +94,11 @@ object Links {
     }
 
     private fun browser(a: BaseActivity, u: String) {
+        // Вибраний браузер, якщо він ще встановлений; видалили — як вирішить телефон.
+        val pkg = a.m.setting("browser_pkg", "")
+        if (pkg.isNotEmpty() && browsers(a).any { it.first == pkg }) {
+            try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).setPackage(pkg)); return } catch (e: Exception) { }
+        }
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE)
         i.selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
         try { a.startActivity(i) } catch (e: Exception) { system(a, u) } // якщо браузера не знайшли — як вирішить телефон

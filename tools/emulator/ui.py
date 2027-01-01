@@ -216,6 +216,23 @@ def run(cmd, arg):
     elif cmd == "type":
         adb("shell", "input", "text", arg.replace(" ", "%s"))
         time.sleep(0.5)
+    elif cmd == "ringtone":
+        # Вікно вибору мелодії Android: беремо справжню мелодію (не «Без звуку» і не «Стандартну»), тиснемо OK, друкуємо назву.
+        skip = ("none", "default", "silent", "без звуку", "за замовч", "стандарт")
+        for _ in range(10):
+            items = [e for e in dump().iter("node") if e.get("class") in ("android.widget.CheckedTextView", "android.widget.RadioButton") and e.get("text")]
+            real = [e for e in items if not any(k in e.get("text").lower() for k in skip)]
+            if real:
+                e = real[min(1, len(real) - 1)]
+                x, y = center(e); adb("shell", "input", "tap", str(x), str(y)); time.sleep(1)
+                ok = find("OK", 3)
+                if ok is not None:
+                    x, y = center(ok); adb("shell", "input", "tap", str(x), str(y)); time.sleep(1)
+                print(e.get("text"))
+                return
+            time.sleep(1)
+        print("немає вікна вибору мелодії")
+        sys.exit(1)
     elif cmd == "reach":
         sys.exit(0 if reach(arg) else 1)
     elif cmd == "crash":

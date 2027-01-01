@@ -230,6 +230,14 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
         body.addView(ui.row(getString(R.string.quick_replies), getString(R.string.quick_replies_sub)) { editQuickReplies() })
         radio(R.string.link_open_title, "link_open", "system", listOf("system" to R.string.link_system, "browser" to R.string.link_browser, "ask" to R.string.link_ask))
+        // 7.1: який саме браузер і чи відкривати посилання в програмі (YouTube, карти), якщо вона є.
+        val bs = Links.browsers(this)
+        val cur = m.setting("browser_pkg", "")
+        body.addView(ui.row(getString(R.string.browser_pick), bs.firstOrNull { it.first == cur }?.second ?: getString(R.string.browser_default)) {
+            val names = listOf(getString(R.string.browser_default)) + bs.map { it.second }
+            choose(getString(R.string.browser_pick), names) { i -> m.setSetting("browser_pkg", if (i == 0) "" else bs[i - 1].first); build() }
+        })
+        check("open_in_app", true, R.string.open_in_app)
         check("share_button_a11y", false, R.string.share_button_a11y)
         body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
     }
