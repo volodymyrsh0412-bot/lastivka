@@ -628,6 +628,7 @@ class Messenger(
         media.onDrive = false
         store.updateMessage(m)
         emit(Event.MessagesChanged(m.chatId))
+        try { onMediaSaved?.invoke(out.length()) } catch (e: Exception) { }
         return out
     }
 
@@ -693,6 +694,7 @@ class Messenger(
         media.onDrive = false
         store.updateMessage(m)
         emit(Event.MessagesChanged(m.chatId))
+        try { onMediaSaved?.invoke(out.length()) } catch (e: Exception) { }
         return out
     }
 
@@ -1640,8 +1642,14 @@ class Messenger(
             MsgKind.VIDEO -> settingBool("auto_video", false)
             else -> false
         }
-        if (want && (m.media?.size ?: 0) < 30L * 1024 * 1024) try { downloadMedia(m) } catch (e: Exception) { /* кнопка «Завантажити» */ }
+        // Доповнення 1 до 12: межа місця на телефоні (одна на всі акаунти) — вирішує програма. Межу досягнуто — лишається кнопка «Завантажити».
+        if (want && (m.media?.size ?: 0) < 30L * 1024 * 1024 && mayAutoDownload?.invoke(m) != false) try { downloadMedia(m) } catch (e: Exception) { /* кнопка «Завантажити» */ }
     }
+
+    /** Доповнення 1 до 12: чи можна завантажити файл самостійно (межа місця). null — можна. */
+    @Volatile var mayAutoDownload: ((Message) -> Boolean)? = null
+    /** Доповнення 1 до 12: файл збережено на телефоні (скільки байтів) — програма рахує зайняте місце. */
+    @Volatile var onMediaSaved: ((Long) -> Unit)? = null
 
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
