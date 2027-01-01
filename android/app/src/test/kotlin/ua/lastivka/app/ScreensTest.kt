@@ -50,6 +50,11 @@ class ScreensTest {
         val now = System.currentTimeMillis()
         s.put("token", "demo1234.secret"); s.put("user_id", "demo1234"); s.put("name", "Володимир"); s.put("handle", "volodymyr4821")
         s.put("account", m.crypto.newAccount().pickle)
+        // Журнал дзвінків (розділ 2): вхідний, пропущений, вихідний відео.
+        s.put("calls", org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", "c1").put("peer", "irynaaaa").put("out", false).put("video", false).put("ts", now - 600_000).put("dur", 245_000).put("res", "answered"))
+            .put(org.json.JSONObject().put("id", "c2").put("peer", "petroooo").put("out", false).put("video", false).put("ts", now - 3_600_000).put("dur", 0).put("res", "missed"))
+            .put(org.json.JSONObject().put("id", "c3").put("peer", "irynaaaa").put("out", true).put("video", true).put("ts", now - 86_400_000).put("dur", 61_000).put("res", "answered")).toString())
         m.setSetting("theme", if (dark) "dark" else "light")
         m.setSetting("instant_asked", true)
         s.saveContact(Contact("irynaaaa", "Ірина", "friend", verified = true, lastSeen = now - 60_000))
@@ -169,6 +174,11 @@ class ScreensTest {
         app().messenger.setSetting("help_on", true)
         shot(open(MainActivity::class.java), "${p}30-chaty-z-knopkoiu-dopomohy")
         app().messenger.setSetting("help_on", false)
+        // Розділ 2: екран дзвінка (без справжнього з'єднання).
+        Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}40-vkhidnyi-dzvinok")
+        Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}41-rozmova")
+        Calls.preview(Calls.State.RINGING_OUT, "petroooo", false, app()); shot(open(CallActivity::class.java), "${p}42-dzvoniu")
+        Calls.preview(Calls.State.IDLE, "", false, app())
     }
 
     private fun clickTab(a: MainActivity, i: Int) {

@@ -165,7 +165,7 @@ class Notifier(private val ctx: Context) {
         nm.createNotificationChannel(NotificationChannel(CH_PLAYER, ctx.getString(R.string.ch_player), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
     }
 
-    private fun quietNow(m: ua.lastivka.core.Messenger): Boolean {
+    fun quietNow(m: ua.lastivka.core.Messenger): Boolean {
         if (!m.settingBool("quiet_on", false)) return false
         val c = Calendar.getInstance()
         val now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)

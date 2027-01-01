@@ -254,9 +254,10 @@ class ChatActivity : BaseActivity() {
         col.addView(subtitle)
         bar.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(ui.icon(R.drawable.ic_more_vert, getString(R.string.extra_menu), white) { moreMenu() })
-        if (!isSaved) {
-            bar.addView(ui.icon(R.drawable.ic_call, getString(R.string.voice_call), white) { info(getString(R.string.voice_call), getString(R.string.calls_later)) })
-            bar.addView(ui.icon(R.drawable.ic_videocam, getString(R.string.video_call), white) { info(getString(R.string.video_call), getString(R.string.calls_later)) })
+        // Дзвінки лише один на один і лише з другом (групові кімнати — розділ 10.1, поки що немає).
+        if (!isSaved && !isGroup) {
+            bar.addView(ui.icon(R.drawable.ic_call, getString(R.string.voice_call), white) { CallActivity.start(this, chatId, false) })
+            bar.addView(ui.icon(R.drawable.ic_videocam, getString(R.string.video_call), white) { CallActivity.start(this, chatId, true) })
         }
         return bar
     }

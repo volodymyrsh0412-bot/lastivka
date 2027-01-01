@@ -214,7 +214,23 @@ s_group() {
 
 s_calls() {
   open_petro
-  tap "Голосовий виклик"; shot dzvinok; back
+  # Вихідний: екран дзвінка, другий телефон відхиляє.
+  tap "Голосовий виклик"
+  waitfor "Петро" 20; shot dzvinok-vykhidnyi
+  waitpeer call-rejected.ok 200
+  waitfor "відхиляє дзвінок" 30; shot dzvinok-vidkhyleno
+  sleep 4
+  # Вхідний: дзвонить другий телефон і кладе слухавку — у журналі «Пропущений».
+  touch "$PEER/call-in.go"
+  waitpeer call-in.ok 60
+  waitfor "Вхідний дзвінок" 60; shot dzvinok-vkhidnyi
+  $UI has "Прийняти" || die "На екрані вхідного дзвінка немає «Прийняти»."
+  $UI has "Відповісти повідомленням" || die "Немає «Відповісти повідомленням»."
+  waitpeer call-missed.ok 60
+  sleep 5; home
+  tap "вкладка 2 з 4"
+  waitfor "Пропущений" 20; shot zhurnal-dzvinkiv
+  $UI has "Вихідний" || $UI has "Відхилено співрозмовником" || note "у журналі немає вихідного дзвінка"
   ok
 }
 

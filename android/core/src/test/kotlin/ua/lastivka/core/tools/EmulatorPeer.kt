@@ -1,5 +1,6 @@
 package ua.lastivka.core.tools
 
+import ua.lastivka.core.Event
 import ua.lastivka.core.Messenger
 import ua.lastivka.core.crypto.Crypto
 import ua.lastivka.core.model.MsgKind
@@ -65,6 +66,18 @@ fun main(args: Array<String>) {
         p.sendText(g.id, "Всім привіт у групі")
         mark("group.ok", g.id)
         softUntil("s_group", 300) { p.sync(); p.messages(g.id).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("grupi") } }?.let { mark("got-group.ok") }
+    }
+    // Дзвінки (розділ 2): телефон дзвонить — другий телефон відхиляє; потім сам дзвонить і кладе слухавку (пропущений).
+    val offers = java.util.concurrent.CopyOnWriteArrayList<Event.CallOffer>()
+    p.addListener { if (it is Event.CallOffer) offers.add(it) }
+    softUntil("s_calls", 600) { p.sync(); offers.firstOrNull() }?.let { o ->
+        p.endCall(o.peer, o.callId, "rejected"); mark("call-rejected.ok")
+        if (softUntil("s_calls", 300) { if (File(dir, "call-in.go").exists()) true else null } != null) {
+            val id = p.startCall(phone, "v=0 перевірка", video = false)
+            mark("call-in.ok")
+            Thread.sleep(12_000)
+            p.endCall(phone, id, "timeout"); mark("call-missed.ok")
+        }
     }
     mark("peer-done.ok")
 }

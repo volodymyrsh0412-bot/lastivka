@@ -23,6 +23,7 @@ class LastivkaApp : Application() {
     val main = Handler(Looper.getMainLooper())
     var started = 0
         private set
+    val inForeground get() = started > 0
     /** Відкритий зараз чат: у ньому нові повідомлення озвучуються, а не приходять сповіщенням. */
     @Volatile var openChat: String? = null
     lateinit var lock: AppLock
@@ -57,6 +58,7 @@ class LastivkaApp : Application() {
             m.addListener { e -> onEvent(e) }
             m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
             _messenger = m
+            Calls.init(this, m)
             return m
         }
 
@@ -99,7 +101,8 @@ class LastivkaApp : Application() {
     private fun onBackground() {
         lock.wentBackground()
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
-        main.postDelayed({ if (started == 0) _messenger?.disconnect() }, 30_000)
+        // Під час дзвінка зв'язок не рвемо: по ньому йде «завершити».
+        main.postDelayed({ if (started == 0 && !Calls.active) _messenger?.disconnect() }, 30_000)
     }
 
     fun connect() {

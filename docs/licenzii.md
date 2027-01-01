@@ -24,6 +24,16 @@ schedule, error, photo, insert_drive_file, download, push_pin, volume_off, reply
 forward, block, flag, cloud, vpn_key, fingerprint, info, help, backup, person, photo_camera,
 call_missed, visibility, phone_missed. Файли SVG лежать в `art/icons/`.
 
+## WebRTC (дзвінки, розділ 2 завдання 0.6)
+
+Бібліотека `io.github.webrtc-sdk:android:137.7151.05` з Maven Central (збірка проєкту WebRTC від
+webrtc-sdk). Ліцензія BSD-3-Clause (Copyright The WebRTC project authors), разом із ліцензіями
+сторонніх частин WebRTC (BoringSSL, libvpx, opus, libyuv тощо — усі вільні, BSD/ISC/OpenSSL).
+У програму кладуться лише classes.jar і бібліотеки .so для arm64-v8a, armeabi-v7a і x86_64.
+
+Нові значки Material Symbols (Apache 2.0, як і решта): skip_previous, skip_next, replay_10, forward_10,
+speed, save_alt, headset, call_end, mic_off, volume_up, flip_camera_android, system_update.
+
 ## Малюнки «Ластівки»
 
 Значок (три варіанти), малюнок привітального екрана, силует для сповіщень і смужка вишивки
