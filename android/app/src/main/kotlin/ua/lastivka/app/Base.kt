@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,6 +33,19 @@ abstract class BaseActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this, Palette(dark))
         window.decorView.setBackgroundColor(ui.p.bg)
+        if (android.os.Build.VERSION.SDK_INT >= 35) keepInsideBars(dark)
+    }
+
+    /** Від Android 15 вікно займає весь екран. Відступаємо від рядка стану, нижньої смуги й клавіатури. */
+    @android.annotation.TargetApi(35)
+    private fun keepInsideBars(dark: Boolean) {
+        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, i ->
+            val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsets.CONSUMED
+        }
+        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
     override fun onResume() {
