@@ -193,7 +193,9 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (b.google_ticket) {
       const t = await dir(env).takeTicket(String(b.google_ticket));
       if (!t) throw new HttpError(403, "bad_ticket");
-      user = await dir(env).byGoogle(t.sub);
+      // Зб. 10: кілька акаунтів з одним Google — програма питає, до якого, і передає user.
+      const all = await dir(env).byGoogleAll(t.sub);
+      user = typeof b.user === "string" && b.user ? (all.includes(b.user) ? b.user : null) : (all[0] ?? null);
       viaGoogle = true;
     } else if (b.handle) {
       user = await dir(env).byHandle(checkHandle(b.handle));
@@ -250,10 +252,12 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const b = await body(req);
     const t = await dir(env).takeTicket(String(b.ticket ?? ""));
     if (!t) throw new HttpError(403, "bad_ticket");
-    const user = await dir(env).byGoogle(t.sub);
+    const all = await dir(env).byGoogleAll(t.sub);
+    const user = all[0] ?? null;
     // Новий квиток для входу, бо цей уже використано.
     const login = await dir(env).putTicket({ sub: t.sub });
-    return json({ email: t.email, access_token: t.access_token, refresh_token: t.refresh_token, expires_in: t.expires_in, existing_user: user, login_ticket: login, link_ticket: await dir(env).putTicket({ sub: t.sub }) });
+    const users = await Promise.all(all.map(async (u) => ({ id: u, name: await publicName(env, u) })));
+    return json({ email: t.email, access_token: t.access_token, refresh_token: t.refresh_token, expires_in: t.expires_in, existing_user: user, existing_users: users, login_ticket: login, link_ticket: await dir(env).putTicket({ sub: t.sub }) });
   }
 
   if (path === "/v1/google/refresh" && m === "POST") {
@@ -873,9 +877,9 @@ export default {
       if (e instanceof HttpError) return json({ error: e.code, detail: e.detail }, e.status);
       // Помилки з Durable Object приходять як звичайні Error з тим самим текстом.
       const msg = (e as Error)?.message ?? "";
-      const known = msg.match(/^(slow_down|not_trusted|no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only)$/);
+      const known = msg.match(/^(slow_down|not_trusted|no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only|too_new|no_right|not_admin_target|not_member_target|no_second_factor|google_full|bad_ticket)$/);
       if (known) {
-        const status: Record<string, number> = { slow_down: 429, not_trusted: 403, no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410 };
+        const status: Record<string, number> = { slow_down: 429, not_trusted: 403, no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410, too_new: 403, no_right: 403, not_admin_target: 400, not_member_target: 400, no_second_factor: 403, google_full: 409, bad_ticket: 403 };
         return json({ error: msg }, status[msg] ?? 409);
       }
       console.error(e);

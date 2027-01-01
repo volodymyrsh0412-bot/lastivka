@@ -41,6 +41,12 @@ class WelcomeActivity : BaseActivity() {
         box.addView(ui.space(10))
         box.addView(ui.button(getString(R.string.google_sign_in), primary = false) { GoogleAuth.start(this, "login") })
         box.addView(ui.flatButton(getString(R.string.have_account)) { startActivity(Intent(this, LoginActivity::class.java)) })
+        // Зб. 10: додаємо ще один акаунт — можна передумати й повернутися до попереднього.
+        if (app.readyMessengers().isNotEmpty()) box.addView(ui.flatButton(getString(R.string.account_add_cancel)) {
+            val back = intent.getIntExtra("adding_from", app.readyMessengers().first().first)
+            app.dropEmptySlot(back)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
         root.addView(box)
         setContentView(root)
         intent.data?.let { Invites.remember(this, it.toString()) }
@@ -186,7 +192,7 @@ class LoginActivity : BaseActivity() {
                 @Suppress("DEPRECATION")
                 val pd = ProgressDialog.show(this@LoginActivity, null, getString(R.string.signing_in), true)
                 val pw = pass.text.toString()
-                task({ m.login(if (googleTicket == null) handle.text.toString().trim().lowercase().removePrefix("@") else null, googleTicket, pw, android.os.Build.MODEL ?: "Телефон") }, {
+                task({ m.login(if (googleTicket == null) handle.text.toString().trim().lowercase().removePrefix("@") else null, googleTicket, pw, android.os.Build.MODEL ?: "Телефон", intent.getStringExtra("google_user")) }, {
                     pd.dismiss()
                     PasswordGuard.remember(this@LoginActivity, pw)
                     // Зб. 10: з двофакторним входом новий телефон спершу чекає підтвердження.
@@ -356,6 +362,17 @@ class GoogleReturnActivity : BaseActivity() {
             GoogleAuth.saveTokens(this, r)
             when (purpose) {
                 "login" -> if (r.optString("existing_user").let { it.isNotEmpty() && it != "null" }) {
+                    // Зб. 10: один Google — кілька своїх акаунтів: питаємо, до якого входити.
+                    val users = r.optJSONArray("existing_users")
+                    if (users != null && users.length() > 1) {
+                        val list = (0 until users.length()).map { users.getJSONObject(it) }
+                        choose(getString(R.string.google_which_account), list.map { it.optString("name").ifEmpty { it.optString("id") } }) { i ->
+                            m.store.put("pending_google_user", list[i].getString("id"))
+                            startActivity(Intent(this, LoginActivity::class.java).putExtra("google_ticket", r.getString("login_ticket")).putExtra("google_user", list[i].getString("id")))
+                            finish()
+                        }
+                        return@task
+                    }
                     m.store.put("pending_google_user", r.getString("existing_user"))
                     startActivity(Intent(this, LoginActivity::class.java).putExtra("google_ticket", r.getString("login_ticket")))
                 } else {

@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -226,6 +227,40 @@ class ScreensTest {
         assertTrue("динамік не перестворено", find("Динамік") === speaker)
         mute.performClick(); idle()
         Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
+    /** Зб. 10, пункт 11: два акаунти на одному телефоні — повідомлення не змішуються, сповіщення відкриває правильний. */
+    @Test fun twoAccountsSeparateAndNotificationOpensRight() {
+        demoData(false)
+        val app = app()
+        val first = app.current
+        val slot = app.addAccountSlot()!!
+        assertTrue("новий акаунт поточний", app.current == slot)
+        val m2 = app.messenger
+        m2.store.put("token", "second99.secret"); m2.store.put("user_id", "second99"); m2.store.put("name", "Друга"); m2.store.put("account", m2.crypto.newAccount().pickle)
+        m2.store.saveChat(Chat("olenaaaa", ChatKind.DIRECT, "Олена", "привіт другій", MsgKind.TEXT, System.currentTimeMillis(), 1))
+        m2.store.addMessage(Message(chatId = "olenaaaa", msgId = "s1", sender = "olenaaaa", ts = System.currentTimeMillis(), kind = MsgKind.TEXT, text = "лише для другої", status = MsgStatus.RECEIVED))
+        val m1 = app.messengerFor(first)
+        assertTrue("у першому немає чату другого", m1.store.chat("olenaaaa") == null)
+        assertTrue("у другому немає чатів першого", m2.store.chat("irynaaaa") == null)
+        assertTrue(app.multi)
+        // Сповіщення з другого акаунта: у назві — який акаунт, дотик відкриває саме його.
+        app.switchAccount(first)
+        val chat = m2.store.chat("olenaaaa")!!
+        val msg = m2.store.messages("olenaaaa").last()
+        app.notifier.message(chat, msg, "Олена", slot)
+        val nm = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        val n = nm.allNotifications.last()
+        val title = n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
+        assertTrue("у сповіщенні назва акаунта: $title", title.contains("Друга"))
+        val intent = shadowOf(n.contentIntent).savedIntent
+        assertEquals(slot, intent.getIntExtra("account", -1))
+        assertEquals("olenaaaa", intent.getStringExtra("chat"))
+        Robolectric.buildActivity(ChatActivity::class.java, intent).setup(); idle()
+        assertEquals("дотик перемкнув акаунт", slot, app.current)
+        // Повернутися й прибрати другий акаунт, щоб інші перевірки бачили один.
+        app.resetAll()
+        assertEquals(first, app.current)
     }
 
     @Test fun soundNameShownAfterReturn() {

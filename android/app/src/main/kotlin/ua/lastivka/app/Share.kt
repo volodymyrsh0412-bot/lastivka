@@ -25,7 +25,16 @@ object Share {
     }
 
     fun inApp(a: BaseActivity, msg: Message) {
-        val m = a.app.messenger
+        // Зб. 10: кілька акаунтів — спершу вибрати, з якого надіслати.
+        val accs = a.app.readyMessengers()
+        if (accs.size > 1) {
+            a.choose(a.getString(R.string.share_from_account), accs.map { (slot, _) -> a.app.accountName(slot) + if (slot == a.app.current) ", " + a.getString(R.string.account_selected) else "" }) { i -> inAppFrom(a, msg, accs[i].second) }
+            return
+        }
+        inAppFrom(a, msg, a.app.messenger)
+    }
+
+    private fun inAppFrom(a: BaseActivity, msg: Message, m: ua.lastivka.core.Messenger) {
         val chats = m.chatList().filter { it.id != msg.chatId }
         if (chats.isEmpty()) { a.info(a.getString(R.string.share), a.getString(R.string.no_chats)); return }
         a.pickMany(a.getString(R.string.share_pick), chats.map { it.title }, a.getString(R.string.next)) { picked ->

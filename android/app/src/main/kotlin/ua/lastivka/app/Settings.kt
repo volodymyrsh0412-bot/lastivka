@@ -43,7 +43,7 @@ object SettingsMenu {
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
-        R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java,
+        R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
     )
 
@@ -299,7 +299,8 @@ class SettingsActivity : BaseActivity() {
         })
         body.addView(ui.row(getString(R.string.master_password), getString(if (m.hasMasterPassword) R.string.password_is_set else R.string.password_not_set)) { startActivity(Intent(this, PasswordActivity::class.java)) })
         body.addView(ui.row(getString(R.string.my_devices), getString(R.string.my_devices_sub)) { startActivity(Intent(this, DevicesActivity::class.java)) })
-        // Зб. 10, пункти 8 і 9.
+        // Зб. 10, пункти 8, 9 і 10.
+        body.addView(ui.row(getString(R.string.accounts_title), getString(R.string.accounts_sub, app.readyMessengers().size)) { startActivity(Intent(this, AccountsActivity::class.java)) })
         body.addView(ui.row(getString(R.string.tfa_title), getString(R.string.tfa_row_sub)) { startActivity(Intent(this, TfaActivity::class.java)) })
         body.addView(ui.row(getString(R.string.hacked_title), getString(R.string.hacked_sub)) { startActivity(Intent(this, HackedActivity::class.java)) })
         body.addView(ui.space(24))

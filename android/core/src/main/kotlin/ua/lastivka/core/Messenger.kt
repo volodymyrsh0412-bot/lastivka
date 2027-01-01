@@ -225,11 +225,11 @@ class Messenger(
      */
     fun loginInfo(handle: String): JSONObject = api.post("/v1/login/info", JSONObject().put("handle", handle))
 
-    fun login(handle: String?, googleTicket: String?, password: String, deviceName: String): JSONObject {
+    fun login(handle: String?, googleTicket: String?, password: String, deviceName: String, googleUser: String? = null): JSONObject {
         val userIdForKey = if (handle != null) loginInfo(handle).getString("user_id") else store.get("pending_google_user") ?: throw IOException("no_user")
         val verifier = Crypto.loginVerifier(userIdForKey, password)
         val body = JSONObject().put("verifier", verifier).put("device", deviceName)
-        if (handle != null) body.put("handle", handle) else body.put("google_ticket", googleTicket)
+        if (handle != null) body.put("handle", handle) else { body.put("google_ticket", googleTicket); if (googleUser != null) body.put("user", googleUser) }
         val r = api.post("/v1/login", body)
         store.transaction {
             store.put("user_id", r.getString("user_id"))

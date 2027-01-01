@@ -89,6 +89,7 @@
         <activity android:name=".WaitLoginActivity" android:exported="false" android:launchMode="singleTop"/>
         <activity android:name=".NewPasswordAfterResetActivity" android:exported="false"/>
         <activity android:name=".HackedActivity" android:exported="false"/>
+        <activity android:name=".AccountsActivity" android:exported="false"/>
         <activity android:name=".SoundsActivity" android:exported="false"/>
         <activity android:name=".LookActivity" android:exported="false"/>
         <activity android:name=".ChatSoundsActivity" android:exported="false"/>
