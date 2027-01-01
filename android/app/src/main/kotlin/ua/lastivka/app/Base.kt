@@ -39,7 +39,7 @@ abstract class BaseActivity : Activity() {
     /** Від Android 15 вікно займає весь екран. Відступаємо від рядка стану, нижньої смуги й клавіатури. */
     @android.annotation.TargetApi(35)
     private fun keepInsideBars(dark: Boolean) {
-        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, i ->
+        findViewById<View>(android.R.id.content)?.setOnApplyWindowInsetsListener { v, i ->
             val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             WindowInsets.CONSUMED
