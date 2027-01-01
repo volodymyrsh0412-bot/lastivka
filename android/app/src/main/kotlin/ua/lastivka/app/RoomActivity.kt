@@ -190,7 +190,7 @@ class RoomActivity : BaseActivity() {
             setBackgroundColor(p.surface); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
         }
         talk = Button(this).apply {
-            text = getString(R.string.room_talk); isAllCaps = false; textSize = 17f; minHeight = ui.dp(64)
+            text = getString(R.string.room_talk); isAllCaps = false; textSize = 17f; minHeight = ui.dp(64); fitOneLine(this)
             setTextColor(p.onYellow); background = ui.ripple(ui.rounded(p.yellow, 14), p.onYellow)
             contentDescription = getString(R.string.room_talk)
             // Утримування: палець торкнувся — мікрофон відкривається; відпустили, зісковзнув чи скасовано — закривається.
@@ -205,21 +205,32 @@ class RoomActivity : BaseActivity() {
             setOnClickListener { if (!RoomVoice.broadcast) say(getString(R.string.room_hold_to_talk)) }
         }
         bcast = Button(this).apply {
-            text = getString(R.string.room_broadcast); isAllCaps = false; textSize = 16f; minHeight = ui.dp(64)
+            text = getString(R.string.room_broadcast); isAllCaps = false; textSize = 16f; minHeight = ui.dp(64); fitOneLine(this)
             setTextColor(p.text); background = ui.ripple(ui.rounded(p.bg, 14, p.divider), p.text)
             setOnClickListener { if (needMic()) RoomVoice.toggleBroadcast() }
         }
-        val micVol = slider(getString(R.string.room_mic_volume), 200, RoomPrefs.micGain(mm, id)) { RoomPrefs.set(mm, id, "mic", it); RoomVoice.volumesChanged() }
-        val soundVol = slider(getString(R.string.room_sound_volume), 100, RoomPrefs.soundVolume(mm, id)) { RoomPrefs.set(mm, id, "sound", it); RoomVoice.volumesChanged() }
-        val lp = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(ui.dp(3), 0, ui.dp(3), 0) } }
-        bar.addView(talk, lp()); bar.addView(bcast, lp()); bar.addView(micVol, lp()); bar.addView(soundVol, lp())
+        val micVol = slider(getString(R.string.room_mic_volume), R.drawable.ic_mic, 200, RoomPrefs.micGain(mm, id)) { RoomPrefs.set(mm, id, "mic", it); RoomVoice.volumesChanged() }
+        val soundVol = slider(getString(R.string.room_sound_volume), R.drawable.ic_volume_up, 100, RoomPrefs.soundVolume(mm, id)) { RoomPrefs.set(mm, id, "sound", it); RoomVoice.volumesChanged() }
+        val lp = { w: Float -> LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w).apply { setMargins(ui.dp(2), 0, ui.dp(2), 0) } }
+        bar.addView(talk, lp(1.3f)); bar.addView(bcast, lp(1.3f)); bar.addView(micVol, lp(0.7f)); bar.addView(soundVol, lp(0.7f))
         return bar
     }
 
-    /** Повзунок у відсотках: диктор читає назву і «100 відсотків». */
-    private fun slider(label: String, max: Int, value: Int, onChange: (Int) -> Unit): View {
-        val box = ui.vertical().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        val cap = ui.text(label, 12, p.text2).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; maxLines = 2 }
+    /** Кнопка внизу: напис в один рядок; з дуже великим шрифтом телефона сам трохи зменшується, щоб слово влізло. */
+    private fun fitOneLine(b: Button) {
+        b.maxLines = 1; b.setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6))
+        val max = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, b.textSize / resources.displayMetrics.scaledDensity, resources.displayMetrics).toInt()
+        b.setAutoSizeTextTypeUniformWithConfiguration(ui.dp(9), maxOf(max, ui.dp(10)), 1, android.util.TypedValue.COMPLEX_UNIT_PX)
+    }
+
+    /** Повзунок у відсотках: на екрані значок (мікрофон або динамік), диктор читає назву і «100 відсотків». */
+    private fun slider(label: String, icon: Int, max: Int, value: Int, onChange: (Int) -> Unit): View {
+        // Ряд іде справа наліво, а сам повзунок — як звичайно: більше праворуч.
+        val box = ui.vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        val cap = android.widget.ImageView(this).apply {
+            setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = LinearLayout.LayoutParams(ui.dp(22), ui.dp(22))
+        }
         val sb = SeekBar(this).apply {
             this.max = max; progress = value; contentDescription = label; minimumHeight = ui.dp(48)
             stateDescriptionCompat(getString(R.string.percent, value))
