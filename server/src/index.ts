@@ -493,6 +493,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const id = randomId(16);
     const g = grp(env, id);
     await g.create(id, me, await publicName(env, me), cleanName(b.name, 100));
+    if (b.channel === true) await g.setChannel(true);
     const members: string[] = Array.isArray(b.members) ? b.members.slice(0, 199).map(String) : [];
     const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
     const add = (await allowGroupAdd(env, members.filter((u) => contacts.get(u)?.state === "friend"))).map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
@@ -510,7 +511,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "" && m === "GET") return json({ info: await g.info() });
     const b = m === "GET" ? {} : await body(req);
     if (action === "/send" && m === "POST") {
-      if (!(await g.canWrite(me))) throw new HttpError(403, "read_only");
+      if (!(await g.canSend(me, b.comment === true))) throw new HttpError(403, "read_only");
       await g.checkSend(me);
       if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
       const ids = (await g.memberIds()).filter((u) => u !== me);
@@ -562,7 +563,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
     if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
-      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean } = {};
+      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean } = {};
+      if (b.comments !== undefined) p.comments = !!b.comments;
       if (b.name !== undefined) p.name = cleanName(b.name, 100);
       if (b.about !== undefined) p.about = String(b.about);
       if (b.only_admins_write !== undefined) p.only_admins_write = !!b.only_admins_write;

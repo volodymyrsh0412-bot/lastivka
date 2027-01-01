@@ -61,6 +61,8 @@ class ChatActivity : BaseActivity() {
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
     private var firstLoad = true
     private var isSaved = false
+    /** Вибрана тема групи (Д): null — усі повідомлення, "" — «Загальна». */
+    private var currentTopic: String? = null
     private lateinit var pinnedBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -195,7 +197,14 @@ class ChatActivity : BaseActivity() {
         val pins = m.pinnedMessages(chatId)
         if (pins.isEmpty()) pinnedBar.visibility = View.GONE
         else { pinnedBar.text = getString(R.string.pinned_bar, m.previewText(pins.last()).take(80)); pinnedBar.visibility = View.VISIBLE }
-        adapter.items = m.messages(chatId)
+        val g0 = m.store.group(chatId)
+        val all = m.messages(chatId)
+        adapter.items = all.filter { msg ->
+            // У каналі коментарі не в стрічці, а під дописом (Е).
+            if (g0?.channel == true && msg.commentOf.isNotEmpty()) return@filter false
+            val t = currentTopic
+            t == null || msg.kind == MsgKind.SYSTEM || msg.topic == t
+        }
         adapter.notifyDataSetChanged()
         if (firstLoad) {
             firstLoad = false
@@ -231,7 +240,11 @@ class ChatActivity : BaseActivity() {
     private var headerInfo: View? = null
 
     private fun updateSubtitle() {
-        val t = if (isSaved) getString(R.string.saved_sub) else if (isGroup) {
+        val gi = m.store.group(chatId)
+        val t = if (isSaved) getString(R.string.saved_sub)
+        else if (gi?.channel == true) getString(R.string.channel_sub, gi.members.size)
+        else if (isGroup && currentTopic != null) getString(R.string.topic_sub, topicName(currentTopic))
+        else if (isGroup) {
             val g = m.store.group(chatId)
             if (g == null) "" else if (g.left) getString(R.string.group_left_status) else resources.getQuantityString(R.plurals.members, g.members.size, g.members.size)
         } else {
@@ -272,6 +285,7 @@ class ChatActivity : BaseActivity() {
                 getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) })
             choose(getString(R.string.extra_notifications), acts.map { it.first }) { acts[it].second() }
         })
+        if (isGroup && m.store.group(chatId)?.channel != true) items.add(0, getString(R.string.topics_title) to { pickTopic() })
         if (isGroup) items.add(getString(R.string.extra_members) to { openInfo() })
         items.add(getString(R.string.extra_media) to { mediaBrowser() })
         items.add(getString(R.string.pinned_list) to { showPinned() })
@@ -441,6 +455,37 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    // ---------- теми (Д) і коментарі каналу (Е)
+
+    private fun topicName(t: String?): String = when (t) { null -> getString(R.string.topic_all); "" -> getString(R.string.topic_general); else -> m.topics(chatId).firstOrNull { it.id == t }?.title ?: getString(R.string.topic_general) }
+
+    private fun pickTopic() {
+        val topics = m.topics(chatId)
+        val keys: List<String?> = listOf<String?>(null, "") + topics.map { it.id }
+        val g = m.store.group(chatId)
+        val canCreate = g != null && (g.isAdmin(m.userId) || g.membersAdd)
+        val labels = keys.map { topicName(it) } + (if (canCreate) listOf(getString(R.string.topic_new)) else emptyList())
+        choose(getString(R.string.topics_title), labels) { i ->
+            if (i < keys.size) { currentTopic = keys[i]; reload(); announce(getString(R.string.topic_switched, topicName(currentTopic))) }
+            else askLine(getString(R.string.topic_new), getString(R.string.topic_name), getString(R.string.save)) { n ->
+                if (n.isNotEmpty()) task({ m.createTopic(chatId, n) }, { t -> currentTopic = t.id; reload(); announce(getString(R.string.topic_switched, t.title)) })
+            }
+        }
+    }
+
+    private fun showComments(post: Message) {
+        val g = m.store.group(chatId) ?: return
+        val list = m.comments(chatId, post.msgId)
+        val labels = list.map { describe(it) } + (if (g.comments || g.isAdmin(m.userId)) listOf(getString(R.string.comment_write)) else emptyList())
+        if (labels.isEmpty()) { info(getString(R.string.comments_row, 0), getString(R.string.comments_off)); return }
+        choose(getString(R.string.comments_row, list.size), labels) { i ->
+            if (i < list.size) messageMenu(list[i])
+            else askLine(getString(R.string.comment_write), getString(R.string.comment_field), getString(R.string.send)) { t ->
+                if (t.isNotEmpty()) { bg { m.sendText(chatId, t, commentOf = post.msgId) }; ChatSounds.play(this, "sent") }
+            }
+        }
+    }
+
     // ---------- швидкі відповіді (Б10)
 
     private fun quickReply() {
@@ -513,6 +558,7 @@ class ChatActivity : BaseActivity() {
         if (isGroup) {
             val g = m.store.group(chatId)
             if (g == null || g.left) { info(getString(R.string.app_name), getString(R.string.group_left_status)); return false }
+            if (g.channel && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.channel_readonly)); return false }
             if (g.onlyAdminsWrite && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.only_admins_write)); return false }
             val wait = m.slowWait(chatId)
             if (wait > 0) { info(getString(R.string.app_name), getString(R.string.slow_wait, wait)); return false }
@@ -526,7 +572,7 @@ class ChatActivity : BaseActivity() {
         val ed = editing
         input.setText("")
         if (ed != null) { editing = null; bg { m.edit(ed, text) } }
-        else { val r = replyTo?.msgId ?: ""; bg { m.sendText(chatId, text, replyTo = r) }; ChatSounds.play(this, "sent") }
+        else { val r = replyTo?.msgId ?: ""; val tp = currentTopic ?: ""; bg { m.sendText(chatId, text, replyTo = r, topic = tp) }; ChatSounds.play(this, "sent") }
         clearReply()
         // Після надсилання фокус лишається в полі для тексту.
         input.requestFocus()
@@ -697,6 +743,8 @@ class ChatActivity : BaseActivity() {
                 a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text) })
                 a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
             }
+            val gg = m.store.group(chatId)
+            if (gg?.channel == true && msg.commentOf.isEmpty()) a.add(getString(R.string.comments_row, m.comments(chatId, msg.msgId).size) to { showComments(msg) })
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             if (msg.outgoing || !msg.extra.optBoolean("nofwd")) {
@@ -789,6 +837,7 @@ class ChatActivity : BaseActivity() {
             else -> msg.text
         })
         if (msg.edited) parts.add(getString(R.string.edited))
+        if (m.store.group(chatId)?.channel == true && msg.commentOf.isEmpty()) m.comments(chatId, msg.msgId).size.takeIf { it > 0 }?.let { parts.add(getString(R.string.comments_desc, it)) }
         val r = msg.reactions
         if (r.length() > 0) parts.add(getString(R.string.reactions_desc, r.keys().asSequence().map { r.getString(it) }.groupBy { it }.map { "${it.key} ${it.value.size}" }.joinToString(" ")))
         if (msg.kind == MsgKind.SYSTEM) return parts.joinToString(", ")

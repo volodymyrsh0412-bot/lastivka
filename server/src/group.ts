@@ -70,6 +70,8 @@ export class Group extends DurableObject<Env> {
       approve: this.get("approve") === "1",
       members_add: this.get("members_add") === "1",
       members_pin: this.get("members_pin") === "1",
+      channel: this.get("channel") === "1",
+      comments: this.get("comments") !== "0",
       requests: this.sql.exec("SELECT COUNT(*) AS n FROM requests").one().n as number,
       members: this.sql.exec("SELECT user, role, name, joined FROM members ORDER BY joined").toArray(),
     };
@@ -106,6 +108,17 @@ export class Group extends DurableObject<Env> {
     if (n >= limit) throw new HttpError(429, "too_fast");
     this.sql.exec("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)", user, t, win, n + 1);
   }
+
+  /** Канал (Е): пише лише адміністратор; учасники — лише коментарі, якщо їх увімкнено. */
+  async canSend(user: string, comment: boolean) {
+    const r = this.role(user);
+    if (!r) return false;
+    if (r === "owner" || r === "admin") return true;
+    if (this.get("channel") === "1") return comment && this.get("comments") !== "0";
+    return this.get("only_admins_write") !== "1";
+  }
+
+  async setChannel(on: boolean) { this.set("channel", on ? "1" : "0"); }
 
   async canAdd(user: string) {
     const r = this.role(user);
@@ -211,7 +224,7 @@ export class Group extends DurableObject<Env> {
     return this.info();
   }
 
-  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean }) {
+  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean }) {
     this.requireAdmin(by);
     if (p.name) this.set("name", p.name);
     if (p.about !== undefined) this.set("about", p.about.slice(0, 300));
@@ -220,6 +233,7 @@ export class Group extends DurableObject<Env> {
     if (p.approve !== undefined) this.set("approve", p.approve ? "1" : "0");
     if (p.members_add !== undefined) this.set("members_add", p.members_add ? "1" : "0");
     if (p.members_pin !== undefined) this.set("members_pin", p.members_pin ? "1" : "0");
+    if (p.comments !== undefined) this.set("comments", p.comments ? "1" : "0");
     this.log(by, "updated", Object.keys(p).join(","));
     return this.info();
   }

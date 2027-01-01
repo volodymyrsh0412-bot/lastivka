@@ -305,6 +305,27 @@ class MessengerTest {
         assertFalse(b.mentionsMe("привіт Богдане"))
     }
 
+    /** Д, Е: теми в групі; канал, де пише адміністратор, а учасники коментують. */
+    @Test fun topicsAndChannel() {
+        val a = phone("Адмін"); val b = phone("Богдан"); friends(a, b)
+        val g = a.createGroup("З темами", listOf(b.userId))
+        b.sync()
+        val t = a.createTopic(g.id, "Поїздка")
+        a.sendText(g.id, "у темі", topic = t.id); a.flushOutbox(); b.sync()
+        assertEquals(listOf("Поїздка"), b.topics(g.id).map { it.title })
+        assertEquals(t.id, b.messages(g.id).last { it.text == "у темі" }.topic)
+
+        val ch = a.createGroup("Новини", listOf(b.userId), channel = true)
+        b.sync(); b.refreshGroup(ch.id)
+        assertTrue(b.store.group(ch.id)!!.channel)
+        val post = a.sendText(ch.id, "допис"); a.flushOutbox(); b.sync()
+        val got = b.messages(ch.id).last { it.text == "допис" }
+        val bad = b.sendText(ch.id, "не можна"); b.flushOutbox()
+        assertEquals(MsgStatus.FAILED, b.store.message(ch.id, bad.msgId)!!.status)
+        b.sendText(ch.id, "мій коментар", commentOf = got.msgId); b.flushOutbox(); a.sync()
+        assertEquals(listOf("мій коментар"), a.comments(ch.id, post.msgId).map { it.text })
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

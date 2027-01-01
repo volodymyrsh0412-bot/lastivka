@@ -245,7 +245,7 @@ class MainActivity : BaseActivity() {
             when (i) {
                 0 -> pickFriend(getString(R.string.new_chat)) { c -> m.ensureDirectChat(c.id); openChat(c.id) }
                 1 -> startActivity(Intent(this, GroupCreateActivity::class.java))
-                2 -> info(getString(R.string.new_channel), getString(R.string.later_versions))
+                2 -> startActivity(Intent(this, GroupCreateActivity::class.java).putExtra("channel", true))
             }
         }
     }

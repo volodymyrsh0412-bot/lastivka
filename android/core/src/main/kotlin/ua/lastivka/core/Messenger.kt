@@ -396,12 +396,14 @@ class Messenger(
     private fun basePayload(kind: String, id: String, ts: Long) = JSONObject().put("v", 1).put("k", kind).put("id", id).put("ts", ts)
 
     /** Текстове повідомлення. Повертається одразу, а надсилання йде у фоні через чергу. */
-    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false): Message {
+    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = ""): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = MsgKind.TEXT, text = text, outgoing = true,
-            status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded)
+            status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded, topic = topic, commentOf = commentOf)
         val p = decorate(chatId, m, basePayload("text", id, ts).put("text", text), silent)
+        if (topic.isNotEmpty()) p.put("tp", topic)
+        if (commentOf.isNotEmpty()) p.put("cmt", commentOf)
         if (replyTo.isNotEmpty()) p.put("reply", replyTo)
         if (forwarded) p.put("fwd", true)
         queueChatMessage(m, p)
@@ -577,7 +579,7 @@ class Messenger(
                     val res = if (o.group.isNotEmpty() && o.to.isNotEmpty()) {
                         api.post("/v1/groups/${o.group}/key", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
                     } else if (o.group.isNotEmpty()) {
-                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")))
+                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")))
                         JSONObject().put("stored", true)
                     } else {
                         api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
@@ -862,6 +864,36 @@ class Messenger(
         if (!p.has("media")) store.put("my_photo_sent_empty_$user", "1") else store.put("my_photo_sent_empty_$user", null)
     }
 
+    // ---------------------------------------------------------------- теми (Д) і коментарі (Е)
+
+    data class Topic(val id: String, val title: String)
+
+    fun topics(groupId: String): List<Topic> {
+        val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Topic(it.getString("id"), it.getString("title")) }
+    }
+
+    private fun saveTopic(groupId: String, id: String, title: String) {
+        if (title.isBlank() || topics(groupId).any { it.id == id }) return
+        val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: JSONArray()
+        a.put(JSONObject().put("id", id).put("title", title))
+        store.put("topics_$groupId", a.toString())
+        addSystemMessage(groupId, "Нова тема: «$title»")
+        emit(Event.GroupChanged(groupId))
+    }
+
+    /** Нова тема в групі. Створює адміністратор (або учасник, якщо їм дозволено додавати). Назва йде зашифрованою. */
+    fun createTopic(groupId: String, title: String): Topic {
+        val g = store.group(groupId) ?: throw IllegalStateException("no_group")
+        if (!g.isAdmin(userId) && !g.membersAdd) throw IllegalStateException("not_admin")
+        val t = Topic(newMsgId(), title.trim().take(60))
+        saveTopic(groupId, t.id, t.title)
+        sendToChat(groupId, basePayload("topic_new", newMsgId(), System.currentTimeMillis()).put("tid", t.id).put("title", t.title))
+        return t
+    }
+
+    fun comments(chatId: String, postId: String): List<Message> = messages(chatId).filter { it.commentOf == postId }
+
     /** Створює чат «Збережене», якщо його ще немає. */
     fun ensureSaved(title: String) {
         if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
@@ -1021,6 +1053,10 @@ class Messenger(
                 p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
                 if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
+                m.topic = p.optString("tp"); m.commentOf = p.optString("cmt")
+                // У каналі учасник може лише коментувати: допис не від адміністратора без «коментар до» не показуємо.
+                val gi = group?.let { store.group(it) }
+                if (gi != null && gi.channel && !gi.isAdmin(sender) && m.commentOf.isEmpty()) return
                 val ttl = p.optLong("ttl")
                 if (ttl > 0) m.expireAt = maxOf(ts, System.currentTimeMillis() - 60_000) + ttl * 1000
                 if (!store.addMessage(m)) return
@@ -1082,6 +1118,11 @@ class Messenger(
                 } catch (x: Exception) { }
                 emit(Event.ContactsChanged); emit(Event.ChatsChanged)
             }
+            "topic_new" -> if (group != null) {
+                val g = store.group(group) ?: return
+                if (!g.isAdmin(sender) && !g.membersAdd) return
+                saveTopic(group, p.getString("tid"), p.optString("title").take(60))
+            }
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.isAdmin(sender) && !g.membersPin) return
@@ -1136,8 +1177,8 @@ class Messenger(
 
     // ---------------------------------------------------------------- групи (Megolm)
 
-    fun createGroup(name: String, members: List<String>): GroupInfo {
-        val r = api.post("/v1/groups", JSONObject().put("name", name).put("members", JSONArray(members)))
+    fun createGroup(name: String, members: List<String>, channel: Boolean = false): GroupInfo {
+        val r = api.post("/v1/groups", JSONObject().put("name", name).put("members", JSONArray(members)).put("channel", channel))
         return onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
     }
 
@@ -1215,7 +1256,8 @@ class Messenger(
             val (pickle, body, _) = crypto.groupEncrypt(g.outPickle, payload.put("g", g.id).toString())
             g.outPickle = pickle; g.outCount++; g.outMembers = sent.joinToString(",")
             store.saveGroup(g)
-            store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString()).toString(), g.id)
+            store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
+                .put("comment", payload.optString("cmt").isNotEmpty()).toString(), g.id)
         }
     }
 

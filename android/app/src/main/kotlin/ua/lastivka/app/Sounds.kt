@@ -38,7 +38,12 @@ object SoundTypes {
         "group" -> R.string.snd_type_group; "channel" -> R.string.snd_type_channel; "call" -> R.string.snd_type_call
         "comment" -> R.string.snd_type_comment; else -> R.string.snd_type_direct
     })
-    fun of(chat: Chat): String = when (chat.kind) { ChatKind.GROUP -> "group"; "channel" -> "channel"; else -> "direct" }
+    fun of(chat: Chat): String = when (chat.kind) {
+        ChatKind.GROUP -> if (try { LastivkaApp.instance.messenger.store.group(chat.id)?.channel == true } catch (e: Exception) { false }) "channel" else "group"
+        "channel" -> "channel"; else -> "direct"
+    }
+    /** Тип для звуку й вигляду сповіщення: коментар до допису каналу — окремо. */
+    fun of(chat: Chat, msg: ua.lastivka.core.model.Message): String = if (msg.commentOf.isNotEmpty()) "comment" else of(chat)
 }
 
 /**

@@ -188,7 +188,7 @@ class Notifier(private val ctx: Context) {
             show == "none" -> { title = ctx.getString(R.string.app_name); text = ctx.getString(R.string.notif_new_message) }
             else -> {
                 // Вигляд сповіщення вибирає людина: частини і їхній порядок (А3).
-                val type = SoundTypes.of(chat)
+                val type = SoundTypes.of(chat, msg)
                 val order = ua.lastivka.core.ReadOrder.decode(m.setting("nf_$type", ""), ua.lastivka.core.ReadOrder.NOTIF_PARTS, ua.lastivka.core.ReadOrder.notifDefault(type))
                 val style = ua.lastivka.core.TimeStyle.decode(m.setting("nfs_$type", ""))
                 val body = when (msg.kind) { MsgKind.VOICE -> ctx.getString(R.string.kind_voice); MsgKind.PHOTO -> ctx.getString(R.string.kind_photo); MsgKind.FILE -> ctx.getString(R.string.kind_file); else -> msg.text }
@@ -201,7 +201,7 @@ class Notifier(private val ctx: Context) {
         val quiet = msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
         val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat), chat)
+        val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat, msg), chat)
         val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
             .setShowWhen(!showsTime) // якщо час уже в тексті, Android його не показує вдруге
             .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)

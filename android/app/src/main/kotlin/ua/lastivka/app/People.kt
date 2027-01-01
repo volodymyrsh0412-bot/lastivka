@@ -71,15 +71,18 @@ class GroupCreateActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         if (BuildInfo.LEVEL < 3) { info(getString(R.string.new_group), getString(R.string.later_versions)); finish(); return }
         val chosen = HashSet<String>()
-        screen(getString(R.string.new_group)) {
-            val name = ui.input(getString(R.string.group_name)).apply { contentDescription = getString(R.string.group_name) }
+        val channel = intent.getBooleanExtra("channel", false)
+        screen(getString(if (channel) R.string.new_channel else R.string.new_group)) {
+            val label = getString(if (channel) R.string.channel_name else R.string.group_name)
+            val name = ui.input(label).apply { contentDescription = label }
             addView(name)
-            addView(ui.text(getString(R.string.group_members_pick), 18))
+            if (channel) addView(ui.text(getString(R.string.channel_explain), 15, p.text2))
+            addView(ui.text(getString(if (channel) R.string.channel_members_pick else R.string.group_members_pick), 18))
             for (c in m.store.contacts().filter { it.state == "friend" }.sortedBy { it.name.lowercase() }) addView(ui.check(c.name, false) { if (it) chosen.add(c.id) else chosen.remove(c.id) })
-            addView(ui.button(getString(R.string.create_group)) {
+            addView(ui.button(getString(if (channel) R.string.create_channel else R.string.create_group)) {
                 val n = name.text.toString().trim()
                 if (n.isEmpty()) { name.error = getString(R.string.group_name_empty); say(getString(R.string.group_name_empty)); return@button }
-                task({ m.createGroup(n, chosen.toList()) }, { g -> startActivity(Intent(this@GroupCreateActivity, ChatActivity::class.java).putExtra("chat", g.id)); finish() })
+                task({ m.createGroup(n, chosen.toList(), channel) }, { g -> startActivity(Intent(this@GroupCreateActivity, ChatActivity::class.java).putExtra("chat", g.id)); finish() })
             })
         }
     }
@@ -122,6 +125,7 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.check(getString(R.string.approve_option), g.approve) { v -> task({ m.groupUpdate(gid, JSONObject().put("approve", v)) }, { build() }) })
             body.addView(ui.check(getString(R.string.members_add_option), g.membersAdd) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_add", v)) }, { build() }) })
             body.addView(ui.check(getString(R.string.members_pin_option), g.membersPin) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_pin", v)) }, { build() }) })
+            if (g.channel) body.addView(ui.check(getString(R.string.comments_option), g.comments) { v -> task({ m.groupUpdate(gid, JSONObject().put("comments", v)) }, { build() }) })
             body.addView(ui.row(getString(R.string.requests_row), getString(R.string.requests_count, g.requests)) { requests() })
             body.addView(ui.row(getString(R.string.bans_row), "") { bans() })
             body.addView(ui.row(getString(R.string.log_row), "") { adminLog() })
