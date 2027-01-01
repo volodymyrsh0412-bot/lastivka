@@ -17,6 +17,8 @@ object WordsDe : WordTable {
         "key_changed" to "Der Sicherheitsschlüssel von {name} hat sich geändert. Vielleicht wurde die App neu installiert oder es ist ein neues Handy. Prüfe den Sicherheitscode.",
         "unknown" to "Unbekannt",
         "not_sent_friends" to "Nicht gesendet: Diese Person nimmt nur Nachrichten von Freunden an.",
+        "room_dm_from" to "Nachricht von einer Person aus dem Raum „{room}“.",
+        "room_dm_gone" to "Nicht gesendet: Ihr seid nicht mehr im selben Raum.",
         "ttl_off" to "aus", "ttl_month" to "1 Monat",
         "ttl_weeks.one" to "{n} Woche", "ttl_weeks.other" to "{n} Wochen",
         "ttl_days.one" to "{n} Tag", "ttl_days.other" to "{n} Tage",
