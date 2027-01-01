@@ -480,6 +480,60 @@ class MessengerTest {
         assertTrue(c.messages(ch.id).any { it.text == "третій" }); assertTrue(b.messages(ch.id).any { it.text == "третій" })
     }
 
+    /** Зб. 10, пункт 8: двофакторний вхід через пошту, очікування нового телефона, «Так, це я», «Забув пароль». */
+    @Test fun twoFactorLogin() {
+        val a = phone("Аня"); val f = phone("Друг"); friends(a, f)
+        a.setMasterPassword("довгий пароль 123", "")
+        // Без другого способу ввімкнути не можна.
+        assertFailsWith<ApiException> { a.setTfa(true, "довгий пароль 123") }
+        a.emailStart("anya@example.invalid", "довгий пароль 123")
+        assertFailsWith<ApiException> { a.emailVerify("000000") }
+        a.emailVerify(a.testCode())
+        assertFailsWith<ApiException> { a.setTfa(true, "неправильний") }
+        a.setTfa(true, "довгий пароль 123")
+        assertTrue(a.tfaState().getBoolean("on"))
+        val handle = a.store.get("handle")!!
+        // Новий телефон: пароль правильний, але вхід чекає підтвердження.
+        val n = phone()
+        n.login(handle, null, "довгий пароль 123", "Новий")
+        assertTrue(n.loginWaiting)
+        assertFailsWith<ApiException> { n.sync() }
+        assertFailsWith<ApiException> { n.refreshContacts() }
+        // Старий телефон працює далі й бачить попередження.
+        f.sendText(a.userId, "ще тут"); f.flushOutbox(); a.sync()
+        assertTrue(a.messages(f.userId).any { it.text == "ще тут" })
+        assertTrue(a.devices().optJSONObject("pending") != null)
+        // Чужа пошта — відповідь та сама, коду немає.
+        n.loginEmailStart("chuzha@example.invalid")
+        // Своя пошта: код, вхід підтверджено.
+        n.loginEmailStart("anya@example.invalid")
+        assertTrue(n.loginEmailVerify(n.testCode()).getBoolean("confirmed"))
+        assertFalse(n.loginWaiting)
+        n.sync()
+        // Старий телефон більше не отримує повідомлень.
+        assertFailsWith<ApiException> { a.sync() }
+        // Вимкнути — лише з другим підтвердженням.
+        assertFailsWith<ApiException> { n.setTfa(false, "довгий пароль 123") }
+        n.emailStart("anya@example.invalid", purpose = "second")
+        n.setTfa(false, "довгий пароль 123", code = n.testCode())
+        assertFalse(n.tfaState().getBoolean("on"))
+        n.setTfa(true, "довгий пароль 123")
+        // «Забув пароль»: пошта, потім «Так, це я» на телефоні, потім новий пароль.
+        val r = phone()
+        r.resetStart(handle, "Після забутого пароля")
+        assertTrue(r.loginWaiting); assertTrue(r.mustSetPassword)
+        r.loginEmailStart("anya@example.invalid")
+        val res = r.loginEmailVerify(r.testCode())
+        assertFalse(res.getBoolean("confirmed"))
+        assertTrue(res.getLong("restricted_until") > System.currentTimeMillis())
+        val pend = n.devices().getJSONObject("pending")
+        n.answerLogin(true, pend.getString("device_id"))
+        assertEquals("active", r.loginStatus().getString("role"))
+        r.setMasterPassword("новий пароль 456", "")
+        assertTrue(r.tfaState().getBoolean("has_password"))
+        assertFalse(r.tfaState().getBoolean("must_set_password"))
+    }
+
     /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
     @Test fun reconnectsAfterDropAndSyncs() {
         val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)

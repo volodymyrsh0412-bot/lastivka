@@ -138,12 +138,74 @@ class Messenger(
 
     // ---------------------------------------------------------------- головний пароль
 
-    fun setMasterPassword(password: String, hint: String) {
+    /** oldPassword, ticket, code — лише коли ввімкнено двофакторний вхід: старий пароль і друге підтвердження (зб. 10). */
+    fun setMasterPassword(password: String, hint: String, oldPassword: String? = null, ticket: String? = null, code: String? = null) {
         val v = Crypto.loginVerifier(userId, password)
-        api.post("/v1/password", JSONObject().put("verifier", v).put("hint", hint))
+        val b = JSONObject().put("verifier", v).put("hint", hint)
+        if (oldPassword != null) b.put("old_verifier", Crypto.loginVerifier(userId, oldPassword))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        api.post("/v1/password", b)
         store.put("has_password", "1")
         store.put("password_hint", hint)
+        store.put("password_check", v)
+        store.put("must_set_password", null)
     }
+
+    // ---------------------------------------------------------------- зб. 10, пункт 8: двофакторний вхід
+
+    /** Стан: on, has_password, google, email, young (телефон доданий менш ніж 7 днів тому), email_on (пошта налаштована на сервері). */
+    fun tfaState(): JSONObject = api.get("/v1/tfa")
+    fun setTfa(on: Boolean, password: String, ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("on", on).put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/tfa", b)
+    }
+    /** Нова пошта: лист із кодом іде на неї. purpose second — код для другого підтвердження на збережену пошту. */
+    fun emailStart(email: String, password: String? = null, purpose: String = "set", ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("email", email).put("purpose", purpose)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/email/start", b)
+    }
+    fun emailVerify(code: String): JSONObject = api.post("/v1/email/verify", JSONObject().put("code", code))
+    fun emailRemove(password: String, ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/email/remove", b)
+    }
+    /** Новий телефон чекає підтвердження входу. */
+    val loginWaiting: Boolean get() = store.get("login_wait") == "1"
+    fun loginStatus(): JSONObject {
+        val r = api.get("/v1/login/status")
+        if (r.optString("role") == "active") finishWaitingLogin()
+        return r
+    }
+    fun loginEmailStart(email: String): JSONObject = api.post("/v1/login/email/start", JSONObject().put("email", email))
+    fun loginEmailVerify(code: String): JSONObject = api.post("/v1/login/email/verify", JSONObject().put("code", code)).also { if (it.optBoolean("confirmed")) finishWaitingLogin() }
+    fun loginGoogle(ticket: String): JSONObject = api.post("/v1/login/google", JSONObject().put("ticket", ticket)).also { if (it.optBoolean("confirmed")) finishWaitingLogin() }
+    private fun finishWaitingLogin() {
+        if (store.get("login_wait") != "1") return
+        store.put("login_wait", null)
+        try { val me = api.get("/v1/me"); me.optJSONObject("profile")?.let { store.put("name", it.optString("name")); store.put("handle", it.optString("handle")) } } catch (e: Exception) { }
+    }
+
+    /** «Забув пароль»: вхід без пароля, далі Google чи пошта і «Так, це я» на старому телефоні або 24 години. */
+    fun resetStart(handle: String, deviceName: String): JSONObject {
+        val r = api.post("/v1/login/reset", JSONObject().put("handle", handle).put("device", deviceName))
+        store.transaction {
+            store.put("user_id", r.getString("user_id")); store.put("token", r.getString("token")); store.put("device_id", r.getString("device_id"))
+            store.put("login_wait", "1"); store.put("must_set_password", "1"); store.put("has_password", null)
+        }
+        api.token = r.getString("token"); replaced = false
+        return r
+    }
+    val mustSetPassword: Boolean get() = store.get("must_set_password") == "1"
+
+    fun logoutOthers(): JSONObject = api.post("/v1/devices/logout_others")
+    /** Вийти на цьому пристрої: сервер забуває пристрій. Листування на телефоні стирає програма. */
+    fun logoutHere(): JSONObject = api.post("/v1/devices/logout")
+    /** Лише для перевірок на комп'ютері. */
+    fun testCode(): String = api.get("/v1/test/code").optString("code")
 
     val hasMasterPassword: Boolean get() = store.get("has_password") == "1"
 
@@ -174,6 +236,8 @@ class Messenger(
             store.put("has_password", "1")
             store.put("password_check", verifier)
             store.put("restricted_until", r.optLong("restricted_until").toString())
+            // Зб. 10: двофакторний вхід — новий телефон чекає підтвердження.
+            store.put("login_wait", if (r.optBoolean("tfa")) "1" else null)
             val p = r.optJSONObject("profile")
             if (p != null) { store.put("name", p.optString("name")); store.put("handle", p.optString("handle")) }
         }

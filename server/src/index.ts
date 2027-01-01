@@ -2,6 +2,7 @@
 // Сервер не бачить тексту повідомлень: телефони шифрують усе самі.
 // Але сервер бачить, хто кому і коли пише. Про це сказано в правилах приватності.
 
+import { emailEnabled, emailHmac, cleanEmail, sendCode } from "./email";
 import type { Env } from "./env";
 import { Directory } from "./directory";
 import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
@@ -129,6 +130,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       push: !!env.FCM_SERVICE_ACCOUNT,
       calls: true,
       turn: !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN),
+      email: emailEnabled(env),
       pow_bits: Number(env.POW_BITS ?? 18),
       max_blob: MAX_BLOB,
       download: downloadUrl(env),
@@ -194,7 +196,19 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const t = await newToken(user);
     const deviceId = randomId(10);
     const r = await mb(env, user).login(typeof b.verifier === "string" ? b.verifier : null, viaGoogle, t.hash, deviceId, cleanName(b.device ?? "Новий телефон"), await ipKey(req, env, user));
-    return json({ user_id: user, token: t.token, device_id: deviceId, profile: r.profile, restricted_until: r.restricted_until });
+    return json({ user_id: user, token: t.token, device_id: deviceId, profile: r.profile, restricted_until: r.restricted_until, tfa: (r as { tfa?: boolean }).tfa === true });
+  }
+
+  // Зб. 10, пункт 8: «Забув пароль» — новий телефон без пароля; далі Google чи пошта і «Так, це я» або 24 години.
+  if (path === "/v1/login/reset" && m === "POST") {
+    const b = await body(req);
+    await limit(env, `reset:${ip(req, env)}`, 10, 3600 * 1000);
+    const user = b.handle ? await dir(env).byHandle(checkHandle(b.handle)) : null;
+    if (!user) throw new HttpError(404, "no_user");
+    const t = await newToken(user);
+    const deviceId = randomId(10);
+    await mb(env, user).resetStart(t.hash, deviceId, cleanName(b.device ?? "Новий телефон"), await ipKey(req, env, user));
+    return json({ user_id: user, token: t.token, device_id: deviceId });
   }
 
   // ---------- вхід через Google (проєкт Google створює власник) ----------
@@ -256,6 +270,34 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   const box = mb(env, me);
 
   // Пристрій, на якому вже відкрито акаунт на іншому телефоні, може лише відповісти «Це ви?».
+  if (auth.role === "wait") {
+    // Зб. 10, пункт 8: вхід чекає підтвердження. До того — ні повідомлень, ні друзів, ні дзвінків.
+    if (path === "/v1/login/status" && m === "GET") return json({ ...(await box.waitInfo(auth.deviceId)), email_on: emailEnabled(env) });
+    if (path === "/v1/login/email/start" && m === "POST") {
+      const b = await body(req);
+      await limit(env, `mail:${ip(req, env)}`, 20, 3600 * 1000);
+      const email = cleanEmail(b.email);
+      if (!emailEnabled(env) || !email) throw new HttpError(400, "bad_email");
+      const h = await emailHmac(env, email);
+      // Чи є така пошта — не кажемо: відповідь завжди однакова.
+      if (await box.emailMatches(h)) { const code = await box.codeStart("login", h, auth.deviceId); if (code) await sendCode(env, email, code); }
+      return json({ ok: true });
+    }
+    if (path === "/v1/login/email/verify" && m === "POST") {
+      const b = await body(req);
+      if (!(await box.codeCheck("login", String(b.code ?? ""), auth.deviceId))) throw new HttpError(403, "bad_code");
+      return json(await box.factorDone(auth.deviceId, "email"));
+    }
+    if (path === "/v1/login/google" && m === "POST") {
+      const b = await body(req);
+      const t = await dir(env).takeTicket(String(b.ticket ?? ""));
+      if (!t || (await box.googleSub()) !== t.sub) throw new HttpError(403, "bad_ticket");
+      return json(await box.factorDone(auth.deviceId, "google"));
+    }
+    if (path === "/v1/test/code" && m === "GET" && env.TEST_HOOKS === "1") return json({ code: await box.testCode() });
+    throw new HttpError(403, "login_waiting", String(auth.restrictedUntil));
+  }
+
   if (auth.role !== "active") {
     if (path === "/v1/devices/answer" && m === "POST") {
       const b = await body(req);
@@ -271,14 +313,88 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/me" && m === "GET") return json({ profile: await box.profile(me), settings: await box.settings(), device_id: auth.deviceId, restricted_until: auth.restrictedUntil });
 
   // Лише для автоматичних перевірок на комп'ютері (у справжньому сервері вимкнено).
+  if (path === "/v1/test/code" && m === "GET" && env.TEST_HOOKS === "1") return json({ code: await box.testCode() });
   if (path === "/v1/test/shift" && m === "POST" && env.TEST_HOOKS === "1") {
     const b = await body(req);
     return json(await box.testShift(Number(b.ms ?? 0)));
   }
 
   // Новий телефон, вхід ще не підтверджено: писати й читати можна, змінювати акаунт — ні.
-  const guarded = ["/v1/devices/remove", "/v1/password", "/v1/me/keys", "/v1/google/link", "/v1/login/unlock"].includes(path) && m !== "GET";
+  const guarded = ["/v1/devices/remove", "/v1/password", "/v1/me/keys", "/v1/google/link", "/v1/login/unlock", "/v1/tfa", "/v1/email/start", "/v1/email/verify", "/v1/devices/logout_others"].includes(path) && m !== "GET";
   if (guarded || (path === "/v1/me" && m === "DELETE")) requireConfirmed(auth);
+
+  // ---------- зб. 10, пункт 8: двофакторний вхід ----------
+  const tfaPaths = ["/v1/tfa", "/v1/email/start", "/v1/email/verify", "/v1/email/remove", "/v1/devices/logout_others", "/v1/password", "/v1/google/link"];
+  const tfa = tfaPaths.includes(path) || (path === "/v1/me" && m === "DELETE") ? await box.tfaState(auth.deviceId)
+    : { on: false, has_password: false, google: false, email: false, young: false, must_set_password: false };
+  /** Друге підтвердження для важливих змін: квиток Google або код із пошти. */
+  const second = async (b: Record<string, unknown>): Promise<boolean> => {
+    if (typeof b.ticket === "string" && b.ticket) { const t = await dir(env).takeTicket(b.ticket); return !!t && (await box.googleSub()) === t.sub; }
+    if (typeof b.code === "string" && b.code) return (await box.codeCheck("second", b.code, auth.deviceId)) !== null;
+    return false;
+  };
+  /** Телефон, доданий менш ніж 7 днів тому, не може міняти захист акаунта, коли ввімкнено двофакторний вхід. */
+  const notYoung = () => { if (tfa.on && tfa.young) throw new HttpError(403, "too_new"); };
+  const notifySecurity = async (what: string) => { await sys(env, me, { kind: "security", what, device: auth.deviceId, ts: Date.now() }); };
+
+  if (path === "/v1/login/status" && m === "GET") return json({ ...(await box.waitInfo(auth.deviceId)), email_on: emailEnabled(env) });
+  if (path === "/v1/tfa" && m === "GET") return json({ ...tfa, email_on: emailEnabled(env) });
+  if (path === "/v1/tfa" && m === "POST") {
+    const b = await body(req);
+    if (!(await box.checkVerifier(b.verifier))) throw new HttpError(403, "wrong_password");
+    if (b.on === true) {
+      if (!tfa.has_password) throw new HttpError(400, "no_password");
+      if (!tfa.google && !tfa.email) throw new HttpError(400, "no_second_factor");
+      await box.setTfa(true);
+      await notifySecurity("tfa_on");
+    } else {
+      notYoung();
+      if (tfa.on && !(await second(b))) throw new HttpError(403, "need_second");
+      await box.setTfa(false);
+      await notifySecurity("tfa_off");
+    }
+    return json({ ok: true, ...(await box.tfaState(auth.deviceId)) });
+  }
+  if (path === "/v1/email/start" && m === "POST") {
+    // Нова пошта або друге підтвердження кодом. Людина щоразу вводить адресу сама.
+    const b = await body(req);
+    await limit(env, `mail:${ip(req, env)}`, 20, 3600 * 1000);
+    const email = cleanEmail(b.email);
+    if (!emailEnabled(env) || !email) throw new HttpError(400, "bad_email");
+    const h = await emailHmac(env, email);
+    if (b.purpose === "second") {
+      if (await box.emailMatches(h)) { const code = await box.codeStart("second", h, auth.deviceId); if (code) await sendCode(env, email, code); }
+      return json({ ok: true });
+    }
+    if (!(await box.checkVerifier(b.verifier))) throw new HttpError(403, "wrong_password");
+    notYoung();
+    if (tfa.on && tfa.email && !(await second(b))) throw new HttpError(403, "need_second");
+    const code = await box.codeStart("set", h, auth.deviceId);
+    if (!code) throw new HttpError(429, "slow_down");
+    if (!(await sendCode(env, email, code))) throw new HttpError(502, "mail_failed");
+    return json({ ok: true });
+  }
+  if (path === "/v1/email/verify" && m === "POST") {
+    const b = await body(req);
+    const h = await box.codeCheck("set", String(b.code ?? ""), auth.deviceId);
+    if (!h) throw new HttpError(403, "bad_code");
+    await box.setEmailHmac(h);
+    await notifySecurity("email_changed");
+    return json({ ok: true });
+  }
+  if (path === "/v1/email/remove" && m === "POST") {
+    const b = await body(req);
+    if (!(await box.checkVerifier(b.verifier))) throw new HttpError(403, "wrong_password");
+    notYoung();
+    if (tfa.on && !tfa.google) throw new HttpError(400, "last_factor");
+    if (tfa.on && !(await second(b))) throw new HttpError(403, "need_second");
+    await box.setEmailHmac(null);
+    await notifySecurity("email_removed");
+    return json({ ok: true });
+  }
+  if (path === "/v1/devices/logout" && m === "POST") return json(await box.logout(auth.deviceId, false));
+  if (path === "/v1/devices/logout_others" && m === "POST") { notYoung(); const r = await box.logout(auth.deviceId, true); await notifySecurity("logout_others"); return json(r); }
+  if (tfa.on && ((path === "/v1/me" && m === "DELETE") || (path === "/v1/google/link" && m === "POST"))) notYoung();
 
   // Сервери для дзвінків: STUN завжди; TURN — якщо власник поклав ключ Cloudflare (кроки в server/windows/turn-kroky.txt).
   if (path === "/v1/turn" && m === "GET") {
@@ -344,7 +460,15 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/v1/password" && m === "POST") {
     const b = await body(req);
     if (typeof b.verifier !== "string" || b.verifier.length < 40) throw new HttpError(400, "bad_verifier");
+    // Зб. 10: з двофакторним входом — старий пароль і друге підтвердження. Після «Забув пароль» — один раз без них.
+    if (tfa.on && tfa.has_password && !tfa.must_set_password) {
+      notYoung();
+      if (!(await box.checkVerifier(b.old_verifier))) throw new HttpError(403, "wrong_password");
+      if (!(await second(b))) throw new HttpError(403, "need_second");
+    }
     await box.setPassword(b.verifier, String(b.hint ?? ""));
+    await box.passwordSet(auth.deviceId);
+    if (tfa.has_password) await notifySecurity("password_changed");
     return json({ ok: true });
   }
 
