@@ -340,6 +340,10 @@ class MessengerTest {
         b.callRinging(a.userId, id); a.sync()
         assertTrue(events.filterIsInstance<Event.CallRinging>().any { it.callId == id && it.peer == b.userId })
         assertTrue(a.messages(b.userId).none { it.text.contains("call_ringing") })
+        // Зб. 11, пункт 8: знаки «у мене друга лінія» і утримання.
+        b.callWaiting(a.userId, id); b.callHold(a.userId, id, true); b.callHold(a.userId, id, false); a.sync()
+        assertTrue(events.filterIsInstance<Event.CallWaiting>().any { it.callId == id })
+        assertEquals(listOf(true, false), events.filterIsInstance<Event.CallHold>().filter { it.callId == id }.map { it.on })
         b.answerCall(a.userId, id, "v=0 answer"); a.sync()
         assertEquals("v=0 answer", events.filterIsInstance<Event.CallAnswer>().single { it.callId == id }.sdp)
         a.callConnected(id); b.callConnected(id)

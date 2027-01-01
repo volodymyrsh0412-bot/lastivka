@@ -46,6 +46,10 @@ sealed class Event {
     data class CallEnded(val peer: String, val callId: String, val reason: String) : Event()
     /** Зб. 10, пункт 14: телефон співрозмовника справді задзвонив. */
     data class CallRinging(val peer: String, val callId: String) : Event()
+    /** Зб. 11, пункт 8: у того, кому дзвоню, уже триває розмова — мій дзвінок у нього другий. */
+    data class CallWaiting(val peer: String, val callId: String) : Event()
+    /** Зб. 11, пункт 8: співрозмовник поставив мене на утримання (on=true) або повернувся (false). */
+    data class CallHold(val peer: String, val callId: String, val on: Boolean) : Event()
     object CallsChanged : Event()
 }
 
@@ -1145,6 +1149,10 @@ class Messenger(
 
     /** Зб. 10, пункт 14: знак «дзвоню» — наш телефон показав вхідний дзвінок. Стара програма цей знак мовчки пропускає. */
     fun callRinging(peer: String, callId: String) = sendCall(peer, "call_ringing", callId) {}
+    /** Зб. 11: «я розмовляю, твій дзвінок у мене другий». Стара програма пропускає цей знак. */
+    fun callWaiting(peer: String, callId: String) = sendCall(peer, "call_waiting", callId) {}
+    /** Зб. 11: утримання. Стара програма цей знак пропускає — тоді лише ми самі вимикаємо свій мікрофон і звук. */
+    fun callHold(peer: String, callId: String, on: Boolean) = sendCall(peer, "call_hold", callId) { put("on", on) }
 
     /** З'єднання встановлено: з цього моменту рахується тривалість. */
     fun callConnected(callId: String) { if (callId !in activeCalls) activeCalls[callId] = System.currentTimeMillis(); updateCall(callId) { it.result = "answered" } }
@@ -1178,6 +1186,8 @@ class Messenger(
                 }
             }
             "call_ringing" -> emit(Event.CallRinging(sender, id))
+            "call_waiting" -> emit(Event.CallWaiting(sender, id))
+            "call_hold" -> emit(Event.CallHold(sender, id, p.optBoolean("on")))
             "call_answer" -> {
                 updateCall(id) { it.result = "answered" }
                 emit(Event.CallAnswer(sender, id, p.optString("sdp")))
@@ -1493,7 +1503,7 @@ class Messenger(
                 if (!g.isAdmin(sender)) return
                 applyTopicEdit(group, p)
             }
-            "call_offer", "call_answer", "call_end", "call_ringing" -> if (group == null) handleCall(sender, kind, p, serverTs)
+            "call_offer", "call_answer", "call_end", "call_ringing", "call_waiting", "call_hold" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.adminMay(sender, "pin") && !g.membersPin) return

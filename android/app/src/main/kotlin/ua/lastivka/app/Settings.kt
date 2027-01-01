@@ -39,7 +39,7 @@ object SettingsMenu {
         R.string.help_title to HelpSettingsActivity::class.java,
         R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
-        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.call_waiting_setting to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
@@ -291,6 +291,8 @@ class SettingsActivity : BaseActivity() {
         check("voice_earpiece", true, R.string.voice_earpiece)
         // Зб. 10, 14В: коли працює диктор, дзвінок і так починається через динамік; цей перемикач — для всіх дзвінків.
         check("call_start_speaker", false, R.string.call_start_speaker)
+        // Зб. 11, пункт 8: вимкнено — як раніше, «зайнято», і лишається «Пропущений».
+        check("call_waiting", true, R.string.call_waiting_setting)
         check("raise_to_record", false, R.string.raise_to_record)
         // Зб. 10, 13А: від початку запис без слів — лише щиглик і вібрація.
         check("voice_words", false, R.string.voice_words)

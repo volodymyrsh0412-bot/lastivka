@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -238,6 +239,69 @@ class ScreensTest {
         assertTrue("«Звук через» без навушників", find("Звук через") == null)
         assertTrue("немає «Динамік»", find("Динамік") != null)
         Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
+    /** Зб. 11, пункт 8: другий виклик, утримання, перемикання, завершення кожної, відхилення, «сам поклав слухавку». */
+    @Test fun secondCallAndHold() {
+        demoData(false)
+        val app = app(); val m = app.messenger
+        Calls.testNoMedia = true
+        try {
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app)
+            val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app, CallActivity::class.java)).setup(); idle()
+            fun has(prefix: String): Boolean { val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, prefix, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); return out.isNotEmpty() }
+            assertTrue("«Утримати» під час звичайної розмови", has("Утримати"))
+            // Другий виклик від Петра.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("petroooo", "c2", "v=0", false), m); idle()
+            assertEquals("petroooo", Calls.other?.peer)
+            assertEquals("irynaaaa", Calls.cur?.peer)
+            assertTrue("немає «Утримати й відповісти»", has("Утримати й відповісти: Петро"))
+            assertTrue(has("Завершити й відповісти: Петро")); assertTrue(has("Відхилити: Петро"))
+            shot(c.get(), "svitla-41c-druhyi-vyklyk")
+            // Третій — «зайнято»: друга лінія лишається Петрова.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c3", "v=0", false), m); idle()
+            assertEquals("petroooo", Calls.other?.peer)
+            // Утримати й відповісти.
+            Calls.holdAndAnswer(app); idle()
+            assertEquals("petroooo", Calls.cur?.peer); assertEquals(Calls.State.CONNECTED, Calls.state)
+            assertTrue("Ірина на утриманні", Calls.other?.held == true)
+            assertTrue("немає «Перемкнути»", has("Перемкнути на Ірина"))
+            shot(c.get(), "svitla-41d-dvi-rozmovy")
+            // Перемкнути.
+            Calls.switchCalls(); idle()
+            assertEquals("irynaaaa", Calls.cur?.peer); assertTrue(Calls.cur?.held == false); assertTrue(Calls.other?.held == true)
+            // Ірина поклала слухавку — розмова з Петром сама продовжується.
+            Calls.onRemoteEnd(Calls.cur!!, ua.lastivka.core.Event.CallEnded("irynaaaa", Calls.cur!!.callId, "ended")); idle()
+            assertEquals("petroooo", Calls.cur?.peer); assertTrue(Calls.cur?.held == false); assertTrue(Calls.other == null)
+            // Ще один виклик — відхилити.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c4", "v=0", false), m); idle()
+            Calls.rejectSecond(); idle()
+            assertTrue(Calls.other == null); assertEquals("petroooo", Calls.cur?.peer)
+            // Ще один — він сам поклав слухавку: розмова триває.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c5", "v=0", false), m); idle()
+            Calls.onRemoteEnd(Calls.other!!, ua.lastivka.core.Event.CallEnded("olenaaaa", "c5", "timeout")); idle()
+            assertTrue(Calls.other == null); assertEquals(Calls.State.CONNECTED, Calls.state)
+            // Мене поставили на утримання і повернулися.
+            Calls.onRemoteHold(Calls.cur!!, true); idle(); assertTrue(Calls.remoteHeld)
+            Calls.onRemoteHold(Calls.cur!!, false); idle(); assertFalse(Calls.remoteHeld)
+            // Завершити й відповісти: Петра завершено, Олена — поточна.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c6", "v=0", false), m); idle()
+            Calls.endAndAnswer(app); idle()
+            assertEquals("olenaaaa", Calls.cur?.peer); assertTrue(Calls.other == null)
+            // Утримати / повернутися, потім завершити — ліній немає.
+            Calls.toggleHold(); assertTrue(Calls.held); Calls.toggleHold(); assertFalse(Calls.held)
+            Calls.hangUp(); idle()
+            assertFalse(Calls.active)
+            // Вимкнено «Другий виклик»: під час розмови — «зайнято».
+            m.setSetting("call_waiting", false)
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app)
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("petroooo", "c7", "v=0", false), m); idle()
+            assertTrue(Calls.other == null)
+            m.setSetting("call_waiting", true)
+        } finally {
+            Calls.testNoMedia = false
+            Calls.preview(Calls.State.IDLE, "", false, app)
+        }
     }
 
     /** Зб. 11, пункт 1: вхідний — фокус і опис «Прийняти» з іменем того, хто дзвонить; «Грати/Пауза» приймає. */
