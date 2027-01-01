@@ -216,7 +216,8 @@ class ChatActivity : BaseActivity() {
         }
     }
 
-    private fun announce(text: String) { announcer.text = text }
+    // Зб. 10: під час запису програма мовчить, щоб голос диктора не потрапив у голосове.
+    private fun announce(text: String) { if (VoiceRecorder.active) return; announcer.text = text }
 
     /** Після запису, коли далі грати нічого, фокус диктора повертається на його повідомлення (1.4). */
     private fun focusMessage(msgId: String) {
@@ -632,6 +633,15 @@ class ChatActivity : BaseActivity() {
         }
         bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actionBtn = ui.icon(R.drawable.ic_mic, getString(R.string.voice_message), p.blue) { onAction() }
+        // Зб. 10: подвійний дотик з утриманням — запис, поки тримаєте палець; відпустили — вибір.
+        actionBtn.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> touchDown = true
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { touchDown = false; if (holdActive) onHoldRelease() }
+            }
+            false
+        }
+        actionBtn.setOnLongClickListener { onHoldStart(); true }
         bar.addView(actionBtn)
         updateAction()
         return bar
@@ -640,16 +650,73 @@ class ChatActivity : BaseActivity() {
     private fun updateAction() {
         val hasText = input.text.isNotBlank()
         when {
-            recorder.recording -> { actionBtn.setImageResource(R.drawable.ic_send); actionBtn.contentDescription = getString(R.string.send_voice) }
+            recorder.recording || recordStarting -> { actionBtn.setImageResource(R.drawable.ic_send); actionBtn.contentDescription = getString(R.string.send_voice) }
             hasText -> { actionBtn.setImageResource(R.drawable.ic_send); actionBtn.contentDescription = getString(if (editing != null) R.string.save_edit else R.string.send) }
             else -> { actionBtn.setImageResource(R.drawable.ic_mic); actionBtn.contentDescription = getString(R.string.voice_message) }
         }
     }
 
+    // ---------- зб. 10: два способи запису голосового
+    private var touchDown = false          // палець на кнопці (звичайний дотик або утримання через диктор)
+    private var holdActive = false         // іде запис утриманням: відпустили — вибір
+    private var longPressMode = false      // диктор дав лише довге натискання без відпускання
+    private var recordStarting = false     // запис уже замовлено, але ще не почався (пауза для диктора)
+    private var stopAfterStart = false     // відпустили раніше, ніж запис почався
+
     private fun onAction() {
-        if (recorder.recording) stopRecording(send = true)
+        if (recordStarting) { stopAfterStart = true; return }
+        if (recorder.recording) {
+            // Запис після довгого натискання диктора: наступний подвійний дотик зупиняє і дає вибір.
+            if (longPressMode) { longPressMode = false; stopRecording(send = true, choice = true) }
+            // Звичайний: другий подвійний дотик одразу надсилає, без меню.
+            else stopRecording(send = true)
+        }
         else if (input.text.isNotBlank()) sendText()
         else startRecording()
+    }
+
+    private fun onHoldStart() {
+        if (input.text.isNotBlank() && !recorder.recording) return
+        if (recorder.recording || recordStarting) {
+            // Запис уже йде: утримання зупиняє його; вибір — коли відпустите (або одразу, якщо диктор не передає відпускання).
+            if (recordStarting) { stopAfterStart = true; return }
+            if (touchDown) { holdActive = true; pendingChoiceStop() } else stopRecording(send = true, choice = true)
+            return
+        }
+        if (touchDown) { holdActive = true; startRecording() } else { longPressMode = true; startRecording() }
+    }
+
+    private var stoppedForChoice: Pair<java.io.File, Long>? = null
+    private fun pendingChoiceStop() {
+        endRecordSession(); recordBar.visibility = View.GONE
+        val r = recorder.stop(); ChatSounds.play(this, "rec_end"); updateAction()
+        stoppedForChoice = r
+        if (r == null) { holdActive = false; announce(getString(R.string.recording_too_short)) }
+    }
+
+    private fun onHoldRelease() {
+        holdActive = false
+        val ready = stoppedForChoice
+        if (ready != null) { stoppedForChoice = null; showChoice(ready); return }
+        if (recordStarting) { stopAfterStart = true; return }
+        if (recorder.recording) stopRecording(send = true, choice = true)
+    }
+
+    /** Після запису утриманням: «Надіслати», «Прослухати», «Записати знову», «Видалити». Фокус на «Надіслати». */
+    private fun showChoice(r: Pair<java.io.File, Long>) {
+        pendingVoice = r
+        val items = arrayOf(getString(R.string.send), getString(R.string.voice_listen), getString(R.string.voice_rerecord), getString(R.string.voice_delete))
+        val d = AlertDialog.Builder(this).setTitle(getString(R.string.voice_choice_title, r.second / 1000)).setItems(items) { _, i ->
+            val pv = pendingVoice ?: return@setItems
+            when (i) {
+                0 -> { pendingVoice = null; sendVoice(pv); actionBtn.post { actionBtn.requestFocus() } }
+                1 -> { VoicePlayer.play(this, "preview", pv.first, {}); showChoice(pv) }
+                2 -> { pendingVoice = null; pv.first.delete(); startRecording() }
+                else -> { pendingVoice = null; pv.first.delete(); announce(getString(R.string.voice_deleted)); actionBtn.post { actionBtn.requestFocus() } }
+            }
+        }.setOnCancelListener { /* закрили кнопкою «Назад»: запис лишається, можна знову відкрити утриманням */ pendingVoice?.let { pv -> pendingVoice = null; pv.first.delete(); announce(getString(R.string.voice_deleted)) } }.create()
+        d.show()
+        d.listView?.postDelayed({ d.listView?.getChildAt(0)?.let { it.requestFocus(); it.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) } }, 300)
     }
 
     /** kind: text, voice, media, files, polls. text — щоб перевірити посилання (6.1, 6.6). */
@@ -702,23 +769,31 @@ class ChatActivity : BaseActivity() {
     // ---------- голосові
 
     private fun startRecording(quiet: Boolean = false) {
-        if (!canWrite("voice")) return
+        if (!canWrite("voice")) { holdActive = false; longPressMode = false; return }
         discardPending()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            holdActive = false; longPressMode = false
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         VoicePlayer.stop()
+        // Голос диктора не має потрапити в запис: назва кнопки міняється ДО запису, потім пауза, щоб диктор договорив,
+        // і лише тоді сигнал і запис. Під час запису програма нічого не озвучує. Мікрофон — з приглушенням відлуння.
+        recordStarting = true; stopAfterStart = false
+        updateAction()
         if (!quiet) announce(getString(R.string.recording_started))
-        // Пауза, щоб диктор договорив і його голос не потрапив у запис.
         app.main.postDelayed({
             VoiceRecorder.beep(this) {
-                if (!recorder.start()) { ChatSounds.play(this, "error"); info(getString(R.string.error_title), getString(R.string.mic_error)); return@beep }
+                recordStarting = false
+                if (!recorder.start()) { holdActive = false; longPressMode = false; updateAction(); ChatSounds.play(this, "error"); info(getString(R.string.error_title), getString(R.string.mic_error)); return@beep }
                 recordBar.visibility = View.VISIBLE
                 updateAction()
                 tick()
                 startRecordSession()
+                actionBtn.requestFocus()
+                // Відпустили палець раніше, ніж запис почався: запис надто короткий.
+                if (stopAfterStart) { stopAfterStart = false; holdActive = false; longPressMode = false; stopRecording(send = false) }
             }
-        }, if (quiet) 200 else 900)
+        }, if (quiet) 200 else 1200)
     }
 
     private fun tick() {
@@ -763,8 +838,7 @@ class ChatActivity : BaseActivity() {
         ChatSounds.play(this, "rec_end")
         updateAction()
         if (r == null) { announce(getString(R.string.recording_too_short)); return }
-        showPreview(r)
-        announce(getString(R.string.record_stop_listen))
+        showChoice(r)
         app.main.postDelayed({ pendingVoice?.let { VoicePlayer.play(this, "preview", it.first, {}) } }, 700)
     }
 
@@ -778,15 +852,17 @@ class ChatActivity : BaseActivity() {
         return super.dispatchTouchEvent(e)
     }
 
-    private fun stopRecording(send: Boolean) {
+    private fun stopRecording(send: Boolean, choice: Boolean = false) {
         endRecordSession()
         recordBar.visibility = View.GONE
         if (!send) { recorder.cancel(); announce(getString(R.string.recording_cancelled)); updateAction(); return }
         val r = recorder.stop()
         ChatSounds.play(this, "rec_end")
         updateAction()
+        actionBtn.requestFocus()
         if (r == null) { announce(getString(R.string.recording_too_short)); return }
-        if (m.settingBool("voice_send_now", false)) sendVoice(r) else showPreview(r)
+        // Зб. 10: звичайний запис — одразу надіслати; утримання — вибір.
+        if (choice) showChoice(r) else sendVoice(r)
     }
 
     private fun sendVoice(r: Pair<java.io.File, Long>) {

@@ -39,7 +39,7 @@ object SettingsMenu {
         R.string.help_title to HelpSettingsActivity::class.java,
         R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
-        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.voice_send_now to 4, R.string.raise_to_record to 4,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.raise_to_record to 4,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
@@ -275,7 +275,6 @@ class SettingsActivity : BaseActivity() {
         check("music_autoplay", true, R.string.music_autoplay)
         check("video_autoplay", false, R.string.video_autoplay)
         check("voice_earpiece", true, R.string.voice_earpiece)
-        check("voice_send_now", false, R.string.voice_send_now)
         check("raise_to_record", false, R.string.raise_to_record)
         body.addView(ui.text(getString(R.string.raise_to_record_explain), 15, p.text2))
         body.addView(ui.text(getString(R.string.voice_size_info), 15, p.text2))
