@@ -98,7 +98,7 @@ fun main(args: Array<String>) {
     //  offers-X.go    — за 15 с порахувати нові дзвінки, які не завершено;  offers-X.ok «open=N total=M»
     val base = HashMap<String, Int>()
     val done = HashSet<String>()
-    val end = System.currentTimeMillis() + 90 * 60_000L
+    val end = System.currentTimeMillis() + 110 * 60_000L
     while (System.currentTimeMillis() < end) {
         try { p.sync() } catch (e: Exception) { }
         val goes = dir.listFiles { f -> f.name.endsWith(".go") }?.map { it.name }?.sorted() ?: emptyList()

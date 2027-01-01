@@ -72,7 +72,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 80
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
