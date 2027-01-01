@@ -33,6 +33,8 @@ sealed class Event {
     object DeviceReplaced : Event()
     /** Зб. 10: змінено захист акаунта (пароль, пошта, Google, двофакторний вхід, вихід на інших). */
     data class Security(val what: String) : Event()
+    /** Зб. 11: попередження власникові сервера (трафік посередника для дзвінків). */
+    data class OwnerNotice(val what: String, val provider: String, val gb: Int, val quota: Int) : Event()
     /** Зб. 10, пункт 13В: хтось друкує (t) чи записує голосове (v) у чаті; порожньо — перестав. */
     data class Typing(val chatId: String, val user: String, val state: String) : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
@@ -44,6 +46,10 @@ sealed class Event {
     data class CallEnded(val peer: String, val callId: String, val reason: String) : Event()
     /** Зб. 10, пункт 14: телефон співрозмовника справді задзвонив. */
     data class CallRinging(val peer: String, val callId: String) : Event()
+    /** Зб. 11, пункт 8: у того, кому дзвоню, уже триває розмова — мій дзвінок у нього другий. */
+    data class CallWaiting(val peer: String, val callId: String) : Event()
+    /** Зб. 11, пункт 8: співрозмовник поставив мене на утримання (on=true) або повернувся (false). */
+    data class CallHold(val peer: String, val callId: String, val on: Boolean) : Event()
     object CallsChanged : Event()
 }
 
@@ -161,6 +167,14 @@ class Messenger(
 
     /** Стан: on, has_password, google, email, young (телефон доданий менш ніж 7 днів тому), email_on (пошта налаштована на сервері). */
     fun tfaState(): JSONObject = api.get("/v1/tfa")
+
+    /** Підключити або замінити Google. Зб. 11: з двофакторним входом — пароль і друге підтвердження старим Google чи поштою. */
+    fun linkGoogle(ticket: String, password: String? = null, secondTicket: String? = null, code: String? = null) {
+        val b = JSONObject().put("ticket", ticket)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (secondTicket != null) b.put("second_ticket", secondTicket); if (code != null) b.put("code", code)
+        api.post("/v1/google/link", b)
+    }
     fun setTfa(on: Boolean, password: String, ticket: String? = null, code: String? = null): JSONObject {
         val b = JSONObject().put("on", on).put("verifier", Crypto.loginVerifier(userId, password))
         if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
@@ -1135,6 +1149,10 @@ class Messenger(
 
     /** Зб. 10, пункт 14: знак «дзвоню» — наш телефон показав вхідний дзвінок. Стара програма цей знак мовчки пропускає. */
     fun callRinging(peer: String, callId: String) = sendCall(peer, "call_ringing", callId) {}
+    /** Зб. 11: «я розмовляю, твій дзвінок у мене другий». Стара програма пропускає цей знак. */
+    fun callWaiting(peer: String, callId: String) = sendCall(peer, "call_waiting", callId) {}
+    /** Зб. 11: утримання. Стара програма цей знак пропускає — тоді лише ми самі вимикаємо свій мікрофон і звук. */
+    fun callHold(peer: String, callId: String, on: Boolean) = sendCall(peer, "call_hold", callId) { put("on", on) }
 
     /** З'єднання встановлено: з цього моменту рахується тривалість. */
     fun callConnected(callId: String) { if (callId !in activeCalls) activeCalls[callId] = System.currentTimeMillis(); updateCall(callId) { it.result = "answered" } }
@@ -1168,6 +1186,8 @@ class Messenger(
                 }
             }
             "call_ringing" -> emit(Event.CallRinging(sender, id))
+            "call_waiting" -> emit(Event.CallWaiting(sender, id))
+            "call_hold" -> emit(Event.CallHold(sender, id, p.optBoolean("on")))
             "call_answer" -> {
                 updateCall(id) { it.result = "answered" }
                 emit(Event.CallAnswer(sender, id, p.optString("sdp")))
@@ -1184,6 +1204,9 @@ class Messenger(
             }
         }
     }
+
+    /** Зб. 11: скільки пройшло через посередника за дзвінок (приблизно) — сервер рахує гігабайти за місяць. */
+    fun reportTurnUsage(provider: String, bytes: Long) { if (provider.isNotEmpty() && bytes > 0) try { api.post("/v1/turn/usage", JSONObject().put("provider", provider).put("bytes", bytes)) } catch (e: Exception) { } }
 
     /** Сервери для з'єднання: STUN, а якщо власник налаштував Cloudflare TURN — і тимчасовий доступ до TURN. */
     fun iceServers(): JSONObject = try { api.get("/v1/turn") } catch (e: Exception) { JSONObject().put("ice_servers", JSONArray().put(JSONObject().put("urls", JSONArray().put("stun:stun.cloudflare.com:3478")))).put("turn", false) }
@@ -1480,7 +1503,7 @@ class Messenger(
                 if (!g.isAdmin(sender)) return
                 applyTopicEdit(group, p)
             }
-            "call_offer", "call_answer", "call_end", "call_ringing" -> if (group == null) handleCall(sender, kind, p, serverTs)
+            "call_offer", "call_answer", "call_end", "call_ringing", "call_waiting", "call_hold" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.adminMay(sender, "pin") && !g.membersPin) return
@@ -1506,6 +1529,7 @@ class Messenger(
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
             "security" -> emit(Event.Security(e.optString("what")))
+            "owner_notice" -> emit(Event.OwnerNotice(e.optString("what"), e.optString("provider"), e.optInt("gb"), e.optInt("quota")))
             "friend" -> {
                 val user = e.getString("user")
                 val c = store.contact(user) ?: Contact(user, e.optString("name"), "friend")
@@ -1762,9 +1786,13 @@ class Messenger(
 
     // ---------------------------------------------------------------- видалення акаунта
 
-    fun deleteAccount() {
+    /** Зб. 11: з двофакторним входом — пароль і друге підтвердження (квиток Google або код із пошти). */
+    fun deleteAccount(password: String? = null, ticket: String? = null, code: String? = null) {
         val groups = JSONArray(); store.groups().filter { !it.left }.forEach { groups.put(it.id) }
-        api.delete("/v1/me", JSONObject().put("groups", groups))
+        val b = JSONObject().put("groups", groups)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        api.delete("/v1/me", b)
         wipeLocal()
     }
 

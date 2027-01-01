@@ -41,6 +41,41 @@ object Diagnostics {
         try { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } catch (e: Exception) { }
     }
 
+    fun isSamsung() = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+
+    /** Кроки для Samsung: «сплячі програми» вимикають Ластівку, і дзвінок не приходить, поки її не відкрити. */
+    fun samsungSteps(a: Activity) {
+        AlertDialog.Builder(a).setTitle(R.string.samsung_title).setMessage(R.string.samsung_steps)
+            .setPositiveButton(R.string.open_battery_settings) { _, _ ->
+                try { a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.packageName))) } catch (e: Exception) { }
+            }.setNegativeButton(R.string.close, null).show()
+    }
+
+    /**
+     * Зб. 11, пункт 2: щоб вхідний дзвінок було видно на заблокованому телефоні, потрібні дозвіл на весь екран (Android 14+)
+     * і робота у фоні без обмежень. Під час першого запуску кажемо, чого бракує, і відкриваємо потрібне налаштування.
+     */
+    fun callReadinessOnce(a: Activity, then: () -> Unit) {
+        val app = a.applicationContext as LastivkaApp
+        val m = app.messenger
+        if (m.settingBool("calls_ready_asked", false)) { then(); return }
+        val full = fullScreenAllowed(a); val battery = batteryUnrestricted(a)
+        if (full && battery && !isSamsung()) { m.setSetting("calls_ready_asked", true); then(); return }
+        m.setSetting("calls_ready_asked", true)
+        val lines = ArrayList<String>()
+        if (!full) lines.add(a.getString(R.string.ready_need_fullscreen))
+        if (!battery) lines.add(a.getString(R.string.ready_need_battery))
+        if (isSamsung()) lines.add(a.getString(R.string.ready_samsung))
+        AlertDialog.Builder(a).setTitle(R.string.ready_title).setMessage(a.getString(R.string.ready_text) + "\n\n" + lines.joinToString("\n\n"))
+            .setPositiveButton(R.string.open_settings) { _, _ ->
+                when {
+                    !full -> openFullScreenSettings(a)
+                    !battery -> askBattery(a)
+                    else -> samsungSteps(a)
+                }
+            }.setNegativeButton(R.string.later) { _, _ -> then() }.show()
+    }
+
     /** Чому може не бути звуку: перелік причин простими словами. Порожній — причин не видно. */
     fun soundProblems(ctx: Context): List<String> {
         val out = ArrayList<String>()

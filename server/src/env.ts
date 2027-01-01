@@ -28,6 +28,11 @@ export interface Env {
   /** Cloudflare Realtime TURN для дзвінків (розділ 2). Ключ лише на сервері; програма отримує тимчасовий доступ на добу. */
   CF_TURN_KEY_ID?: string;
   CF_TURN_API_TOKEN?: string;
+  /** Зб. 11: запасний посередник Metered (Open Relay): назва застосунку і ключ API. */
+  METERED_APP?: string;
+  METERED_API_KEY?: string;
+  /** Зб. 11: @ім'я власника в Ластівці — йому приходять попередження про трафік посередника. */
+  OWNER_HANDLE?: string;
   /** Зб. 10, пункт 8: пошта для двофакторного входу. Ключ служби, адреса відправника і секрет для відбитків адрес. */
   EMAIL_PROVIDER?: string;
   EMAIL_API_KEY?: string;

@@ -13,6 +13,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      fcm: ${{ steps.apk.outputs.fcm }}
     steps:
       - uses: actions/checkout@v4
       - name: Інструменти
@@ -39,15 +41,25 @@ jobs:
           mkdir -p ~/.lastivka
           if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.lastivka/release.p12; echo "LASTIVKA_KEYSTORE=$HOME/.lastivka/release.p12" >> $GITHUB_ENV; fi
       - name: APK
+        id: apk
         env:
           LASTIVKA_KEYSTORE_PASS: ${{ secrets.LASTIVKA_KEYSTORE_PASS }}
           SERVER: ${{ vars.LASTIVKA_SERVER }}
           GOOGLE_API_KEY: ${{ secrets.LASTIVKA_GOOGLE_API_KEY }}
+          GOOGLE_SERVICES: ${{ secrets.LASTIVKA_GOOGLE_SERVICES }}
         run: |
+          # Зб. 11: Firebase вмикається сам, коли в секретах є google-services.json (кладе google-klyuchi.bat).
+          # Файл пишеться лише сюди, на комп'ютер збирання; його вміст у журнал не потрапляє.
+          GS=""
+          if [ -n "$GOOGLE_SERVICES" ]; then
+            printf '%s' "$GOOGLE_SERVICES" > "$HOME/.lastivka/google-services.json"
+            GS="-Plastivka.googleServices=$HOME/.lastivka/google-services.json"
+            echo "fcm=1" >> "$GITHUB_OUTPUT"
+          fi
           cd android
           # Номер збірки на GitHub іде після збірок 1–4, тож завжди новий.
           # Оновлення (розділ 11) беруться з публічного репозиторію lastivka-updates того самого власника.
-          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY} -Plastivka.updates=https://github.com/${{ github.repository_owner }}/lastivka-updates/releases/latest/download/
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY} $GS -Plastivka.updates=https://github.com/${{ github.repository_owner }}/lastivka-updates/releases/latest/download/
       - name: Збірка для перевірки на віртуальному телефоні
         run: |
           cd android
@@ -72,16 +84,15 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 100
+    # Зб. 11, пункт 7: два віртуальні телефони замість трьох. Повний набір — Android 14; короткий — Android 8
+    # на малому екрані (check.sh сам ставить 480×800, щільність 240). Готовий віртуальний телефон береться з кешу.
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
-        # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34) на звичайному екрані (Pixel 6),
-        # і окремо малий екран (check.sh сам ставить 480×800, щільність 240): до кожної кнопки має бути можливо догорнути.
         include:
-          - { api: 26, profile: pixel_6, name: api26, malyi: "0" }
-          - { api: 34, profile: pixel_6, name: api34, malyi: "0" }
-          - { api: 34, profile: pixel_6, name: api34-malyi, malyi: "1" }
+          - { api: 34, profile: pixel_6, name: api34, malyi: "0", nabir: full, minutes: 75 }
+          - { api: 26, profile: pixel_6, name: api26-malyi, malyi: "1", nabir: short, minutes: 35 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -106,6 +117,26 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Кеш віртуального телефона
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api }}-${{ matrix.profile }}-default-v1
+      - name: Підготувати віртуальний телефон для кешу (лише вперше)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          profile: ${{ matrix.profile }}
+          force-avd-creation: false
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: echo "Віртуальний телефон готовий для кешу."
       - name: Перевірка на віртуальному телефоні (${{ matrix.name }})
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -113,9 +144,10 @@ jobs:
           arch: x86_64
           target: default
           profile: ${{ matrix.profile }}
+          force-avd-creation: false
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
-          script: MALYI=${{ matrix.malyi }} NOVA=$(( ${{ github.run_number }} + 100004 )) bash tools/emulator/check.sh
+          emulator-options: -no-window -no-snapshot-save -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: NABIR=${{ matrix.nabir }} MALYI=${{ matrix.malyi }} NOVA=$(( ${{ github.run_number }} + 100004 )) bash tools/emulator/check.sh
       - name: Якщо віртуальний телефон не запустився — так і записати у звіт
         if: always()
         run: |
@@ -135,3 +167,45 @@ jobs:
             !build/perevirka/lastivka-perevirka.apk
             !build/perevirka/lastivka-perevirka-nova.apk
             !build/perevirka/onovlennia
+
+  # Зб. 11: окрема перевірка Firebase на віртуальному телефоні з сервісами Google. Лише коли ключі є.
+  # Не ламає основну збірку: програма однаково лишається в збірці, звіт — у perevirka-google.
+  google:
+    needs: build
+    if: needs.build.outputs.fcm == '1'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lastivka-${{ github.run_number }}
+          path: build/google
+      - name: KVM для віртуального телефона
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Перевірка Firebase (Android 14 з сервісами Google)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot-save -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: bash tools/emulator/google-check.sh
+      - name: Якщо віртуальний телефон не запустився — так і записати у звіт
+        if: always()
+        run: |
+          mkdir -p build/google
+          if [ ! -s build/google/zvit-google.txt ]; then
+            echo "НЕ ВИЙШЛО: віртуальний телефон із сервісами Google не запустився або перевірка не почалася." > build/google/zvit-google.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perevirka-google
+          path: build/google/zvit-google.txt

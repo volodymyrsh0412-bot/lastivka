@@ -25,6 +25,9 @@ set "CLIENT="
 for %%f in ("%G%\client_secret*.json") do set "CLIENT=%%f"
 set "FIREBASE="
 for %%f in ("%G%\*firebase-adminsdk*.json") do set "FIREBASE=%%f"
+rem Зб. 11: файл програми для Firebase. Після завантаження він може називатися google-services (1).json.
+set "GSERV="
+for %%f in ("%G%\google-services*.json") do set "GSERV=%%f"
 
 cd /d "%KOD%\server"
 if not defined CLIENT goto :skip_client
@@ -56,10 +59,24 @@ set "DONE=1"
 set "REBUILD=1"
 :skip_api
 
+if not defined GSERV goto :skip_gserv
+findstr /c:"\"ua.lastivka.app\"" "%GSERV%" >nul 2>nul
+if errorlevel 1 goto :gserv_wrong
+echo Кладу файл google-services.json у налаштування збірки GitHub...
+gh secret set LASTIVKA_GOOGLE_SERVICES -R %REPO% < "%GSERV%" >>"%LOG%" 2>&1
+if errorlevel 1 goto :secret_failed
+echo   Firebase для програми: у налаштуваннях збірки GitHub.
+set "DONE=1"
+set "REBUILD=1"
+:skip_gserv
+
+if defined FIREBASE if not defined GSERV echo Увага: ключ Firebase для сервера є, а файлу google-services.json немає. Сповіщення через Google запрацюють, коли покладете і його ^(google-kroky.txt, частина 5^).
+if defined GSERV if not defined FIREBASE echo Увага: файл google-services.json є, а ключа з firebase-adminsdk у назві немає. Без нього сервер не зможе слати сигнали ^(google-kroky.txt, частина 5^).
+
 if "%DONE%"=="0" goto :nothing
 if "%REBUILD%"=="0" goto :ok
 echo.
-echo Ключ API Диска потрібен самій програмі, тому збираю її ще раз.
+echo Ключ API Диска і файл Firebase потрібні самій програмі, тому збираю її ще раз.
 call "%HERE%lastivka-vse.bat" nova-zbirka
 exit /b %errorlevel%
 
@@ -78,7 +95,10 @@ goto :fail
 echo Поруч із цим файлом немає папки google. Створіть її і покладіть туди файли, як написано в google-kroky.txt.
 goto :fail
 :nothing
-echo У папці google немає потрібних файлів: client_secret...json, файлу з firebase-adminsdk у назві або api-klyuch.txt.
+echo У папці google немає потрібних файлів: client_secret...json, файлу з firebase-adminsdk у назві, google-services.json або api-klyuch.txt.
+goto :fail
+:gserv_wrong
+echo Файл google-services.json не для Ластівки: у ньому немає програми ua.lastivka.app. У Firebase додайте програму Android з назвою ua.lastivka.app і завантажте файл ще раз ^(google-kroky.txt, частина 5^).
 goto :fail
 :secret_failed
 echo Не вдалося покласти ключ. Подробиці в stan\zhurnal.txt (самих ключів там немає).

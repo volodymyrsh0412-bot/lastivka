@@ -304,3 +304,41 @@ class HackedActivity : BaseActivity() {
         }
     }
 }
+
+
+/** Спитати головний пароль (поле з «Показати пароль» і попередженням про шахраїв). */
+fun askPasswordDialog(a: BaseActivity, done: (String) -> Unit, cancel: () -> Unit = {}) {
+    val box = a.ui.vertical(20)
+    val e = a.ui.password(a.getString(R.string.password_field)).apply { contentDescription = a.getString(R.string.password_field) }
+    box.addView(e); box.addView(a.ui.showPassword(e)); box.addView(a.ui.text(a.getString(R.string.anti_scam), 14, a.p.text2))
+    AlertDialog.Builder(a).setTitle(R.string.master_password).setView(box)
+        .setPositiveButton(R.string.continue_) { _, _ -> val pw = e.text.toString(); if (pw.isNotEmpty()) done(pw) else cancel() }
+        .setNegativeButton(R.string.cancel) { _, _ -> cancel() }.setOnCancelListener { cancel() }.show()
+    e.requestFocus()
+}
+
+/**
+ * Зб. 11, пункт 4: якщо ввімкнено двофакторний вхід — пароль і друге підтвердження, інакше одразу [go].
+ * [go] отримує пароль і друге підтвердження (або null, коли двофакторний вхід вимкнено).
+ */
+fun guardedAction(a: BaseActivity, go: (password: String?, ticket: String?, code: String?) -> Unit, cancel: () -> Unit = {}) {
+    a.task({ a.m.tfaState() }, { s ->
+        if (!s.optBoolean("on")) { go(null, null, null); return@task }
+        askPasswordDialog(a, { pw ->
+            if (!s.optBoolean("google") && !s.optBoolean("email")) go(pw, null, null)
+            else secondConfirm(a, s) { t, c -> go(pw, t, c) }
+        }, cancel)
+    }, { e -> a.showError(e); cancel() })
+}
+
+/** Підключити або замінити Google: квиток нового Google уже є, з двофакторним входом просимо пароль і друге підтвердження. */
+class LinkGoogleActivity : BaseActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val ticket = intent.getStringExtra("ticket") ?: run { finish(); return }
+        screen(getString(R.string.google_connect)) { addView(ui.text(getString(R.string.google_linking), 17)) }
+        guardedAction(this, { pw, t, c ->
+            task({ m.linkGoogle(ticket, pw, t, c) }, { toast(getString(R.string.google_linked)); finish() }, { e -> showError(e); window.decorView.postDelayed({ finish() }, 2500) })
+        }, { finish() })
+    }
+}

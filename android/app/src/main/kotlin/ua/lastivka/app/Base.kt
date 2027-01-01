@@ -28,6 +28,13 @@ abstract class BaseActivity : Activity() {
     open val needsAccount = true
     open val lockable = true
 
+    // Мова вікна: через applyOverrideConfiguration — так вона тримається й тоді, коли система згодом
+    // оновлює налаштування вікна (з createConfigurationContext англійська телефона поверталася).
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        Lang.override(newBase)?.let { applyOverrideConfiguration(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val theme = if (app.messengerReady) m.setting("theme", "system") else "system"
         val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }

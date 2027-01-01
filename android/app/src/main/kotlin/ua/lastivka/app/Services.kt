@@ -35,6 +35,7 @@ class SyncJob : JobService() {
                 // Зб. 10: кожен акаунт.
                 for ((_, mm) in app.readyMessengers()) try { mm.sync() } catch (e: Exception) { }
                 BackupScheduler.maybeAutoBackup(app)
+                try { Push.refresh(app) } catch (e: Exception) { }
             } catch (e: Exception) { }
             jobFinished(params, false)
         }

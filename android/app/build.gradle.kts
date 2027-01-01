@@ -44,6 +44,35 @@ val updatesUrl: String = run {
     u
 }
 val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
+/**
+ * Зб. 11: Firebase (миттєві сповіщення через Google). Вмикається сам, коли збірці дали файл google-services.json
+ * (-Plastivka.googleServices=шлях; на GitHub — із секрету LASTIVKA_GOOGLE_SERVICES). Без файлу програма така, як була.
+ * Значення з файлу потрапляють лише в згенерований BuildInfo (папка build), не в код і не в журнал збірки.
+ */
+class Fcm(val sender: String, val appId: String, val project: String, val key: String)
+val fcm: Fcm? = run {
+    val path = ((findProperty("lastivka.googleServices") as String?) ?: "").trim()
+    if (path.isEmpty()) return@run null
+    val f = File(path)
+    if (!f.isFile || f.length() == 0L) { logger.warn("УВАГА: файлу google-services.json немає, збираю без Firebase."); return@run null }
+    try {
+        @Suppress("UNCHECKED_CAST")
+        val j = groovy.json.JsonSlurper().parse(f) as Map<String, Any?>
+        val info = j["project_info"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val client = (j["client"] as List<Map<String, Any?>>).firstOrNull {
+            ((it["client_info"] as Map<String, Any?>)["android_client_info"] as Map<String, Any?>)["package_name"] == "ua.lastivka.app"
+        }
+        if (client == null) { logger.warn("УВАГА: у google-services.json немає програми ua.lastivka.app. Збираю без Firebase."); return@run null }
+        @Suppress("UNCHECKED_CAST")
+        val key = ((client["api_key"] as List<Map<String, Any?>>).first()["current_key"] as String)
+        val r = Fcm(info["project_number"].toString(), (client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"] as String, info["project_id"] as String, key)
+        val ok = Regex("^[0-9]{5,20}$").matches(r.sender) && Regex("^[0-9]:[0-9]+:android:[0-9a-f]+$").matches(r.appId) &&
+            Regex("^[a-z0-9-]{4,40}$").matches(r.project) && Regex("^[A-Za-z0-9_-]{20,80}$").matches(r.key)
+        if (!ok) { logger.warn("УВАГА: google-services.json незвичний. Збираю без Firebase."); return@run null }
+        r
+    } catch (e: Exception) { logger.warn("УВАГА: google-services.json не прочитався. Збираю без Firebase."); null }
+}
 val frameworkRes = (findProperty("lastivka.frameworkRes") as String?) ?: "/usr/share/android-framework-res/framework-res.apk"
 fun tool(name: String, def: String) = (findProperty("lastivka.$name") as String?) ?: def
 
@@ -126,6 +155,7 @@ tasks.withType<Test>().configureEach {
 val buildInfo by tasks.registering {
     val out = gen.map { it.dir("info") }
     inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert); inputs.property("updates", updatesUrl)
+    inputs.property("fcm", fcm?.let { "${it.sender}|${it.appId}|${it.project}|${it.key}" } ?: "")
     outputs.dir(out)
     doLast {
         val f = out.get().file("ua/lastivka/app/BuildInfo.kt").asFile
@@ -141,8 +171,12 @@ val buildInfo by tasks.registering {
                 const val NIKA_CERT = "$nikaCert"
                 /** Звідки брати оновлення (розділ 11). Порожньо — оновлень немає. */
                 const val UPDATES = "$updatesUrl"
-                /** Firebase у програмі поки немає: миттєві сповіщення — через «Завжди на зв'язку». */
-                const val FCM = false
+                /** Firebase: є, лише коли збірці дали google-services.json. Без нього — «Завжди на зв'язку». */
+                const val FCM = ${fcm != null}
+                const val FCM_SENDER = "${fcm?.sender ?: ""}"
+                const val FCM_APP_ID = "${fcm?.appId ?: ""}"
+                const val FCM_PROJECT = "${fcm?.project ?: ""}"
+                const val FCM_KEY = "${fcm?.key ?: ""}"
             }
         """.trimIndent())
     }
@@ -160,12 +194,17 @@ val compileRes by tasks.registering(Exec::class) {
 val manifestFile by tasks.registering {
     val src = file("src/main/AndroidManifest.xml")
     val out = work.map { it.file("AndroidManifest.xml") }
-    inputs.file(src); inputs.property("server", serverUrl); outputs.file(out)
+    inputs.file(src); inputs.property("server", serverUrl); inputs.property("fcm", fcm != null); outputs.file(out)
     doLast {
         val host = serverUrl.substringAfter("://").substringBefore("/").substringBefore(":")
         out.get().asFile.parentFile.mkdirs()
         // Незашифрований зв'язок дозволено лише в збірці для перевірки з сервером на комп'ютері.
-        out.get().asFile.writeText(src.readText().replace("\${SERVER_HOST}", host).replace("\${CLEARTEXT}", if (testServer.isNotEmpty()) "true" else "false"))
+        // Firebase: дозвіл отримувати сигнал від Google і приймач для нього — лише коли Firebase увімкнено.
+        val fcmPerm = if (fcm != null) "<uses-permission android:name=\"com.google.android.c2dm.permission.RECEIVE\"/>" else ""
+        val fcmReceiver = if (fcm != null) "<receiver android:name=\".PushReceiver\" android:exported=\"true\" android:permission=\"com.google.android.c2dm.permission.SEND\">" +
+            "<intent-filter><action android:name=\"com.google.android.c2dm.intent.RECEIVE\"/></intent-filter></receiver>" else ""
+        out.get().asFile.writeText(src.readText().replace("\${SERVER_HOST}", host).replace("\${CLEARTEXT}", if (testServer.isNotEmpty()) "true" else "false")
+            .replace("<!--FCM_PERMISSION-->", fcmPerm).replace("<!--FCM_RECEIVER-->", fcmReceiver))
     }
 }
 

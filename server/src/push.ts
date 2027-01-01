@@ -42,11 +42,13 @@ async function accessToken(env: Env) {
   return cached;
 }
 
-export async function sendPush(env: Env, deviceToken: string, kind: string) {
+/** Повертає код відповіді Google: 404 — телефон більше не отримує сигналів (програму видалено чи перевстановлено). */
+export async function sendPush(env: Env, deviceToken: string, kind: string): Promise<number> {
   const t = await accessToken(env);
-  await fetch(`https://fcm.googleapis.com/v1/projects/${t.project}/messages:send`, {
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${t.project}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" },
     body: JSON.stringify({ message: { token: deviceToken, data: { t: kind }, android: { priority: "high", ttl: "86400s" } } }),
   });
+  return res.status;
 }

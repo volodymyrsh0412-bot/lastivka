@@ -18,7 +18,7 @@ import org.json.JSONObject
 object SettingsMenu {
     val sections = listOf(
         Triple(R.string.set_profile, R.string.set_profile_sub, R.drawable.ic_person),
-        Triple(R.string.set_notifications, R.string.set_notifications_sub, R.drawable.ic_sms),
+        Triple(R.string.set_notifications, R.string.set_notifications_sub, R.drawable.ic_notifications),
         Triple(R.string.set_privacy, R.string.set_privacy_sub, R.drawable.ic_lock),
         Triple(R.string.set_chats, R.string.set_chats_sub, R.drawable.ic_chat),
         Triple(R.string.set_voice, R.string.set_voice_sub, R.drawable.ic_mic),
@@ -39,7 +39,7 @@ object SettingsMenu {
         R.string.help_title to HelpSettingsActivity::class.java,
         R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
-        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.call_waiting_setting to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
@@ -181,7 +181,21 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.text(getString(R.string.diag_title), 18).apply { setPadding(0, 0, 0, ui.dp(4)) })
         body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
         body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
+        // Зб. 11: як саме приходять сповіщення — через Google, власне з'єднання чи перевірка раз на 15 хвилин.
+        val always = m.settingBool("always_connected", false)
+        val how = when {
+            Push.working(this) && always -> R.string.push_google_and_own
+            Push.working(this) -> R.string.push_google
+            always -> R.string.push_own
+            Push.state(this) == Push.State.NO_GOOGLE -> R.string.push_none_google
+            Push.state(this) == Push.State.NO_BUILD -> R.string.push_none_build
+            else -> R.string.push_none_wait
+        }
+        // Рядок лише для читання: не кнопка (нічого не відкриває), тому не натискається.
+        body.addView(ui.row(getString(R.string.push_how), getString(how)) {}.apply { isClickable = false; background = null })
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
+        // Зб. 11, пункт 2: на Samsung — кроки про «сплячі програми».
+        if (Diagnostics.isSamsung()) body.addView(ui.row(getString(R.string.samsung_title), getString(R.string.samsung_row_sub)) { Diagnostics.samsungSteps(this) })
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             val full = Diagnostics.fullScreenAllowed(this)
             body.addView(ui.row(getString(R.string.diag_fullscreen), getString(if (full) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openFullScreenSettings(this) })
@@ -214,6 +228,11 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.space(12))
         check("always_connected", false, R.string.always_connected) { on -> ConnectionService.update(this); if (on) Diagnostics.askBattery(this); build() }
         body.addView(ui.text(getString(R.string.always_connected_explain), 15, p.text2))
+        // Зб. 11: коли сигнал іде через Google, постійне з'єднання вже не потрібне — можна берегти заряд.
+        if (always && Push.working(this)) {
+            body.addView(ui.text(getString(R.string.push_offer_note), 15, p.text2))
+            body.addView(ui.button(getString(R.string.push_offer_off), quiet = true) { m.setSetting("always_connected", false); ConnectionService.update(this); build() })
+        }
         body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
             startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
         })
@@ -289,6 +308,8 @@ class SettingsActivity : BaseActivity() {
         check("voice_earpiece", true, R.string.voice_earpiece)
         // Зб. 10, 14В: коли працює диктор, дзвінок і так починається через динамік; цей перемикач — для всіх дзвінків.
         check("call_start_speaker", false, R.string.call_start_speaker)
+        // Зб. 11, пункт 8: вимкнено — як раніше, «зайнято», і лишається «Пропущений».
+        check("call_waiting", true, R.string.call_waiting_setting)
         check("raise_to_record", false, R.string.raise_to_record)
         // Зб. 10, 13А: від початку запис без слів — лише щиглик і вібрація.
         check("voice_words", false, R.string.voice_words)
@@ -312,9 +333,12 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.space(24))
         body.addView(ui.button(getString(R.string.delete_account), danger = true) {
             confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
-                @Suppress("DEPRECATION")
-                val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
-                task({ m.deleteAccount(); app.resetAll() }, { pd.dismiss(); startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) }, { pd.dismiss(); showError(it) })
+                // Зб. 11, пункт 4: з двофакторним входом — пароль і друге підтвердження.
+                guardedAction(this, { pw, t, c ->
+                    @Suppress("DEPRECATION")
+                    val pd = ProgressDialog.show(this, null, getString(R.string.deleting), true)
+                    task({ m.deleteAccount(pw, t, c); app.resetAll() }, { pd.dismiss(); startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) }, { pd.dismiss(); showError(it) })
+                })
             }
         })
     }
@@ -328,8 +352,15 @@ class SettingsActivity : BaseActivity() {
 
     // 9. Мова
     private fun language() {
-        body.addView(RadioGroup(this).apply { addView(RadioButton(context).apply { text = getString(R.string.lang_uk); isChecked = true; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48) }) })
-        body.addView(ui.text(getString(R.string.lang_more_later), 15, p.text2))
+        // Зб. 11, пункт 6: українська, English або як у телефоні.
+        val now = Lang.code(this)
+        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.EN to R.string.lang_en, Lang.SYSTEM to R.string.lang_system)
+        body.addView(RadioGroup(this).apply {
+            for ((c, label) in opts) addView(RadioButton(context).apply {
+                text = getString(label); isChecked = c == now; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48)
+                setOnClickListener { if (c != Lang.code(this@SettingsActivity)) { Lang.set(this@SettingsActivity, c); toast(getString(R.string.lang_changed)); recreate() } }
+            })
+        })
     }
 
     // 10. Допомога

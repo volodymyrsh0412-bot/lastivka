@@ -321,9 +321,7 @@ object GoogleAuth {
 
     fun connected(a: android.content.Context): Boolean = a.app.vault.get("google_refresh") != null
 
-    fun link(a: android.content.Context, ticket: String) {
-        a.app.messenger.api.post("/v1/google/link", JSONObject().put("ticket", ticket))
-    }
+    fun link(a: android.content.Context, ticket: String) { a.app.messenger.linkGoogle(ticket) }
 
     fun saveTokens(a: android.content.Context, r: JSONObject) {
         if (r.optString("refresh_token").isNotEmpty() && r.optString("refresh_token") != "null") a.app.vault.set("google_refresh", r.getString("refresh_token").toByteArray())
@@ -378,7 +376,8 @@ class GoogleReturnActivity : BaseActivity() {
                 } else {
                     startActivity(Intent(this, NameActivity::class.java).putExtra("google_link", r.getString("link_ticket")))
                 }
-                "link" -> task({ GoogleAuth.link(this, r.getString("link_ticket")) }, { toast(getString(R.string.google_linked)) })
+                // Зб. 11, пункт 4: з двофакторним входом Google міняється лише з паролем і другим підтвердженням.
+                "link" -> { startActivity(Intent(this, LinkGoogleActivity::class.java).putExtra("ticket", r.getString("link_ticket"))); finish(); return@task }
                 // Зб. 10: друге підтвердження і підтвердження входу на новому телефоні через Google.
                 "second" -> SecondTicket.deliver(r.getString("link_ticket"))
                 "wait_login" -> { WaitGoogle.pending = r.getString("link_ticket"); startActivity(Intent(this, WaitLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }

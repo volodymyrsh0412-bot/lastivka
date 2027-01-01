@@ -22,6 +22,9 @@ export class Directory extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS tickets (t TEXT PRIMARY KEY, data TEXT, ts INTEGER);
       -- Зб. 10, пункт 10: один Google — до п'яти своїх акаунтів. Старі прив'язки (users.google_sub) лишаються.
       CREATE TABLE IF NOT EXISTS google_links (sub TEXT, user TEXT, ts INTEGER, PRIMARY KEY (sub, user));
+      -- Зб. 11, пункт 3: приблизний трафік через посередника за місяць (з повідомлень телефонів після дзвінків).
+      CREATE TABLE IF NOT EXISTS turn_usage (month TEXT, provider TEXT, bytes INTEGER DEFAULT 0, level INTEGER DEFAULT 0, PRIMARY KEY (month, provider));
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
     `);
   }
 
@@ -83,6 +86,28 @@ export class Directory extends DurableObject<Env> {
     if (p.name !== undefined) this.sql.exec("UPDATE users SET name = ? WHERE id = ?", p.name, id);
     if (p.searchable !== undefined) this.sql.exec("UPDATE users SET searchable = ? WHERE id = ?", p.searchable ? 1 : 0, id);
   }
+
+  async turnUsage(month: string): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const row of this.sql.exec("SELECT provider, bytes FROM turn_usage WHERE month = ?", month).toArray()) out[row.provider as string] = row.bytes as number;
+    return out;
+  }
+
+  /** Додає трафік. Повертає рівень, якого щойно досягли: 1 — попередити власника, 2 — перейти на запасну службу, 0 — нічого нового. */
+  async addTurnUsage(month: string, provider: string, bytes: number, warnAt: number, stopAt: number): Promise<{ bytes: number; crossed: number }> {
+    this.sql.exec("INSERT OR IGNORE INTO turn_usage (month, provider, bytes, level) VALUES (?, ?, 0, 0)", month, provider);
+    this.sql.exec("UPDATE turn_usage SET bytes = bytes + ? WHERE month = ? AND provider = ?", Math.max(0, Math.floor(bytes)), month, provider);
+    const row = this.sql.exec("SELECT bytes, level FROM turn_usage WHERE month = ? AND provider = ?", month, provider).toArray()[0];
+    const b = row.bytes as number; const lvl = row.level as number;
+    const want = b >= stopAt ? 2 : b >= warnAt ? 1 : 0;
+    if (want > lvl) { this.sql.exec("UPDATE turn_usage SET level = ? WHERE month = ? AND provider = ?", want, month, provider); return { bytes: b, crossed: want }; }
+    return { bytes: b, crossed: 0 };
+  }
+
+  async turnReset(month: string): Promise<void> { this.sql.exec("DELETE FROM turn_usage WHERE month = ?", month); }
+
+  async kvGet(k: string): Promise<string | null> { const r = this.sql.exec("SELECT v FROM kv WHERE k = ?", k).toArray(); return r.length ? (r[0].v as string) : null; }
+  async kvSet(k: string, v: string | null): Promise<void> { if (v === null) this.sql.exec("DELETE FROM kv WHERE k = ?", k); else this.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", k, v); }
 
   async byHandle(handle: string): Promise<string | null> {
     const r = this.sql.exec("SELECT id FROM users WHERE handle = ?", handle).toArray();

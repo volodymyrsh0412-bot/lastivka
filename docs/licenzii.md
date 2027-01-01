@@ -49,3 +49,9 @@ speed, save_alt, headset, call_end, mic_off, volume_up, flip_camera_android, sys
 Звуки «початок запису», «голосове надіслано», «текст надіслано» і «друкарська машинка» (`snd_rec_start.wav`,
 `snd_voice_sent.wav`, `snd_sent.wav`, `snd_typing.wav`) не взяті з чужих наборів: їх синтезує скрипт
 `tools/make_sounds.py` з простих синусоїд і шуму. Вони належать Ластівці, як і решта коду.
+
+## Значки (збірка 11)
+
+Дзвіночок «Сповіщення» (`ic_notifications.xml`), папка (`ic_folder.xml`) і стрілки журналу дзвінків
+(`ic_call_made.xml`, `ic_call_received.xml`, `ic_call_missed.xml`) — з Material Icons від Google,
+ліцензія Apache 2.0 (https://github.com/google/material-design-icons). Значок «Перемкнути» (`ic_swap.xml`) — теж Material Icons («swap_vert»).

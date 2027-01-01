@@ -26,6 +26,10 @@ if errorlevel 1 goto :secret_failed
 echo Кладу на сервер ключ TURN...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" text "%T%\token.txt" | call npx wrangler secret put CF_TURN_API_TOKEN >>"%LOG%" 2>&1
 if errorlevel 1 goto :secret_failed
+if exist "%T%\vlasnyk.txt" (
+  echo Кладу на сервер ваше ім'я для попереджень...
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" text "%T%\vlasnyk.txt" | call npx wrangler secret put OWNER_HANDLE >>"%LOG%" 2>&1
+)
 cd /d "%HERE%"
 
 echo.

@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -230,6 +231,120 @@ class ScreensTest {
         assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("увімкнено"))
         assertTrue("динамік не перестворено", find("Динамік") === speaker)
         mute.performClick(); idle()
+        // Зб. 11, пункт 1: тривалість розмови не читається сама (немає live region ніде на екрані).
+        fun liveRegions(v: View): Int = (if (v.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE) 1 else 0) +
+            (if (v is android.view.ViewGroup) (0 until v.childCount).sumOf { liveRegions(v.getChildAt(it)) } else 0)
+        assertEquals("live region на екрані дзвінка", 0, liveRegions(c.get().window.decorView))
+        // Без навушників немає «Звук через…», лишається одна кнопка «Динамік».
+        assertTrue("«Звук через» без навушників", find("Звук через") == null)
+        assertTrue("немає «Динамік»", find("Динамік") != null)
+        Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
+    /** Зб. 11, пункт 6: англійська мова — вибір у налаштуваннях, написи англійською, потім назад українська. */
+    @Test fun englishLanguage() {
+        demoData(false)
+        try {
+            Lang.set(app(), Lang.EN)
+            val a = open(MainActivity::class.java)
+            waitText(a, "Chats"); shot(a, "svitla-50-english-chats")
+            val st = open(SettingsActivity::class.java)
+            waitText(st, "My profile"); shot(st, "svitla-51-english-settings")
+        } finally { Lang.set(app(), Lang.UK) }
+        val b = open(MainActivity::class.java)
+        waitText(b, "Чати")
+    }
+
+    /** Зб. 11, Firebase: без google-services.json збірка як була — сповіщення «раз на 15 хвилин» або «Завжди на зв'язку». */
+    @Test fun pushStateWithoutFirebase() {
+        demoData(false)
+        assertFalse(BuildInfo.FCM)
+        assertEquals(Push.State.NO_BUILD, Push.state(app()))
+        val fid = Push.newFid()
+        assertTrue("fid $fid", Regex("^[cdef][A-Za-z0-9_-]{21}$").matches(fid))
+        val a = open(SettingsActivity::class.java, Intent().putExtra("section", 1))
+        waitText(a, "Перевірка раз на 15 хвилин. Щоб одразу, увімкніть «Завжди на зв’язку» нижче.")
+        app().messenger.setSetting("always_connected", true)
+        val b = open(SettingsActivity::class.java, Intent().putExtra("section", 1))
+        waitText(b, "Власне з’єднання («Завжди на зв’язку»), одразу.")
+        // Без Google кнопки «Вимкнути «Завжди на зв’язку»» немає.
+        assertFalse(textOnScreen(b, "Вимкнути «Завжди на зв’язку»"))
+        shot(b, "svitla-52-yak-prykhodiat-spovishchennia")
+    }
+
+    /** Зб. 11, пункт 8: другий виклик, утримання, перемикання, завершення кожної, відхилення, «сам поклав слухавку». */
+    @Test fun secondCallAndHold() {
+        demoData(false)
+        val app = app(); val m = app.messenger
+        Calls.testNoMedia = true
+        try {
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app)
+            val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app, CallActivity::class.java)).setup(); idle()
+            fun has(prefix: String): Boolean { val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, prefix, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); return out.isNotEmpty() }
+            assertTrue("«Утримати» під час звичайної розмови", has("Утримати"))
+            // Другий виклик від Петра.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("petroooo", "c2", "v=0", false), m); idle()
+            assertEquals("petroooo", Calls.other?.peer)
+            assertEquals("irynaaaa", Calls.cur?.peer)
+            assertTrue("немає «Утримати й відповісти»", has("Утримати й відповісти: Петро"))
+            assertTrue(has("Завершити й відповісти: Петро")); assertTrue(has("Відхилити: Петро"))
+            shot(c.get(), "svitla-41c-druhyi-vyklyk")
+            // Третій — «зайнято»: друга лінія лишається Петрова.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c3", "v=0", false), m); idle()
+            assertEquals("petroooo", Calls.other?.peer)
+            // Утримати й відповісти.
+            Calls.holdAndAnswer(app); idle()
+            assertEquals("petroooo", Calls.cur?.peer); assertEquals(Calls.State.CONNECTED, Calls.state)
+            assertTrue("Ірина на утриманні", Calls.other?.held == true)
+            assertTrue("немає «Перемкнути»", has("Перемкнути на Ірина"))
+            shot(c.get(), "svitla-41d-dvi-rozmovy")
+            // Перемкнути.
+            Calls.switchCalls(); idle()
+            assertEquals("irynaaaa", Calls.cur?.peer); assertTrue(Calls.cur?.held == false); assertTrue(Calls.other?.held == true)
+            // Ірина поклала слухавку — розмова з Петром сама продовжується.
+            Calls.onRemoteEnd(Calls.cur!!, ua.lastivka.core.Event.CallEnded("irynaaaa", Calls.cur!!.callId, "ended")); idle()
+            assertEquals("petroooo", Calls.cur?.peer); assertTrue(Calls.cur?.held == false); assertTrue(Calls.other == null)
+            // Ще один виклик — відхилити.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c4", "v=0", false), m); idle()
+            Calls.rejectSecond(); idle()
+            assertTrue(Calls.other == null); assertEquals("petroooo", Calls.cur?.peer)
+            // Ще один — він сам поклав слухавку: розмова триває.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c5", "v=0", false), m); idle()
+            Calls.onRemoteEnd(Calls.other!!, ua.lastivka.core.Event.CallEnded("olenaaaa", "c5", "timeout")); idle()
+            assertTrue(Calls.other == null); assertEquals(Calls.State.CONNECTED, Calls.state)
+            // Мене поставили на утримання і повернулися.
+            Calls.onRemoteHold(Calls.cur!!, true); idle(); assertTrue(Calls.remoteHeld)
+            Calls.onRemoteHold(Calls.cur!!, false); idle(); assertFalse(Calls.remoteHeld)
+            // Завершити й відповісти: Петра завершено, Олена — поточна.
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("olenaaaa", "c6", "v=0", false), m); idle()
+            Calls.endAndAnswer(app); idle()
+            assertEquals("olenaaaa", Calls.cur?.peer); assertTrue(Calls.other == null)
+            // Утримати / повернутися, потім завершити — ліній немає.
+            Calls.toggleHold(); assertTrue(Calls.held); Calls.toggleHold(); assertFalse(Calls.held)
+            Calls.hangUp(); idle()
+            assertFalse(Calls.active)
+            // Вимкнено «Другий виклик»: під час розмови — «зайнято».
+            m.setSetting("call_waiting", false)
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app)
+            Calls.onOffer(ua.lastivka.core.Event.CallOffer("petroooo", "c7", "v=0", false), m); idle()
+            assertTrue(Calls.other == null)
+            m.setSetting("call_waiting", true)
+        } finally {
+            Calls.testNoMedia = false
+            Calls.preview(Calls.State.IDLE, "", false, app)
+        }
+    }
+
+    /** Зб. 11, пункт 1: вхідний — фокус і опис «Прийняти» з іменем того, хто дзвонить; «Грати/Пауза» приймає. */
+    @Test fun incomingFocusOnAccept() {
+        demoData(false)
+        Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app())
+        val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app(), CallActivity::class.java)).setup(); idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, "Прийняти", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        val accept = out.first()
+        assertTrue(accept.contentDescription.toString(), accept.contentDescription.toString().contains("Ірина"))
+        // Фокус диктора тут не перевірити (у тестах немає диктора), перевіряємо, що опис уже містить ім'я.
         Calls.preview(Calls.State.IDLE, "", false, app())
     }
 
@@ -292,11 +407,20 @@ class ScreensTest {
     @Test fun allScreensDark() { demoData(true); allScreens("temna"); report() }
 
     /** Чекає, доки фонова дія закінчиться і на екрані з'явиться потрібний напис. */
+    private fun textOnScreen(a: Activity, text: String): Boolean {
+        idle()
+        var found = false
+        fun walk(v: View) { if (v is TextView && v.text.toString() == text) found = true; if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+        walk(a.window.decorView)
+        return found
+    }
+
     private fun waitText(a: Activity, text: String, ms: Long = 5000) {
         val end = System.currentTimeMillis() + ms
         fun has(v: View): Boolean = (v is TextView && v.text.toString().contains(text)) || (v is ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
         while (System.currentTimeMillis() < end) { idle(); if (has(a.window.decorView)) return; Thread.sleep(50) }
-        throw AssertionError("На екрані немає «$text»")
+        val seen = ArrayList<String>(); fun all(v: View) { if (v is TextView) seen.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) all(v.getChildAt(i)) }; all(a.window.decorView)
+        throw AssertionError("На екрані немає «$text». Є: " + seen.take(30).joinToString(" | "))
     }
 
     /** Г2: напис «Налаштування» на вкладці з найбільшим шрифтом телефона. */
@@ -334,6 +458,8 @@ class ScreensTest {
     @Test fun devicesOffline() {
         demoData(false)
         val a = open(DevicesActivity::class.java)
+        // Телефон англійською (як у Robolectric), вибрано українську: і вікно, і сповіщення — українською.
+        assertEquals("Спробувати ще раз", app().getString(R.string.try_again))
         waitText(a, "Спробувати ще раз")
         shot(a, "svitla-13b-prystroi-bez-internetu")
         report()
