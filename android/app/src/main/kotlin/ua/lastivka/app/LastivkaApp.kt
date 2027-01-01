@@ -48,6 +48,13 @@ class LastivkaApp : Application() {
         })
         scheduleSync(this)
         try { Updates.schedule(this) } catch (e: Exception) { }
+        // Зб. 10: з'явився інтернет або змінилася мережа — одразу підключитися і забрати нове.
+        try {
+            getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) = onNetworkChanged()
+                override fun onLost(network: android.net.Network) { /* обрив помітить сам сокет */ }
+            })
+        } catch (e: Exception) { }
         // Розділ 9: Ніка знає, коли грає голосове чи аудіо, щоб не говорити поверх нього.
         var wasPlaying = false
         VoicePlayer.addListener { val now = VoicePlayer.playing; if (now != wasPlaying) { wasPlaying = now; try { Nika.event(this, "playing", now) } catch (e: Exception) { } } }
@@ -110,7 +117,20 @@ class LastivkaApp : Application() {
         lock.wentBackground()
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         // Під час дзвінка зв'язок не рвемо: по ньому йде «завершити».
-        main.postDelayed({ if (started == 0 && !Calls.active) _messenger?.disconnect() }, 30_000)
+        // «Завжди на зв'язку» і дзвінок: зв'язок не рвемо (зб. 10, розділ 1).
+        main.postDelayed({ if (started == 0 && !Calls.active && !alwaysConnected()) _messenger?.disconnect() }, 30_000)
+    }
+
+    fun alwaysConnected(): Boolean = try { _messenger?.settingBool("always_connected", false) == true } catch (e: Exception) { false }
+
+    private var lastNetworkChange = 0L
+    private fun onNetworkChanged() {
+        val m = _messenger ?: return
+        if (!m.isRegistered) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastNetworkChange < 3000) return
+        lastNetworkChange = now
+        if (started > 0 || alwaysConnected() || Calls.active) { main.post { connect(); m.reconnectNow() } }
     }
 
     fun connect() {

@@ -73,10 +73,11 @@ class Api(val baseUrl: String) {
     }
 
     /** Зв'язок у реальному часі: сервер лише каже «є нове», без тексту. */
-    fun openSocket(onEvent: (JSONObject) -> Unit, onClosed: (Throwable?) -> Unit): WebSocket {
+    fun openSocket(onEvent: (JSONObject) -> Unit, onClosed: (Throwable?) -> Unit, onOpen: () -> Unit = {}): WebSocket {
         val wsUrl = baseUrl.trimEnd('/').replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/v1/ws"
         val r = Request.Builder().url(wsUrl).header("Authorization", "Bearer ${token ?: ""}").build()
         return http.newWebSocket(r, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) = onOpen()
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (text == "pong") return
                 try { onEvent(JSONObject(text)) } catch (e: Exception) { /* незрозуміле повідомлення */ }

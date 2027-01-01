@@ -1641,25 +1641,66 @@ class Messenger(
     private var socket: okhttp3.WebSocket? = null
     @Volatile private var wantSocket = false
 
-    fun connect(onWake: () -> Unit) {
+    private val reconnector = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lastivka-reconnect").apply { isDaemon = true } }
+    private var reconnectTask: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile private var backoffSec = 2L
+    @Volatile private var lastWake: (() -> Unit)? = null
+
+    /**
+     * Зв'язок у реальному часі. Після обриву сам підключається знову з паузами 2, 4, 8 … до 60 секунд
+     * (зб. 10, розділ 1). Після кожного підключення — onWake(), тобто забрати все, що прийшло, поки зв'язку не було.
+     */
+    @Synchronized fun connect(onWake: () -> Unit) {
         wantSocket = true
-        if (socket != null || !isRegistered) return
-        socket = api.openSocket({ e ->
+        lastWake = onWake
+        if (socket != null || !isRegistered || replaced) return
+        reconnectTask?.cancel(false); reconnectTask = null
+        lateinit var me: okhttp3.WebSocket
+        me = api.openSocket({ e ->
             when (e.optString("t")) {
                 "new" -> onWake()
                 "login_alert" -> emit(Event.LoginAlert(e.optString("name"), e.optString("device_id")))
             }
             if (!online) { online = true; emit(Event.Connection) }
         }, {
-            socket = null
+            synchronized(this) { if (socket === me) socket = null }
             if (online) { online = false; emit(Event.Connection) }
+            scheduleReconnect()
+        }, {
+            backoffSec = 2
+            if (!online) { online = true; emit(Event.Connection) }
+            try { onWake() } catch (e: Exception) { }
         })
-        online = true
-        emit(Event.Connection)
+        socket = me
     }
 
-    fun disconnect() {
+    @Synchronized private fun scheduleReconnect() {
+        if (!wantSocket || socket != null || reconnectTask != null) return
+        val wait = backoffSec
+        backoffSec = minOf(60L, backoffSec * 2)
+        reconnectTask = reconnector.schedule({
+            synchronized(this) { reconnectTask = null }
+            lastWake?.let { if (wantSocket) connect(it) }
+        }, wait, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    /** Лише для перевірок: обрив зв'язку, наче зник інтернет. */
+    fun dropSocketForTest() { socket?.cancel() }
+
+    /** З'явився інтернет або змінилася мережа: підключитися одразу, не чекаючи паузи. */
+    @Synchronized fun reconnectNow() {
+        if (!wantSocket) return
+        val old = socket
+        // Після зміни мережі старе з'єднання часто «висить»: закриваємо і відкриваємо нове.
+        if (old != null) { socket = null; try { old.cancel() } catch (e: Exception) { } }
+        reconnectTask?.cancel(false); reconnectTask = null
+        backoffSec = 2
+        lastWake?.let { connect(it) }
+    }
+
+    @Synchronized fun disconnect() {
         wantSocket = false
+        reconnectTask?.cancel(false); reconnectTask = null
         socket?.close(1000, "bye")
         socket = null
         online = false

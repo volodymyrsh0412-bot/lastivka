@@ -1,0 +1,60 @@
+package ua.lastivka.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+
+/**
+ * Зб. 10, розділ 1: чому сповіщення не приходять або мовчать. Стан показується в налаштуваннях сповіщень.
+ */
+object Diagnostics {
+    fun notificationsAllowed(ctx: Context): Boolean = ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+
+    fun batteryUnrestricted(ctx: Context): Boolean = ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+
+    /** Пояснює простими словами і відкриває системне питання «Дозволити працювати у фоні без обмежень?». */
+    fun askBattery(a: Activity) {
+        if (batteryUnrestricted(a)) return
+        AlertDialog.Builder(a).setTitle(R.string.battery_title).setMessage(R.string.battery_text)
+            .setPositiveButton(R.string.battery_allow) { _, _ ->
+                try { a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + a.packageName))) }
+                catch (e: Exception) { try { a.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (x: Exception) { } }
+            }.setNegativeButton(R.string.later, null).show()
+    }
+
+    fun openNotificationSettings(a: Activity) {
+        try { a.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)) } catch (e: Exception) { }
+    }
+
+    /** Чому може не бути звуку: перелік причин простими словами. Порожній — причин не видно. */
+    fun soundProblems(ctx: Context): List<String> {
+        val out = ArrayList<String>()
+        val app = ctx.applicationContext as LastivkaApp
+        val m = app.messenger
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (!m.settingBool("notif_sound", true)) out.add(ctx.getString(R.string.diag_sound_off_here))
+        if (am != null) {
+            when (am.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> out.add(ctx.getString(R.string.diag_phone_silent))
+                AudioManager.RINGER_MODE_VIBRATE -> out.add(ctx.getString(R.string.diag_phone_vibrate))
+            }
+            if (am.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0 && am.ringerMode == AudioManager.RINGER_MODE_NORMAL) out.add(ctx.getString(R.string.diag_volume_zero))
+        }
+        if (nm != null && nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) out.add(ctx.getString(R.string.diag_dnd))
+        if (Notifier(ctx).quietNow(m)) out.add(ctx.getString(R.string.diag_quiet_hours))
+        // Канал «Особисті чати»: Android дозволяє людині вимкнути звук каналу в системних налаштуваннях.
+        val ch = nm?.getNotificationChannel(ChannelBook(ctx).channelFor("direct", null))
+        if (ch != null) {
+            if (ch.importance < NotificationManager.IMPORTANCE_DEFAULT) out.add(ctx.getString(R.string.diag_channel_quiet))
+            else if (ch.sound == null && m.settingBool("notif_sound", true) && ChannelBook(ctx).typeSound("direct") != "none") out.add(ctx.getString(R.string.diag_channel_nosound))
+        }
+        return out
+    }
+}

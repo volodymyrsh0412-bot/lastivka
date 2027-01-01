@@ -44,7 +44,12 @@ class SyncJob : JobService() {
 
 /** Після ввімкнення телефона знову планує перевірку. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(ctx: Context, intent: Intent) { LastivkaApp.scheduleSync(ctx); try { Scheduler.plan(ctx) } catch (e: Exception) { } }
+    override fun onReceive(ctx: Context, intent: Intent) {
+        LastivkaApp.scheduleSync(ctx); try { Scheduler.plan(ctx) } catch (e: Exception) { }
+        // Зб. 10: після ввімкнення телефона й після оновлення програми «Завжди на зв'язку» запускається саме.
+        try { ConnectionService.update(ctx) } catch (e: Exception) { }
+        try { Updates.schedule(ctx) } catch (e: Exception) { }
+    }
 }
 
 /**
@@ -206,6 +211,7 @@ class Notifier(private val ctx: Context) {
                 showsTime = order.enabled.any { it == "date" || it == "time" }
             }
         }
+        // Без звуку і без вібрації — тихий канал; лише без звуку — звичайний канал, у якого звук вимкнено (ChannelBook).
         val quiet = msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
         val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -240,6 +246,15 @@ class Notifier(private val ctx: Context) {
             .addAction(action(true, R.string.login_alert_yes)).addAction(action(false, R.string.login_alert_no)).setAutoCancel(false)
             .setContentIntent(PendingIntent.getActivity(ctx, 9, Intent(ctx, DevicesActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
         nm.notify(ID_LOGIN, n)
+    }
+
+    /** «Перевірити сповіщення»: звичайне сповіщення тим самим каналом, що й повідомлення від друга. */
+    fun test() {
+        val n = Notification.Builder(ctx, ChannelBook(ctx).channelFor("direct", null)).setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(ctx.getString(R.string.app_name)).setContentText(ctx.getString(R.string.notif_test_text)).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentIntent(PendingIntent.getActivity(ctx, 14, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
+        nm.notify(14, n)
     }
 
     fun simple(id: Int, title: String, text: String) {

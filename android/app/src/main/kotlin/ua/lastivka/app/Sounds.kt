@@ -71,7 +71,8 @@ class ChannelBook(private val ctx: Context) {
             val ch = NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH)
             val usage = if (type == "call") AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT
             val attrs = AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-            when (sound) {
+            // Зб. 10: «Звук» вимкнено — канал без звуку, навіть якщо вібрація ввімкнена.
+            when (if (!m.settingBool("notif_sound", true)) "none" else sound) {
                 "none" -> ch.setSound(null, null)
                 "" -> ch.setSound(RingtoneManager.getDefaultUri(if (type == "call") RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION), attrs)
                 else -> ch.setSound(Uri.parse(sound), attrs)

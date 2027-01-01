@@ -68,7 +68,7 @@ class MainActivity : BaseActivity() {
         if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) return
         m.setSetting("instant_asked", true)
         android.app.AlertDialog.Builder(this).setTitle(R.string.instant_title).setMessage(R.string.instant_text)
-            .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this) }
+            .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this); Diagnostics.askBattery(this) }
             .setNegativeButton(R.string.later, null).show()
     }
 

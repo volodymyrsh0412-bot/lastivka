@@ -428,6 +428,28 @@ class MessengerTest {
         assertEquals(2, a.viewCounts(g.id, listOf(post.msgId))[post.msgId])
     }
 
+    /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
+    @Test fun reconnectsAfterDropAndSyncs() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val woke = java.util.concurrent.atomic.AtomicInteger()
+        b.connect { woke.incrementAndGet(); try { b.sync() } catch (e: Exception) { } }
+        var t = 0; while (!b.online && t < 100) { Thread.sleep(100); t++ }
+        assertTrue(b.online, "перше підключення")
+        val before = woke.get()
+        b.dropSocketForTest()
+        t = 0; while (b.online && t < 50) { Thread.sleep(100); t++ }
+        a.sendText(b.userId, "поки не було зв'язку")
+        // Пауза 2 секунди, потім нове підключення і sync().
+        t = 0; while (b.messages(a.userId).none { it.text == "поки не було зв'язку" } && t < 150) { Thread.sleep(100); t++ }
+        assertTrue(b.messages(a.userId).any { it.text == "поки не було зв'язку" }, "повідомлення після перепідключення")
+        assertTrue(woke.get() > before); assertTrue(b.socketOpen)
+        // Зміна мережі: одразу нове з'єднання.
+        b.reconnectNow()
+        t = 0; while (!b.socketOpen && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(b.socketOpen)
+        b.disconnect(); Thread.sleep(3000); assertFalse(b.socketOpen, "після disconnect не підключається знову")
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

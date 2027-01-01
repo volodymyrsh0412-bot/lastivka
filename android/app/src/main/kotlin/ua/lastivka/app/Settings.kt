@@ -173,7 +173,22 @@ class SettingsActivity : BaseActivity() {
 
     // 2. Сповіщення
     private fun notifications() {
-        check("notif_sound", true, R.string.notif_sound)
+        // Зб. 10: стан сповіщень одразу видно — дозволені, є зв'язок, чи знято обмеження батареї, чи не заважає щось звуку.
+        val allowed = Diagnostics.notificationsAllowed(this)
+        val online = m.online
+        val battery = Diagnostics.batteryUnrestricted(this)
+        body.addView(ui.text(getString(R.string.diag_title), 18).apply { setPadding(0, 0, 0, ui.dp(4)) })
+        body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
+        body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
+        body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
+        val problems = Diagnostics.soundProblems(this)
+        body.addView(ui.text(if (problems.isEmpty()) getString(R.string.diag_sound_ok) else getString(R.string.diag_sound_problems, problems.joinToString("\n• ", "• ")), 15, if (problems.isEmpty()) p.text2 else p.danger))
+        body.addView(ui.button(getString(R.string.notif_test)) {
+            toast(getString(R.string.notif_test_wait)); say(getString(R.string.notif_test_wait))
+            app.main.postDelayed({ app.notifier.test() }, 10_000)
+        })
+        body.addView(ui.space(12))
+        check("notif_sound", true, R.string.notif_sound) { ChannelBook(this).rebuildAll(); build() }
         check("notif_vibrate", true, R.string.notif_vibrate) { ChannelBook(this).rebuildAll() }
         body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
         body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
@@ -192,7 +207,7 @@ class SettingsActivity : BaseActivity() {
             })
         }
         body.addView(ui.space(12))
-        check("always_connected", false, R.string.always_connected) { ConnectionService.update(this) }
+        check("always_connected", false, R.string.always_connected) { on -> ConnectionService.update(this); if (on) Diagnostics.askBattery(this); build() }
         body.addView(ui.text(getString(R.string.always_connected_explain), 15, p.text2))
         body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
             startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
