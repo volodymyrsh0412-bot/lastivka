@@ -136,3 +136,7 @@
 (CallService.settle, до 8 спроб, запис у вікні «Повернути звук телефона»); 30 мелодій (tools/make_melodies.py); 8 тем (core Scenes.kt, SceneDrawable);
 випуск оновлення одразу після збірки (lastivka-vse.bat → vypustyty-lastivku.bat avto), перевірка оновлень кожні 6 годин.
 Не перевірено на справжніх телефонах: звук на Samsung, встановлення оновлення, вигляд тем, відеодзвінок без посередника.
+
+## 11.7.1
+Збірка 11.7 на GitHub зупинилася на compileTestKotlin: ScenesTest був написаний на JUnit 4, а ядро має kotlin.test. Виправлено; код програми той самий.
+У тестах ядра брати лише kotlin.test (у програмі — JUnit 4).

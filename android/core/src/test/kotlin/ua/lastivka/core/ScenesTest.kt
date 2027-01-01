@@ -1,9 +1,9 @@
 package ua.lastivka.core
 
-import org.junit.Assert.assertTrue
-import org.junit.Assert.assertEquals
-import org.junit.Test
 import kotlin.math.pow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** 11.7: теми оформлення — текст добре видно на бульбашках, кнопках і самому малюнку. */
 class ScenesTest {
@@ -18,7 +18,7 @@ class ScenesTest {
             val onMain = if (dk) 0xFF0E1622.toInt() else -1
             for ((what, c) in listOf("моє" to contrast(text, p.me), "чуже" to contrast(text, p.them), "дрібне на моєму" to contrast(second, p.me), "дрібне на чужому" to contrast(second, p.them),
                 "кнопка" to contrast(onMain, p.main), "шапка" to contrast(-1, p.head), "друга кнопка" to contrast(p.onSecond, p.second), "назва на тлі" to contrast(p.main, p.surface)))
-                assertTrue("$s темна=$dk $what: $c", c >= 4.5)
+                assertTrue(c >= 4.5, "$s темна=$dk $what: $c")
             val used = HashSet<Int>()
             Scenes.draw(s, d, 360f, 720f, 1f, object : Pen {
                 override fun gradient(w: Float, y0: Float, y1: Float, top: Int, bottom: Int) { used.add(top); used.add(bottom) }
@@ -27,7 +27,7 @@ class ScenesTest {
                 override fun oval(cx: Float, cy: Float, rx: Float, ry: Float, deg: Float, color: Int) { if (s != "nich") used.add(color) } // зорі й місяць дрібні
                 override fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float, color: Int) { used.add(color) }
             })
-            for (c in used) assertTrue("$s темна=$dk малюнок", contrast(text, c) >= 4.5)
+            for (c in used) assertTrue(contrast(text, c) >= 4.5, "$s темна=$dk малюнок")
         }
     }
 }
