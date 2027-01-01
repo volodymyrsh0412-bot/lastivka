@@ -77,6 +77,7 @@ class GroupCreateActivity : BaseActivity() {
             val name = ui.input(label).apply { contentDescription = label }
             addView(name)
             if (channel) addView(ui.text(getString(R.string.channel_explain), 15, p.text2))
+            if (channel) addView(ui.text(getString(R.string.channel_no_secrets), 15, p.danger))
             addView(ui.text(getString(if (channel) R.string.channel_members_pick else R.string.group_members_pick), 18))
             for (c in m.store.contacts().filter { it.state == "friend" }.sortedBy { it.name.lowercase() }) addView(ui.check(c.name, false) { if (it) chosen.add(c.id) else chosen.remove(c.id) })
             addView(ui.button(getString(if (channel) R.string.create_channel else R.string.create_group)) {
@@ -226,6 +227,9 @@ class GroupActivity : BaseActivity() {
         if (g.channel) {
             body.addView(ui.text(getString(R.string.perm_channel_title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
             perm("views", true, R.string.perm_views); perm("sign", false, R.string.perm_sign)
+            // 5.3 (зб. 10): нові підписники бачать старі дописи. Попередження — одразу під перемикачем.
+            perm("history", true, R.string.perm_history)
+            body.addView(ui.text(getString(R.string.channel_no_secrets), 15, p.danger))
         }
         body.addView(ui.text(getString(R.string.perm_note), 14, p.text2))
     }

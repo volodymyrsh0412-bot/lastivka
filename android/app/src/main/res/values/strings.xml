@@ -30,6 +30,8 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="perm_history">Нові підписники бачать старі дописи</string>
+    <string name="channel_no_secrets">Дописи каналу бачать усі підписники, і нові теж, тому таємниць у каналі не пишіть.</string>
     <string name="admin_rights">Права адміністратора</string>
     <string name="admin_rights_title">Що може %1$s</string>
     <string name="right_info">Міняти назву, опис і налаштування</string>

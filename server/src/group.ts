@@ -7,6 +7,7 @@ import { HttpError, now } from "./util";
 
 export type Role = "owner" | "admin" | "member";
 const MAX_MEMBERS = 200;
+const MAX_CHANNEL = 1000;
 
 export class Group extends DurableObject<Env> {
   sql: SqlStorage;
@@ -296,7 +297,8 @@ export class Group extends DurableObject<Env> {
   async add(by: string | null, users: { id: string; name: string }[]) {
     if (by !== null && !(await this.canAdd(by))) throw new HttpError(403, "not_admin");
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM members").one().n as number;
-    if (count + users.length > MAX_MEMBERS) throw new HttpError(409, "group_full");
+    // 5.2 (зб. 10): допис каналу лежить на сервері один раз, тож у каналі може бути більше людей (розрахунок у docs/navantazhennia.md).
+    if (count + users.length > (this.get("channel") === "1" ? MAX_CHANNEL : MAX_MEMBERS)) throw new HttpError(409, "group_full");
     for (const u of users) {
       // Адміністратор, який сам додає, знімає заборону. Звичайний учасник заблокованого не додасть.
       if (await this.isBanned(u.id)) { if (by !== null && this.role(by) !== "member") this.sql.exec("DELETE FROM bans WHERE user = ?", u.id); else continue; }
