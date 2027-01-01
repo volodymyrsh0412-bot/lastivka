@@ -143,6 +143,9 @@ class ScreensTest {
         s(open(RoomSettingsActivity::class.java, Intent().putExtra("room", "roomsoft")), "64-nalashtuvannia-kimnaty", "налаштування кімнати")
         s(open(JoinRoomActivity::class.java, Intent().putExtra("code", "c".repeat(32)).putExtra("name", "Вітальня з каміном").putExtra("inviter", "Катерина")), "65-pryiednatysia", "приєднатися")
         s(open(CallLogActivity::class.java), "66-zhurnal-dzvinkiv", "журнал дзвінків")
+        // Доповнення 1: «Пам'ять і копії» з двома повзунками і «Звільнити місце».
+        s(open(BackupActivity::class.java), "67-pamiat-i-kopii", "пам'ять і копії")
+        s(open(FreeSpaceActivity::class.java), "68-zvilnyty-mistse", "звільнити місце")
     }
 
     /** 12: «Вітальня» — кожна кнопка має назву, у рядку кімнати одне речення, знизу справа наліво «Говорити», «Трансляція», гучності. */
@@ -176,6 +179,57 @@ class ScreensTest {
         all2(other.window.decorView)
         assertTrue(t2.toString(), t2.none { it.contains("Ірина") })
         report()
+    }
+
+    /** Доповнення 1: межа одна на весь телефон, рахуються файли всіх акаунтів; програма сама нічого не видаляє. */
+    @Test fun phoneSpaceLimit() {
+        demoData(false)
+        val ctx = app()
+        val dirs = listOf("lastivka", "lastivka-1", "lastivka-2").map { File(ctx.filesDir, "$it/media").also { d -> d.mkdirs() } }
+        for ((i, d) in dirs.withIndex()) File(d, "f$i.bin").writeBytes(ByteArray(400_000))
+        assertEquals(1_200_000L, PhoneSpace.recount(ctx))
+        PhoneSpace.setLimitGb(ctx, 1)
+        assertEquals(1_000_000_000L, PhoneSpace.limit(ctx))
+        fun msg(kind: String, size: Long) = Message(chatId = "irynaaaa", msgId = "s$kind$size", sender = "irynaaaa", ts = 0, kind = kind, media = Media(size = size))
+        assertTrue(PhoneSpace.allowAuto(ctx, msg(MsgKind.PHOTO, 100_000)))
+        // Межу досягнуто (додали майже гігабайт): фото саме не завантажується, коротке голосове — так.
+        PhoneSpace.added(ctx, 999_000_000L)
+        assertFalse(PhoneSpace.allowAuto(ctx, msg(MsgKind.PHOTO, 100_000)))
+        assertTrue(PhoneSpace.allowAuto(ctx, msg(MsgKind.VOICE, 500_000)))
+        assertFalse(PhoneSpace.allowAuto(ctx, msg(MsgKind.VOICE, 2_000_000)))
+        // Межа менша за зайняте: нічого не зникло.
+        PhoneSpace.setLimitGb(ctx, 1)
+        for ((i, d) in dirs.withIndex()) assertTrue(File(d, "f$i.bin").exists())
+        // Після звільнення місця — знову можна.
+        PhoneSpace.afterFree(ctx)
+        assertTrue(PhoneSpace.allowAuto(ctx, msg(MsgKind.PHOTO, 100_000)))
+        for (d in dirs) d.deleteRecursively()
+    }
+
+    /** Доповнення 1: на сервері немає ключа Google — браузер не відкривається ніде, є пояснення. */
+    @Test fun googleOffOpensNoBrowser() {
+        demoData(false)
+        GoogleCheck.setForTest(false)
+        try {
+            fun browser(act: Activity): Boolean { var found = false; while (true) { val i = shadowOf(act).nextStartedActivity ?: break; if (i.action == Intent.ACTION_VIEW) found = true }; return found }
+            val a = open(BackupActivity::class.java)
+            browser(a)
+            GoogleAuth.start(a, "link")
+            repeat(20) { idle(); Thread.sleep(50) }
+            assertFalse(browser(a))
+            val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(d != null && d.isShowing)
+            val w = open(WelcomeActivity::class.java)
+            browser(w)
+            GoogleAuth.start(w, "login")
+            repeat(20) { idle(); Thread.sleep(50) }
+            assertFalse(browser(w))
+            // Коли ключ з'явився — відкривається (без оновлення програми).
+            GoogleCheck.setForTest(true)
+            GoogleAuth.start(a, "link")
+            repeat(20) { idle(); Thread.sleep(50) }
+            assertTrue(browser(a))
+        } finally { GoogleCheck.setForTest(null) }
     }
 
     private fun findByText(v: View, text: String): View? {

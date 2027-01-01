@@ -313,7 +313,10 @@ object Invites {
 
 /** Вхід через Google. Таємний ключ проєкту Google лежить лише на сервері. */
 object GoogleAuth {
-    fun start(a: android.app.Activity, purpose: String) {
+    fun start(a: android.app.Activity, purpose: String) = GoogleCheck.thenOpen(a) { open(a, purpose) }
+
+    /** Доповнення 1 до 12: браузер відкривається лише тоді, коли на сервері є ключ Google. */
+    private fun open(a: android.app.Activity, purpose: String) {
         val state = Crypto.b64url(Crypto.random(12))
         a.getSharedPreferences("google", 0).edit().putString("state", state).putString("purpose", purpose).apply()
         try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${BuildInfo.SERVER}/v1/google/start?state=$state"))) }

@@ -128,6 +128,7 @@ class LastivkaApp : Application() {
         m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
         messengers[slot] = m
         Calls.init(this, m)
+        PhoneSpace.attach(this, m)
         return m
     }
 

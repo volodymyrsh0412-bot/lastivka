@@ -141,6 +141,7 @@
         <activity android:name=".RoomSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".JoinRoomActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".CallLogActivity" android:exported="false"/>
+        <activity android:name=".FreeSpaceActivity" android:exported="false"/>
         <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback"/>
         <receiver android:name=".RoomReceiver" android:exported="false"/>
 

@@ -122,6 +122,11 @@ class VideoActivity : BaseActivity() {
 
     private fun load() {
         val message = msg ?: return
+        // Доповнення 1 до 12: межу місця досягнуто — спершу спитати (збільшити межу, звільнити, завантажити все одно).
+        PhoneSpace.askManual(this, message) { loadNow(message) }
+    }
+
+    private fun loadNow(message: ua.lastivka.core.model.Message) {
         val total = message.media?.size ?: 0
         controls.visibility = View.GONE
         status.text = getString(R.string.video_downloading, Attachments.size(this, 0), Attachments.size(this, total))
