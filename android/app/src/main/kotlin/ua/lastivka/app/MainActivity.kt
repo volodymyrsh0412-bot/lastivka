@@ -38,6 +38,7 @@ class MainActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (app.vault.get("pickle_key") == null || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
         val root = ui.vertical()
         root.addView(tabBar())
         status = ui.text("", 15, p.onYellow).apply {
@@ -56,7 +57,6 @@ class MainActivity : BaseActivity() {
         }
         ConnectionService.update(this)
         askInstantOnce()
-        try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
     }
 
     /**

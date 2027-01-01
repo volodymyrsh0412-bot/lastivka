@@ -261,6 +261,68 @@ class ScreensTest {
         assertTrue(app().messenger.settingBool("instant_asked", false))
     }
 
+    // ---------- Кожен пункт кожного меню: програма не падає (це не перевірка на телефоні)
+
+    private fun findByDesc(v: View, desc: String): View? {
+        if (v.contentDescription?.toString() == desc && v.isClickable) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findByDesc(v.getChildAt(i), desc)?.let { return it }
+        return null
+    }
+
+    private fun closeDialogs() {
+        repeat(5) {
+            org.robolectric.shadows.ShadowDialog.getShownDialogs().toList().forEach { try { it.dismiss() } catch (e: Exception) { } }
+            idle()
+        }
+    }
+
+    /** Відкриває меню, натискає кожен пункт по черзі, закриває все, що відкрилося. */
+    private fun everyItem(what: String, open: () -> Unit) {
+        closeDialogs()
+        open(); idle()
+        val d0 = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("$what: меню не відкрилося", d0 != null && d0.isShowing)
+        val lv = d0!!.listView
+        if (lv == null) { closeDialogs(); return } // не список, а повідомлення (наприклад, «немає дій»)
+        val n = lv.adapter.count
+        println("$what: пунктів $n")
+        closeDialogs()
+        for (i in 0 until n) {
+            open(); idle()
+            val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()!!
+            shadowOf(d).clickOnItem(i); idle()
+            Thread.sleep(50); idle()
+            closeDialogs()
+        }
+    }
+
+    @Test fun everyMenuItemDoesNotCrash() {
+        demoData(false)
+        for (chat in listOf("irynaaaa", "petroooo", "grouprodyna", "channelnews", "saved")) {
+            val a = open(ChatActivity::class.java, Intent().putExtra("chat", chat))
+            val root = a.window.decorView
+            everyItem("$chat: Додатково") { findByDesc(root, "Додатково")!!.performClick() }
+            findByDesc(root, "Додати файл")?.let { btn -> everyItem("$chat: Додати файл") { btn.performClick() } }
+            val list = generateSequence(listOf(root)) { l -> l.flatMap { v -> if (v is ViewGroup) (0 until v.childCount).map { v.getChildAt(it) } else emptyList() }.takeIf { it.isNotEmpty() } }
+                .flatten().filterIsInstance<android.widget.ListView>().first()
+            for (pos in 0 until list.adapter.count) {
+                val msg = list.adapter.getItem(pos) as Message
+                if (msg.kind == MsgKind.SYSTEM) continue
+                everyItem("$chat: повідомлення ${msg.msgId}") { list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+            }
+            a.finish(); idle()
+        }
+        // Рядок списку чатів: «Додатково», архів, папки
+        val main = open(MainActivity::class.java)
+        val chatsList = generateSequence(listOf(main.window.decorView as View)) { l -> l.flatMap { v -> if (v is ViewGroup) (0 until v.childCount).map { v.getChildAt(it) } else emptyList() }.takeIf { it.isNotEmpty() } }
+            .flatten().filterIsInstance<android.widget.ListView>().first()
+        everyItem("список чатів: дії") { chatsList.onItemLongClickListener.onItemLongClick(chatsList, chatsList.getChildAt(0), 0, 0) }
+        closeDialogs()
+        // Налаштування: кожен розділ відкривається
+        for (i in 0..9) { open(SettingsActivity::class.java, Intent().putExtra("section", i)).finish(); idle() }
+        open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")).finish(); idle()
+    }
+
     private fun report() {
         File(shots, "problemy-dostupnosti.txt").appendText(problems.joinToString("\n", postfix = "\n"))
         val missing = problems.filter { it.contains("без назви") }

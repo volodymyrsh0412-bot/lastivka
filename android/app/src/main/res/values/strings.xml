@@ -112,7 +112,7 @@
     <string name="who_can_call">Хто може мені дзвонити</string>
     <string name="call_friends">Друзі</string>
     <string name="call_nobody">Ніхто</string>
-    <string name="calls_setting_note">Дзвінки з\'являться в наступному оновленні. Це налаштування вже збережеться.</string>
+    <string name="calls_setting_note">Дзвінки з’являться в наступному оновленні. Це налаштування вже збережеться.</string>
     <string name="allow_forward">Дозволяти пересилати мої повідомлення</string>
     <string name="allow_forward_note">Якщо вимкнути, у друзів не буде кнопок «Переслати» й «Поділитися» для ваших нових повідомлень. Чесно: текст усе одно можна переписати або сфотографувати екран.</string>
     <string name="no_forward_msg">Автор не дозволяє пересилати це повідомлення.</string>
@@ -127,7 +127,7 @@
     <string name="accent_purple">Фіолетовий</string>
     <string name="accent_teal">Бірюзовий</string>
     <string name="accent_red">Червоний</string>
-    <string name="storage_title">Пам\'ять на телефоні</string>
+    <string name="storage_title">Пам’ять на телефоні</string>
     <string name="storage_sub">Скільки займає Ластівка, очищення, великі файли, інтернет</string>
     <string name="storage_total">Разом: %1$s</string>
     <string name="storage_by_type">За видом</string>
@@ -228,7 +228,7 @@
     <string name="scheduled_list">Заплановані (%1$d)</string>
     <string name="scheduled_cancel_q">Скасувати «%1$s» (%2$s)?</string>
     <string name="scheduled_cancel">Скасувати надсилання</string>
-    <string name="scheduled_explain">Заплановане повідомлення лежить лише на цьому телефоні. Якщо телефон буде вимкнений або без інтернету, воно піде, щойно з\'явиться зв\'язок.</string>
+    <string name="scheduled_explain">Заплановане повідомлення лежить лише на цьому телефоні. Якщо телефон буде вимкнений або без інтернету, воно піде, щойно з’явиться зв’язок.</string>
     <string name="autodelete">Автовидалення</string>
     <string name="autodelete_state">Автовидалення: %1$s</string>
     <string name="ad_off">Вимкнути</string>
