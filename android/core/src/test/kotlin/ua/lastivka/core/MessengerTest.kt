@@ -488,6 +488,37 @@ class MessengerTest {
     private fun shift(m: Messenger, ms: Long, account: Boolean = false) { m.api.post("/v1/test/shift", org.json.JSONObject().put("ms", ms).put("account", account)) }
 
     /** Зб. 10, пункт 11: вкрадений пароль без другого підтвердження; забутий пароль через Google; шахрай не виганяє власника. */
+    /** Зб. 11, пункт 3: посередник — спершу Cloudflare, потім Metered; ліміти гігабайтів; обидва вичерпано — лише напряму. */
+    @Test fun turnProvidersAndLimits() {
+        val a = phone("Дзвонить")
+        fun hook(b: org.json.JSONObject) = a.api.post("/v1/test/turn", b)
+        val gb = 1_000_000_000L
+        try {
+            hook(org.json.JSONObject().put("reset", true).put("fake", org.json.JSONObject().put("cloudflare", "ok").put("metered", "ok")))
+            assertEquals("cloudflare", a.iceServers().getString("provider"))
+            // Cloudflare не відповідає — запасний Metered.
+            hook(org.json.JSONObject().put("fake", org.json.JSONObject().put("cloudflare", "down").put("metered", "ok")))
+            assertEquals("metered", a.iceServers().getString("provider"))
+            // Cloudflare знову працює, але набрано 950 ГБ з 1000 — сервер видає Metered.
+            hook(org.json.JSONObject().put("fake", org.json.JSONObject().put("cloudflare", "ok").put("metered", "ok")))
+            repeat(118) { a.reportTurnUsage("cloudflare", 8 * gb) }
+            assertEquals("cloudflare", a.iceServers().getString("provider"))   // 944 ГБ — ще Cloudflare
+            a.reportTurnUsage("cloudflare", 7 * gb)                           // 951 ГБ
+            assertEquals("metered", a.iceServers().getString("provider"))
+            // Metered: 19 ГБ з 20 — і його більше не видаємо. Лише напряму, і сервер каже чому.
+            repeat(3) { a.reportTurnUsage("metered", 7 * gb) }
+            val j = a.iceServers()
+            assertFalse(j.getBoolean("turn"))
+            assertEquals("limit", j.getString("turn_reason"))
+            assertTrue(j.getJSONArray("ice_servers").length() >= 1)   // STUN для прямого з'єднання лишається
+            // Сервер порахував саме те, що прийшло: 951 ГБ через Cloudflare.
+            val u = hook(org.json.JSONObject()).getJSONObject("usage")
+            assertEquals(951 * gb, u.getLong("cloudflare"))
+        } finally {
+            hook(org.json.JSONObject().put("reset", true).put("fake", org.json.JSONObject()))
+        }
+    }
+
     /** Зб. 11, пункт 4: з двофакторним входом Google не замінити і акаунт не видалити без пароля і другого підтвердження. */
     @Test fun googleReplaceAndDeleteNeedPasswordAndSecond() {
         val a = phone("Власник")

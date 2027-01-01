@@ -381,9 +381,16 @@ object Calls {
 
     // ------------------------------------------------------------ WebRTC
 
+    /** Зб. 11: яка служба посередника видана (cloudflare, metered) і чому немає жодної (limit, error, none). */
+    var turnProvider = ""; private set
+    var turnReason = ""; private set
+    @Volatile private var relayBytes = 0L
+    private var lowered = false
+
     private fun iceServers(): List<PeerConnection.IceServer> {
         val j = msgr.iceServers()
         turn = j.optBoolean("turn")
+        turnProvider = j.optString("provider"); turnReason = j.optString("turn_reason")
         try { msgr.setSetting("turn_ok", turn) } catch (e: Exception) { }
         val list = ArrayList<PeerConnection.IceServer>()
         val arr = j.optJSONArray("ice_servers") ?: JSONArray()
@@ -577,7 +584,52 @@ object Calls {
     private val connectTimeout = Runnable { if (state == State.CONNECTING) finish("failed", failText()) }
     private val disconnectTimeout = Runnable { if (state == State.CONNECTED && pc?.connectionState() != PeerConnection.PeerConnectionState.CONNECTED) finish("failed", failText()) }
 
-    private fun failText() = app.getString(if (turn) R.string.call_failed_connect else R.string.call_failed_no_turn)
+    private fun failText() = app.getString(when {
+        turn -> R.string.call_failed_connect
+        turnReason == "limit" -> R.string.call_failed_turn_limit
+        else -> R.string.call_failed_no_turn
+    })
+
+    /**
+     * Зб. 11, пункт 3: раз на 10 секунд дивимося, чи йде розмова через посередника. Якщо так — рахуємо байти
+     * (для ліміту гігабайтів) і для відео зменшуємо якість.
+     */
+    private val statsTick = object : Runnable {
+        override fun run() {
+            val p = pc ?: return
+            if (state != State.CONNECTED) return
+            try {
+                p.getStats { report ->
+                    val map = report.statsMap
+                    val pair = map.values.firstOrNull { it.type == "transport" }?.members?.get("selectedCandidatePairId")?.let { map[it as String] }
+                        ?: map.values.firstOrNull { it.type == "candidate-pair" && it.members["state"] == "succeeded" && it.members["nominated"] == true }
+                    if (pair != null) {
+                        fun type(id: Any?) = map[id as? String ?: ""]?.members?.get("candidateType") as? String
+                        val relay = type(pair.members["localCandidateId"]) == "relay" || type(pair.members["remoteCandidateId"]) == "relay"
+                        if (relay) {
+                            relayBytes = ((pair.members["bytesSent"] as? Number)?.toLong() ?: 0) + ((pair.members["bytesReceived"] as? Number)?.toLong() ?: 0)
+                            if (video && !lowered) main.post { lowerVideo() }
+                        }
+                    }
+                }
+            } catch (e: Exception) { }
+            main.postDelayed(this, 10_000)
+        }
+    }
+
+    /** Відео через посередника: 320×240, 15 кадрів, до 300 кбіт/с — менше гігабайтів і стійкіше. */
+    private fun lowerVideo() {
+        if (lowered || !active) return
+        lowered = true
+        try { capturer?.changeCaptureFormat(320, 240, 15) } catch (e: Exception) { }
+        try {
+            pc?.senders?.firstOrNull { it.track()?.kind() == "video" }?.let { snd ->
+                val prm = snd.parameters
+                for (enc in prm.encodings) enc.maxBitrateBps = 300_000
+                snd.parameters = prm
+            }
+        } catch (e: Exception) { }
+    }
 
     private val observer = object : PeerConnection.Observer {
         override fun onSignalingChange(s: PeerConnection.SignalingState?) {}
@@ -604,6 +656,7 @@ object Calls {
                         main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
                         if (state != State.CONNECTED) {
                             state = State.CONNECTED; connectedAt = SystemClock.elapsedRealtime(); app.bg { msgr.callConnected(callId) }
+                            main.postDelayed(statsTick, 3_000)
                             // Зб. 10, 14А: відповіли — короткий сигнал і вібрація.
                             if (outgoing) { Tones.answered(); try { app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(70, 120)) } catch (e: Exception) { } }
                         }
@@ -713,6 +766,11 @@ object Calls {
         state = State.ENDED
         main.removeCallbacks(timeoutOut); main.removeCallbacks(timeoutIn); main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
         stopRinging(); CallNotifier.cancel(app); stopSession()
+        main.removeCallbacks(statsTick)
+        // Скільки пройшло через посередника — серверу, щоб не перевищити безкоштовний ліміт.
+        val used = relayBytes; val prov = turnProvider; val reporter = msgr
+        if (used > 0 && prov.isNotEmpty()) app.bg { reporter.reportTurnUsage(prov, used) }
+        relayBytes = 0; lowered = false
         gatherDone = null
         try { capturer?.stopCapture() } catch (e: Exception) { }
         try { capturer?.dispose() } catch (e: Exception) { }

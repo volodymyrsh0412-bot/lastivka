@@ -33,6 +33,8 @@ sealed class Event {
     object DeviceReplaced : Event()
     /** Зб. 10: змінено захист акаунта (пароль, пошта, Google, двофакторний вхід, вихід на інших). */
     data class Security(val what: String) : Event()
+    /** Зб. 11: попередження власникові сервера (трафік посередника для дзвінків). */
+    data class OwnerNotice(val what: String, val provider: String, val gb: Int, val quota: Int) : Event()
     /** Зб. 10, пункт 13В: хтось друкує (t) чи записує голосове (v) у чаті; порожньо — перестав. */
     data class Typing(val chatId: String, val user: String, val state: String) : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
@@ -1193,6 +1195,9 @@ class Messenger(
         }
     }
 
+    /** Зб. 11: скільки пройшло через посередника за дзвінок (приблизно) — сервер рахує гігабайти за місяць. */
+    fun reportTurnUsage(provider: String, bytes: Long) { if (provider.isNotEmpty() && bytes > 0) try { api.post("/v1/turn/usage", JSONObject().put("provider", provider).put("bytes", bytes)) } catch (e: Exception) { } }
+
     /** Сервери для з'єднання: STUN, а якщо власник налаштував Cloudflare TURN — і тимчасовий доступ до TURN. */
     fun iceServers(): JSONObject = try { api.get("/v1/turn") } catch (e: Exception) { JSONObject().put("ice_servers", JSONArray().put(JSONObject().put("urls", JSONArray().put("stun:stun.cloudflare.com:3478")))).put("turn", false) }
 
@@ -1514,6 +1519,7 @@ class Messenger(
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
             "security" -> emit(Event.Security(e.optString("what")))
+            "owner_notice" -> emit(Event.OwnerNotice(e.optString("what"), e.optString("provider"), e.optInt("gb"), e.optInt("quota")))
             "friend" -> {
                 val user = e.getString("user")
                 val c = store.contact(user) ?: Contact(user, e.optString("name"), "friend")

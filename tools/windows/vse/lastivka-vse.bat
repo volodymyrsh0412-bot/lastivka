@@ -62,7 +62,7 @@ if errorlevel 1 (
 rem Допоміжні файли з нового коду кладемо поруч (TURN для дзвінків, випуск оновлення, кроки Google).
 rem Під час повторної збірки з іншого файлу (nova-zbirka) нічого не замінюємо: той файл ще працює.
 if "%FORCE%"=="1" goto :helpers_done
-for %%f in (turn-klyuchi.bat turn-kroky.txt poshta-klyuchi.bat poshta-kroky.txt vypustyty-lastivku.bat google-kroky.txt google-klyuchi.bat PROCHYTAY.txt) do if exist "%KOD%\tools\windows\vse\%%f" copy /y "%KOD%\tools\windows\vse\%%f" "%HERE%%%f" >nul 2>nul
+for %%f in (turn-klyuchi.bat turn-kroky.txt metered-klyuchi.bat metered-kroky.txt poshta-klyuchi.bat poshta-kroky.txt vypustyty-lastivku.bat google-kroky.txt google-klyuchi.bat PROCHYTAY.txt) do if exist "%KOD%\tools\windows\vse\%%f" copy /y "%KOD%\tools\windows\vse\%%f" "%HERE%%%f" >nul 2>nul
 :helpers_done
 
 rem Ключ підпису: створюється один раз на цьому комп'ютері, копія лежить у папці klyuch-pidpysu.

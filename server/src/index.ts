@@ -8,7 +8,7 @@ import { Directory } from "./directory";
 import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
 import { Group, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
-import { DAY, HttpError, checkHandle, checkPow, cleanName, json, randomId, sha256b64, verifyEd25519 } from "./util";
+import { DAY, HttpError, checkHandle, checkPow, cleanName, json, now, randomId, sha256b64, verifyEd25519 } from "./util";
 import { landingPage, homePage, privacyPage, downloadUrl } from "./pages";
 
 export { Directory, Mailbox, Group, Blob };
@@ -33,7 +33,7 @@ function userLimit(path: string, m: string): RateLimit | undefined {
   if (path === "/v1/send" || /^\/v1\/groups\/[a-z0-9]+\/send$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
   const table: Record<string, [number, number]> = {
     "/v1/keys/claim": [300, HOUR], "/v1/invites/accept": [30, HOUR], "/v1/friends/request": [50, DAY],
-    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY],
+    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY], "/v1/turn/usage": [300, DAY],
   };
   const t = table[path];
   return t ? { key: path, n: t[0], windowMs: t[1] } : undefined;
@@ -94,6 +94,74 @@ async function newToken(user: string) {
 }
 
 /** Службова подія від сервера (не зашифрована, бо в ній немає тексту листування). */
+// ---------- зб. 11, пункт 3: посередник для дзвінків ----------
+const GB = 1e9;
+/** quota — безкоштовно на місяць; warn — попередити власника; stop — більше не видавати цю службу цього місяця. */
+const TURN_LIMITS: Record<string, { quota: number; warn: number; stop: number }> = {
+  cloudflare: { quota: 1000, warn: 800, stop: 950 },
+  metered: { quota: 20, warn: 16, stop: 19 },
+};
+function monthKey(): string { const d = new Date(now()); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; }
+
+async function fetchTurn(env: Env, provider: string): Promise<unknown[] | null> {
+  // Перевірки на комп'ютері: вигадані служби замість справжніх (ключів там немає).
+  if (env.TEST_HOOKS === "1") {
+    const fake = JSON.parse((await dir(env).kvGet("turn_fake")) ?? "{}") as Record<string, string>;
+    if (fake[provider] === "ok") return [{ urls: [`turn:${provider}.test:3478`], username: "u", credential: "p" }];
+    if (fake[provider] === "down") return null;
+  }
+  try {
+    if (provider === "cloudflare") {
+      if (!env.CF_TURN_KEY_ID || !env.CF_TURN_API_TOKEN) return null;
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: "POST", headers: { Authorization: `Bearer ${env.CF_TURN_API_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }),
+      });
+      if (!r.ok) return null;
+      const j = (await r.json()) as { iceServers?: unknown };
+      const list = Array.isArray(j.iceServers) ? j.iceServers : j.iceServers ? [j.iceServers] : [];
+      return list.length ? list : null;
+    }
+    if (provider === "metered") {
+      const app = env.METERED_APP ?? ""; const key = env.METERED_API_KEY ?? "";
+      if (!/^[a-z0-9-]{1,63}$/.test(app) || !key) return null;
+      const r = await fetch(`https://${app}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(key)}`);
+      if (!r.ok) return null;
+      const list = (await r.json()) as unknown;
+      return Array.isArray(list) && list.length ? list : null;
+    }
+  } catch { /* служба не відповіла */ }
+  return null;
+}
+
+async function turnConfigured(env: Env, provider: string): Promise<boolean> {
+  if (env.TEST_HOOKS === "1") { const fake = JSON.parse((await dir(env).kvGet("turn_fake")) ?? "{}") as Record<string, string>; if (fake[provider]) return true; }
+  if (provider === "cloudflare") return !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN);
+  return !!(env.METERED_APP && env.METERED_API_KEY);
+}
+
+/** Дзвінок спершу пробує напряму (STUN); посередник — лише коли напряму не вийшло (так працює ICE). */
+async function turnServers(env: Env): Promise<Record<string, unknown>> {
+  const stun = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] };
+  const usage = await dir(env).turnUsage(monthKey());
+  let anyConfigured = false; let exhausted = false;
+  for (const provider of ["cloudflare", "metered"]) {
+    if (!(await turnConfigured(env, provider))) continue;
+    anyConfigured = true;
+    if ((usage[provider] ?? 0) >= TURN_LIMITS[provider].stop * GB) { exhausted = true; continue; }
+    const list = await fetchTurn(env, provider);
+    if (list) return { ice_servers: [stun, ...list], turn: true, provider };
+  }
+  return { ice_servers: [stun], turn: false, turn_reason: exhausted ? "limit" : anyConfigured ? "error" : "none" };
+}
+
+/** Попередження власникові (OWNER_HANDLE) у його Ластівку. */
+async function ownerNotice(env: Env, e: Record<string, unknown>) {
+  const handle = (env.OWNER_HANDLE ?? "").replace(/^@/, "").trim().toLowerCase();
+  if (!handle) { console.log("owner notice (OWNER_HANDLE не задано):", JSON.stringify(e)); return; }
+  const id = await dir(env).byHandle(handle);
+  if (id) await sys(env, id, { kind: "owner_notice", ...e, ts: now() });
+}
+
 async function sys(env: Env, to: string, event: Record<string, unknown>) {
   await mb(env, to).deliver({ id: randomId(12), sender: "server", type: 100, body: JSON.stringify(event) }, true);
 }
@@ -138,6 +206,12 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   // Лише для перевірок на комп'ютері: квиток Google без самого Google.
+  if (path === "/v1/test/turn" && m === "POST" && env.TEST_HOOKS === "1") {
+    const b = await body(req);
+    if (b.fake !== undefined) await dir(env).kvSet("turn_fake", JSON.stringify(b.fake ?? {}));
+    if (b.reset === true) await dir(env).turnReset(monthKey());
+    return json({ ok: true, usage: await dir(env).turnUsage(monthKey()) });
+  }
   if (path === "/v1/test/ticket" && m === "POST" && env.TEST_HOOKS === "1") {
     const b = await body(req);
     return json({ ticket: await dir(env).putTicket({ sub: String(b.sub ?? "test-sub") } as never) });
@@ -408,21 +482,18 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (tfa.on && ((path === "/v1/me" && m === "DELETE") || (path === "/v1/google/link" && m === "POST"))) notYoung();
 
   // Сервери для дзвінків: STUN завжди; TURN — якщо власник поклав ключ Cloudflare (кроки в server/windows/turn-kroky.txt).
-  if (path === "/v1/turn" && m === "GET") {
-    const stun = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] };
-    if (!env.CF_TURN_KEY_ID || !env.CF_TURN_API_TOKEN) return json({ ice_servers: [stun], turn: false });
-    try {
-      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.CF_TURN_API_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ ttl: 86400 }),
-      });
-      if (!r.ok) return json({ ice_servers: [stun], turn: false, turn_error: r.status });
-      const j = (await r.json()) as { iceServers?: unknown[] };
-      return json({ ice_servers: j.iceServers ?? [stun], turn: true });
-    } catch {
-      return json({ ice_servers: [stun], turn: false, turn_error: "network" });
-    }
+  // Зб. 11, пункт 3: посередник — спершу Cloudflare, запасний Metered; ліміти гігабайтів за місяць.
+  if (path === "/v1/turn" && m === "GET") return json(await turnServers(env));
+  if (path === "/v1/turn/usage" && m === "POST") {
+    const b = await body(req);
+    const provider = String(b.provider ?? "");
+    const lim = TURN_LIMITS[provider];
+    if (!lim) throw new HttpError(400, "bad_provider");
+    // Один дзвінок не може дати більше 8 ГБ: захист від помилкових чи навмисних завеликих чисел.
+    const bytes = Math.min(Math.max(0, Number(b.bytes) || 0), 8 * GB);
+    const r = await dir(env).addTurnUsage(monthKey(), provider, bytes, lim.warn * GB, lim.stop * GB);
+    if (r.crossed) await ownerNotice(env, { what: r.crossed === 1 ? "turn_warn" : "turn_stop", provider, gb: Math.round(r.bytes / GB), quota: lim.quota });
+    return json({ ok: true });
   }
 
   if (path === "/v1/me" && m === "PUT") {

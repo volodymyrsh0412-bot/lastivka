@@ -164,6 +164,7 @@ class LastivkaApp : Application() {
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
+            is Event.OwnerNotice -> notifier.simple(16, getString(R.string.owner_turn_title), getString(if (e.what == "turn_stop") R.string.owner_turn_stop else R.string.owner_turn_warn, e.gb, e.quota, if (e.provider == "metered") "Metered" else "Cloudflare"))
             is Event.DeviceReplaced -> notifier.simple(7, getString(R.string.replaced_title), getString(R.string.replaced_text))
             is Event.Security -> notifier.simple(15, getString(R.string.security_title), getString(when (e.what) {
                 "tfa_on" -> R.string.security_tfa_on; "tfa_off" -> R.string.security_tfa_off; "password_changed" -> R.string.security_password

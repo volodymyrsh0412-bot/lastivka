@@ -30,6 +30,10 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="call_failed_turn_limit">Не вдалося з’єднатися напряму, а посередник для дзвінків цього місяця вичерпано. Дзвінки зараз можливі лише напряму: спробуйте з іншої мережі, наприклад із Wi‑Fi.</string>
+    <string name="owner_turn_title">Сервер Ластівки: посередник для дзвінків</string>
+    <string name="owner_turn_warn">Цього місяця через %3$s пройшло приблизно %1$d ГБ з %2$d безкоштовних. На 95 відсотках сервер сам перейде на запасну службу.</string>
+    <string name="owner_turn_stop">Через %3$s пройшло приблизно %1$d ГБ з %2$d безкоштовних. Сервер перестав її видавати до кінця місяця і перейшов на запасну, якщо вона є.</string>
     <string name="google_linking">Підключаю Google…</string>
     <string name="close">Закрити</string>
     <string name="ready_title">Дзвінки на заблокованому телефоні</string>
