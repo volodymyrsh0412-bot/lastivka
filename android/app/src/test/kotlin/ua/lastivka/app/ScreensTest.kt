@@ -268,18 +268,80 @@ class ScreensTest {
     }
 
     /** 11.6: польська й німецька — вкладка «Чати» їхньою мовою, слова ядра теж; потім назад українська. */
-    @Test fun polishAndGermanLanguages() {
+    /** 11.6: польська — вкладки, чати, налаштування, дзвінок; довгі слова не обрізані. */
+    @Test fun polishLanguage() = languageScreens(Lang.PL, "pl", "Czaty")
+
+    /** 11.6: німецька — те саме. */
+    @Test fun germanLanguage() = languageScreens(Lang.DE, "de", "Chats")
+
+    private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)
+        val cut = ArrayList<String>()
         try {
-            Lang.set(app(), Lang.PL)
-            waitText(open(MainActivity::class.java), "Czaty")
-            assertEquals("pl", ua.lastivka.core.Words.lang)
-            Lang.set(app(), Lang.DE)
-            val d = open(MainActivity::class.java)
-            waitText(d, "Chats"); waitText(d, "Anrufe"); shot(d, "svitla-53-deutsch-chats")
-            assertEquals("de", ua.lastivka.core.Words.lang)
-        } finally { Lang.set(app(), Lang.UK) }
+            Lang.set(app(), lang)
+            val main = open(MainActivity::class.java)
+            waitText(main, firstTab)
+            assertEquals(code, ua.lastivka.core.Words.lang)
+            for (i in 0..3) { clickAnyTab(main, i); shot(main, "mova-$code-0${i + 1}-vkladka-${i + 1}"); cut += cutTexts(main, "вкладка ${i + 1}") }
+            for ((chat, name) in listOf("irynaaaa" to "chat", "grouprodyna" to "grupa", "channelnews" to "kanal", "saved" to "zberezhene")) {
+                val c = open(ChatActivity::class.java, Intent().putExtra("chat", chat)); shot(c, "mova-$code-1-$name"); cut += cutTexts(c, "чат $name")
+            }
+            for (i in 0..9) { val st = open(SettingsActivity::class.java, Intent().putExtra("section", i)); shot(st, "mova-$code-2-nalashtuvannia-${i + 1}"); cut += cutTexts(st, "налаштування ${i + 1}") }
+            val snd = open(ChatSoundsActivity::class.java); shot(snd, "mova-$code-3-zvuky-chatu"); cut += cutTexts(snd, "звуки в чаті")
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
+            val call = open(CallActivity::class.java); shot(call, "mova-$code-4-rozmova"); cut += cutTexts(call, "розмова")
+            Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app())
+            val inc = open(CallActivity::class.java); shot(inc, "mova-$code-5-vkhidnyi"); cut += cutTexts(inc, "вхідний дзвінок")
+            Calls.preview(Calls.State.IDLE, "", false, app())
+            // Найбільший шрифт телефона: назви вкладок мають влазити.
+            RuntimeEnvironment.setFontScale(2.0f)
+            val big = open(MainActivity::class.java); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
+        } finally { RuntimeEnvironment.setFontScale(1.0f); Calls.preview(Calls.State.IDLE, "", false, app()); Lang.set(app(), Lang.UK) }
         assertEquals("uk", ua.lastivka.core.Words.lang)
+        assertTrue("Обрізані написи ($code):\n" + cut.joinToString("\n"), cut.isEmpty())
+        report()
+    }
+
+    /** Вкладки шукаються за описом «…, вкладка 1 з 4» тією мовою, що вибрана. */
+    private fun clickAnyTab(a: Activity, i: Int) {
+        val mark = a.getString(R.string.tab_desc, "", 1, 4)
+        fun find(v: View): ViewGroup? {
+            if (v is ViewGroup && v.childCount == 4 && v.getChildAt(0).contentDescription?.toString()?.contains(mark) == true) return v
+            if (v is ViewGroup) for (k in 0 until v.childCount) find(v.getChildAt(k))?.let { return it }
+            return null
+        }
+        val bar = find(a.window.decorView) ?: throw AssertionError("Не знайшов вкладок")
+        bar.getChildAt(i).performClick(); idle()
+    }
+
+    /** Написи, які не влазять: обрізані трьома крапками, мають більше рядків, ніж дозволено, або слово ширше за місце. */
+    private fun cutTexts(a: Activity, screen: String): List<String> {
+        idle()
+        val out = ArrayList<String>()
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v is TextView && v !is EditText && v.width > 0 && v.text.isNotEmpty()) {
+                val room = v.width - v.totalPaddingLeft - v.totalPaddingRight
+                val l = v.layout
+                val text = v.text.toString()
+                val ellipsized = l != null && (0 until l.lineCount).any { l.getEllipsisCount(it) > 0 }
+                val tooMany = l != null && v.maxLines in 1 until Int.MAX_VALUE && l.lineCount > v.maxLines
+                val wide = text.split(Regex("\\s+")).firstOrNull { it.isNotEmpty() && v.paint.measureText(it) > room + 1 }
+                val oneLineWide = v.maxLines == 1 && v.paint.measureText(text) > room + 1
+                // Вкладки самі зменшують шрифт, щоб слово влізло; зі звичайним шрифтом телефона так не має бути.
+                val shrunk = v.autoSizeTextType != TextView.AUTO_SIZE_TEXT_TYPE_NONE && v.resources.configuration.fontScale <= 1.0f &&
+                    v.textSize < 0.9f * android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f, v.resources.displayMetrics)
+                if (shrunk) out.add("$screen: «$text» зменшено шрифт, щоб влізло")
+                if (ellipsized || tooMany || wide != null || oneLineWide) {
+                    // Назви чатів і прев’ю в списку чатів — це дані людей, вони навмисно в один рядок.
+                    if (!(v.maxLines == 1 && v.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE && (screen.startsWith("вкладка 1") || screen == "найбільший шрифт")))
+                        out.add("$screen: «$text»" + (wide?.let { " (слово «$it» ширше за місце)" } ?: ""))
+                }
+            }
+            if (v is ViewGroup) for (k in 0 until v.childCount) walk(v.getChildAt(k))
+        }
+        walk(a.window.decorView)
+        return out
     }
 
     /** 11.6: «Збережене» й голосове, записані українською, після зміни мови на російську — «Избранное» і «голосовое». */
