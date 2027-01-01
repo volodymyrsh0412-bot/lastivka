@@ -464,6 +464,8 @@ object Calls {
         try { focus?.let { am?.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
         focus = null
         ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", false).apply()
+        // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
+        try { android.util.Log.i("LastivkaAudio", "mode=${am?.mode} speaker=${if (Build.VERSION.SDK_INT >= 31) am?.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else @Suppress("DEPRECATION") am?.isSpeakerphoneOn}") } catch (e: Exception) { }
     }
 
     /** Програма впала під час дзвінка: після запуску повертаємо звичайний звук. */

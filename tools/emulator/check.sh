@@ -508,6 +508,72 @@ s_call_ui() {
   ok
 }
 
+# Зб. 10, 14Г: після кожного кінця дзвінка режим звуку звичайний (програма пише в журнал, що каже сам Android),
+# гучність музики та сама. Чи справді музика грає голосно, на віртуальному телефоні не почути.
+music_vol() { adb shell media volume --stream 3 --get 2>/dev/null | grep -o "volume is [0-9]*" | tr -dc 0-9; }
+audio_normal() {
+  sleep 5
+  local l; l=$(adb logcat -d -s LastivkaAudio:I 2>/dev/null | grep "mode=" | tail -1)
+  note "$1: ${l#*: }"
+  echo "$l" | grep -q "mode=0" || die "$1: після дзвінка режим звуку не звичайний ($l)."
+  echo "$l" | grep -q "speaker=true" && die "$1: після дзвінка лишився ввімкнений динамік."
+  local v; v=$(music_vol)
+  [ -z "$MUSIC0" ] || [ -z "$v" ] || [ "$v" = "$MUSIC0" ] || die "$1: гучність музики змінилася ($MUSIC0 → $v)."
+  adb logcat -c 2>/dev/null
+}
+
+s_call_sound() {
+  MUSIC0=$(music_vol); note "гучність музики до дзвінків: ${MUSIC0:-невідомо}"
+  adb logcat -c 2>/dev/null
+  # 1. Виклик і відмова: спершу «З'єдную», на знак «дзвоню» — «Дзвоню» (гудки), потім відмова (короткі гудки).
+  open_petro
+  echo reject > "$PEER/ring-a.go"
+  tap "Голосовий виклик"; call_explain_ok
+  waitpeer ring-a.ok 60
+  waitfor "Дзвоню" 15 || die "Після знака «дзвоню» на екрані немає «Дзвоню»."
+  shot dzvinok-dzvoniu-hudky
+  waitpeer ring-a-rejected.ok 30
+  waitfor "відхиляє дзвінок" 20
+  audio_normal "виклик і відмова"
+  # 2. Виклик без знака «дзвоню» (наче стара програма): за 8 с — «Телефон співрозмовника поки не відповідає».
+  home; open_petro
+  tap "Голосовий виклик"; call_explain_ok
+  waitfor "поки не відповідає" 25 || die "Без знака «дзвоню» немає «Телефон співрозмовника поки не відповідає»."
+  shot dzvinok-bez-znaka
+  # 3. Вийти на головний екран і назад: сповіщення «Триває дзвінок» і смужка вгорі в Ластівці.
+  adb shell input keyevent KEYCODE_HOME; sleep 3
+  adb shell dumpsys notification --noredact 2>/dev/null | grep -q "Триває дзвінок" || die "На головному екрані немає сповіщення «Триває дзвінок»."
+  note "сповіщення «Триває дзвінок» є"
+  launch_app; sleep 3
+  while $UI has "Назад"; do back; done
+  waitfor "Триває дзвінок" 10 || die "У Ластівці немає смужки «Триває дзвінок»."
+  shot smuzhka-dzvinka
+  tap "Триває дзвінок"
+  waitfor "Завершити" 10 || die "Смужка не повернула на екран дзвінка."
+  # 4. Завершити зі сповіщення.
+  adb shell input keyevent KEYCODE_HOME; sleep 2
+  adb shell cmd statusbar expand-notifications; sleep 2
+  ALLOW_AWAY=1
+  $UI tap "Завершити" 10 || die "У сповіщенні немає кнопки «Завершити»."
+  sleep 2; adb shell cmd statusbar collapse
+  audio_normal "вихід на головний екран і завершення зі сповіщення"
+  ALLOW_AWAY=
+  # 5. Виклик без відповіді: співрозмовник каже «дзвоню», але не відповідає — за 45 с програма кладе слухавку.
+  launch_app; sleep 2; open_petro
+  echo none > "$PEER/ring-b.go"
+  tap "Голосовий виклик"; call_explain_ok
+  waitpeer ring-b.ok 60
+  waitfor "Дзвоню" 15
+  waitfor "Не відповідає" 70 || die "За 45 с дзвінок без відповіді не завершився."
+  audio_normal "виклик без відповіді"
+  # 6. Миттєве завершення: «Голосовий виклик» і одразу «Завершити».
+  home; open_petro
+  $UI tap "Голосовий виклик" 10; call_explain_ok
+  $UI tap "Завершити" 5 || die "Немає «Завершити»."
+  audio_normal "миттєве завершення"
+  ok
+}
+
 s_call_locked() {
   home
   tap "вкладка 4 з 4"; tap "Приватність"; tap "Замок на вхід"
@@ -579,6 +645,7 @@ run "Оновлення: стара версія ставить нову, лис
 run "Стан сповіщень, «Завжди на зв’язку», батарея, пробне сповіщення зі звуком" s_always s_register
 run "Вхідний дзвінок у фоні з вимкненим екраном" s_call_bg s_always
 run "Кнопки дзвінка після «Вимкнути мікрофон» і скасування під час підготовки" s_call_ui s_receive
+run "Дзвінок: гудки, звук після кінця, сповіщення і смужка" s_call_sound s_calls
 run "Голосове до кінця і дзвінок, дзвінок і одразу «Завершити», голосове на 1 секунду (без падіння)" s_fg_services s_receive
 run "Повідомлення зі звуком після 5 хвилин у фоні з вимкненим екраном" s_bg5 s_always
 run "Повідомлення зі звуком після обриву інтернету" s_netdrop s_always

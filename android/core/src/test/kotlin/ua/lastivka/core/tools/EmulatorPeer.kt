@@ -94,6 +94,7 @@ fun main(args: Array<String>) {
     //  say-X.go       — надіслати текст із файла;              відповідь say-X.ok
     //  callme-X.go    — подзвонити на телефон;                 callme-X.ok, потім чекає hangup-X.go (до 60 с) і кладе слухавку
     //  offbase-X.go   — запам'ятати, скільки дзвінків уже було;  offbase-X.ok
+    //  ring-X.go      — «дзвоню» на новий дзвінок; reject — відхилити за 4 с;  ring-X.ok
     //  offers-X.go    — за 15 с порахувати нові дзвінки, які не завершено;  offers-X.ok «open=N total=M»
     val base = HashMap<String, Int>()
     val done = HashSet<String>()
@@ -114,6 +115,15 @@ fun main(args: Array<String>) {
                         while (!File(dir, "hangup-$x.go").exists() && System.currentTimeMillis() < stop && !ended.contains(id)) { try { p.sync() } catch (e: Exception) { }; Thread.sleep(1000) }
                         if (!ended.contains(id)) p.endCall(phone, id, "timeout")
                         done.add("hangup-$x.go"); mark("hangup-$x.ok", if (ended.contains(id)) "ended-by-phone" else "ended-by-peer")
+                    }
+                    // Зб. 10, 14Г: ring-X.go — дочекатися нового дзвінка з телефона, надіслати «дзвоню»;
+                    // у файлі «reject» — за 4 с відхилити, «none» — не відповідати (телефон сам покладе слухавку).
+                    name.startsWith("ring-") -> {
+                        val from = offers.size; val stop = System.currentTimeMillis() + 60_000
+                        while (offers.size <= from && System.currentTimeMillis() < stop) { try { p.sync() } catch (e: Exception) { }; Thread.sleep(700) }
+                        val o = offers.drop(from).firstOrNull() ?: throw IllegalStateException("дзвінка не було")
+                        p.callRinging(o.peer, o.callId); mark("$name.ok")
+                        if (arg == "reject") { Thread.sleep(4000); p.endCall(o.peer, o.callId, "rejected"); mark("$name-rejected.ok") }
                     }
                     name.startsWith("offbase-") -> { base[name.removePrefix("offbase-")] = offers.size; mark("$name.ok", offers.size.toString()) }
                     name.startsWith("offers-") -> {
