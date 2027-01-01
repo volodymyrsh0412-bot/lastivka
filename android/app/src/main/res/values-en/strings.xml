@@ -43,6 +43,8 @@
     <string name="snd_rep_other">another output, %1$s</string>
     <string name="snd_rep_normal">normal mode</string>
     <string name="snd_rep_call">still in call mode</string>
+    <string name="snd_rep_end">In the end: %1$s. Times the app brought it back: %2$s.</string>
+    <string name="chat_snd_failed">The sound did not load: %1$s</string>
     <string name="push_how">How notifications arrive</string>
     <string name="push_google">Through Google, instantly.</string>
     <string name="push_google_and_own">Through Google and its own connection (“Always connected”), instantly.</string>

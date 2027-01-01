@@ -43,6 +43,8 @@
     <string name="snd_rep_other">інший вихід, %1$s</string>
     <string name="snd_rep_normal">режим звичайний</string>
     <string name="snd_rep_call">досі режим розмови</string>
+    <string name="snd_rep_end">Наприкінці: %1$s. Скільки разів програма повертала сама: %2$s.</string>
+    <string name="chat_snd_failed">Звук не завантажився: %1$s</string>
     <string name="push_how">Як приходять сповіщення</string>
     <string name="push_google">Через Google, одразу.</string>
     <string name="push_google_and_own">Через Google і власне з’єднання («Завжди на зв’язку»), одразу.</string>

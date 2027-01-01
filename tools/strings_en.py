@@ -44,6 +44,8 @@ E = {
 'snd_rep_other': 'another output, %1$s',
 'snd_rep_normal': 'normal mode',
 'snd_rep_call': 'still in call mode',
+'snd_rep_end': 'In the end: %1$s. Times the app brought it back: %2$s.',
+'chat_snd_failed': 'The sound did not load: %1$s',
 'push_how': 'How notifications arrive',
 'push_google': 'Through Google, instantly.',
 'push_google_and_own': 'Through Google and its own connection (“Always connected”), instantly.',

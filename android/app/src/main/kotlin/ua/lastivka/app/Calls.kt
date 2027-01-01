@@ -515,8 +515,9 @@ object Calls {
                 -2 -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 else -> devices.firstOrNull { it.id == r.id } ?: devices.firstOrNull { d -> am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.id == r.id && it.type == d.type } }
             }
-            if (target != null) am.setCommunicationDevice(target) else am.clearCommunicationDevice()
+            if (target != null) { routed = true; am.setCommunicationDevice(target) } else am.clearCommunicationDevice()
         } else {
+            routed = true
             @Suppress("DEPRECATION")
             when (r.id) {
                 -2 -> { am.stopBluetoothSco(); am.isBluetoothScoOn = false; am.isSpeakerphoneOn = true }
@@ -901,6 +902,7 @@ object Calls {
     private fun setupAudio(ctx: Context) {
         val am = ctx.getSystemService(AudioManager::class.java) ?: return
         app.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", true).apply()
+        restoreGen++; hush()
         try {
             focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -917,46 +919,98 @@ object Calls {
     }
 
     /** Звичайний режим і звичайний вихід звуку. Кличеться після кінця останньої розмови і після запуску, якщо програма впала. */
-    fun restoreAudio(ctx: Context) {
+    fun restoreAudio(ctx: Context, byHand: Boolean = false) {
         systemHold = false
-        val am = ctx.getSystemService(AudioManager::class.java)
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
         Tones.release()
-        ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", false).apply()
+        val sp = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
+        sp.edit().putBoolean("audio_busy", false).apply()
         /*
-         * Samsung (One UI) після дзвінка лишає звук диктора на останньому виході розмови, хоча решта звуку вже на динаміку.
-         * Раніше ми спершу скидали вихід (у режимі розмови це означає слухавку), а тоді режим — і Ніка лишалася тихою у слухавці.
-         * Тепер без навушників останнім виходом стає динамік, далі звичайний режим, і лише тоді вихід скидається.
+         * Samsung (One UI) після дзвінка будь-якого месенджера ще секунди три веде голос диктора у слухавку, а тоді відпускає сам.
+         * Після «Ластівки» не відпускав: ми скидали вихід, динамік і Bluetooth, поки телефон ще був у режимі розмови, і то кілька разів.
+         * Тепер: звичайний режим → чекаємо, поки він справді настане → один раз скидаємо лише те, що самі змінили → 4 секунди нічого не чіпаємо.
          */
-        if (am != null && Build.VERSION.SDK_INT >= 31 && calm(am) && headsetRoute(ctx) == null) try {
-            am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { am.setCommunicationDevice(it) }
-        } catch (e: Exception) { }
-        main.postDelayed({ if (!active) finishRestore(ctx, am) }, 250)
+        val gen = ++restoreGen
+        hush()
+        try { if (calm(am) && am.mode != AudioManager.MODE_NORMAL) am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
+        try { focus?.let { am.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
+        focus = null
+        sp.edit().remove("snd_1").remove("snd_6").remove("snd_end").putInt("snd_tries", 0).apply()
+        waitNormal(ctx, am, gen, 0, byHand)
+        for ((k, t) in listOf("snd_1" to 1000L, "snd_6" to 6000L)) main.postDelayed({ if (gen == restoreGen) note(ctx, am, k) }, t)
+        // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
+        main.postDelayed({ if (gen == restoreGen) try { android.util.Log.i("LastivkaAudio", audioState(am)) } catch (e: Exception) { } }, 1500)
     }
+
+    /** Ми самі вибирали вихід звуку (інакше після дзвінка скидати нічого). */
+    private var routed = false
+    private var restoreGen = 0
 
     /** Не йде справжня телефонна розмова. */
     private fun calm(am: AudioManager) = am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE
 
-    private fun finishRestore(ctx: Context, am: AudioManager?) {
-        resetAudio(am)
-        try { focus?.let { am?.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
-        focus = null
-        // За журналом Samsung A25 перша спроба могла не подіяти: режим повернувся лише з другої. Перевіряємо кілька разів.
-        for (t in longArrayOf(400, 1000, 2500, 5000)) main.postDelayed({
-            if (!active && am != null && am.mode != AudioManager.MODE_NORMAL && calm(am)) {
-                android.util.Log.i("LastivkaAudio", "again mode=${am.mode}")
-                resetAudio(am)
-                val pr = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
-                pr.edit().putInt("audio_again", pr.getInt("audio_again", 0) + 1).apply()
-                android.util.Log.i("LastivkaAudio", "after-again ${audioState(am)}")
-            }
-        }, t)
-        // Звіт для «Стану сповіщень»: де звук диктора через 1 і через 6 секунд після дзвінка.
-        val sp = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
-        for ((k, t) in listOf("snd_1" to 1000L, "snd_6" to 6000L)) main.postDelayed({
-            if (!active && am != null) sp.edit().putString(k, am.mode.toString() + ":" + readerOut(am)).putLong("snd_at", System.currentTimeMillis()).apply()
-        }, t)
-        // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
-        try { android.util.Log.i("LastivkaAudio", audioState(am)) } catch (e: Exception) { }
+    private fun waitNormal(ctx: Context, am: AudioManager, gen: Int, waited: Long, byHand: Boolean) {
+        if (active || gen != restoreGen) return
+        if (am.mode == AudioManager.MODE_IN_COMMUNICATION && waited < 6000) {
+            // Одне повторення, якщо телефон за дві секунди так і не вийшов із режиму розмови.
+            if (waited == 2000L) try { am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
+            main.postDelayed({ waitNormal(ctx, am, gen, waited + 200, byHand) }, 200); return
+        }
+        main.postDelayed({
+            if (active || gen != restoreGen) return@postDelayed
+            giveBackRoute(am)
+            main.postDelayed({ freeReader(ctx, am, gen, 0) }, if (byHand) 500L else 4000L)
+        }, 300)
+    }
+
+    /** Один раз віддаємо лише те, що змінили самі. */
+    private fun giveBackRoute(am: AudioManager) {
+        if (!routed) return
+        routed = false
+        if (Build.VERSION.SDK_INT >= 31) try { am.clearCommunicationDevice() } catch (e: Exception) { }
+        else @Suppress("DEPRECATION") {
+            try { if (am.isBluetoothScoOn) { am.stopBluetoothSco(); am.isBluetoothScoOn = false } } catch (e: Exception) { }
+            try { if (am.isSpeakerphoneOn) am.isSpeakerphoneOn = false } catch (e: Exception) { }
+        }
+    }
+
+    /**
+     * Samsung так і не відпустив диктора зі слухавки: ненадовго просимо динамік, відпускаємо й перевіряємо. До трьох разів, щоразу довше.
+     * Поки просимо, грає тиша: без звуку від програми Android такого прохання не слухає.
+     */
+    private fun freeReader(ctx: Context, am: AudioManager, gen: Int, tries: Int) {
+        if (active || gen != restoreGen) return
+        val stuck = Build.VERSION.SDK_INT >= 33 && am.mode == AudioManager.MODE_NORMAL && headsetRoute(ctx) == null && readerOut(am) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putInt("snd_tries", tries).apply()
+        if (!stuck || tries >= 3) { note(ctx, am, "snd_end"); return }
+        try {
+            val speaker = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: return note(ctx, am, "snd_end")
+            playSilence()
+            am.setCommunicationDevice(speaker)
+        } catch (e: Exception) { }
+        main.postDelayed({
+            if (active || gen != restoreGen) return@postDelayed
+            try { am.clearCommunicationDevice() } catch (e: Exception) { }
+            main.postDelayed({ if (gen == restoreGen) hush() }, 300)
+            main.postDelayed({ freeReader(ctx, am, gen, tries + 1) }, 3500)
+        }, longArrayOf(1500, 5000, 15000)[tries])
+    }
+
+    private var silence: android.media.AudioTrack? = null
+    private fun playSilence() {
+        hush()
+        val zero = ByteArray(16000)
+        silence = android.media.AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(16000).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(zero.size).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+            .apply { write(zero, 0, zero.size); setLoopPoints(0, zero.size / 2, -1); play() }
+    }
+    private fun hush() { try { silence?.pause(); silence?.release() } catch (e: Exception) { }; silence = null }
+
+    /** Для «Стану сповіщень»: режим і вихід голосу диктора в цю мить. */
+    private fun note(ctx: Context, am: AudioManager, k: String) {
+        if (!active) ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putString(k, am.mode.toString() + ":" + readerOut(am)).putLong("snd_at", System.currentTimeMillis()).apply()
     }
 
     /** Куди Android зараз веде голос диктора: тип виходу (1 — слухавка, 2 — динамік), -1 — невідомо. */
@@ -979,16 +1033,8 @@ object Calls {
             return where + ", " + ctx.getString(if (mode == AudioManager.MODE_NORMAL) R.string.snd_rep_normal else R.string.snd_rep_call)
         }
         val time = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US).format(java.util.Date(at))
-        return ctx.getString(R.string.snd_rep, time, part("snd_1"), part("snd_6"))
-    }
-
-    /** Усе, що дзвінок міг змінити в звуці телефона: режим, вихід, динамік, Bluetooth. Спершу режим. Не чіпає справжню телефонну розмову. */
-    private fun resetAudio(am: AudioManager?) {
-        am ?: return
-        try { if (calm(am)) am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
-        try { if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() } catch (e: Exception) { }
-        @Suppress("DEPRECATION") try { am.stopBluetoothSco(); am.isBluetoothScoOn = false } catch (e: Exception) { }
-        @Suppress("DEPRECATION") try { am.isSpeakerphoneOn = false } catch (e: Exception) { }
+        return ctx.getString(R.string.snd_rep, time, part("snd_1"), part("snd_6")) +
+            if (p.contains("snd_end")) " " + ctx.getString(R.string.snd_rep_end, part("snd_end"), p.getInt("snd_tries", 0).toString()) else ""
     }
 
     fun audioState(am: AudioManager?): String {
@@ -1006,7 +1052,7 @@ object Calls {
         if (active) return ""
         releaseRtc()
         Tones.stop()
-        restoreAudio(ctx)
+        restoreAudio(ctx, byHand = true)
         return audioState(ctx.getSystemService(AudioManager::class.java))
     }
 

@@ -288,7 +288,7 @@ object ChatSounds {
     }
 
     /** Завантажити звуки наперед (коли відкрито чат), щоб перший теж було чути. */
-    fun warm(ctx: Context) { try { load(ctx) } catch (e: Exception) { } }
+    fun warm(ctx: Context) { try { load(ctx) } catch (e: Exception) { android.util.Log.w("LastivkaSounds", "load: $e") } }
 
     @Synchronized private fun fire(p: SoundPool, k: String, v: Float, rate: Float) {
         val id = ids[k] ?: return
@@ -321,7 +321,11 @@ object ChatSounds {
             val h = android.os.Handler(android.os.Looper.getMainLooper())
             val times = if (k.startsWith("typing")) listOf(0L, 170L, 300L, 520L, 640L, 900L) else listOf(0L)
             for (t in times) h.postDelayed({ fire(p, k, v, if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f) }, t + 150)
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            // Не мовчати: сказати, що звук не завантажився.
+            android.util.Log.w("LastivkaSounds", "preview: $e")
+            android.widget.Toast.makeText(ctx, ctx.getString(R.string.chat_snd_failed, e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 }
 
