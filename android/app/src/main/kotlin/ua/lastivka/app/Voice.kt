@@ -81,9 +81,14 @@ class VoiceRecorder(private val ctx: Context) {
         @Volatile var active = false
         /** Короткий сигнал перед записом, щоб людина знала, що можна говорити. */
         /** Звук «початок запису» (свій, з перемикачем у «Звуках у чаті»), потім запис. */
+        /** Зб. 10, 13А: короткий щиглик і легка вібрація; запис — одразу після щиглика, щоб його самого не було чути. */
         fun beep(ctx: android.content.Context, after: () -> Unit) {
             ChatSounds.play(ctx, "rec_start")
-            Handler(Looper.getMainLooper()).postDelayed(after, 350)
+            try {
+                val v = ctx.getSystemService(android.os.Vibrator::class.java)
+                v?.vibrate(android.os.VibrationEffect.createOneShot(25, 90))
+            } catch (e: Exception) { }
+            Handler(Looper.getMainLooper()).postDelayed(after, 160)
         }
     }
 }
