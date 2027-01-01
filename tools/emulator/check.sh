@@ -172,15 +172,25 @@ s_send() {
 
 s_voice() {
   open_petro
+  # Спосіб 1 (зб. 10): подвійний дотик починає запис, другий подвійний дотик одразу надсилає, без меню.
   tap "Голосове повідомлення"
-  waitfor "Запис" 10
-  sleep 3
+  waitfor "Надіслати голосове" 10
+  sleep 4; shot zapys
   tap "Надіслати голосове" 10
-  # Прослухати перед надсиланням (частина Б2).
-  waitfor "Прослухати" 15; shot proslukhaty
-  tap "Прослухати"; sleep 2; alive
-  tap "Надіслати" 10
   waitpeer got-voice.ok 120; shot holosove
+  $UI has "Прослухати" && die "Після другого подвійного дотику з'явилося меню, а мало одразу надіслатися."
+  $UI has "Голосове повідомлення" || die "Після надсилання немає кнопки «Голосове повідомлення»."
+  note "спосіб 1: запис і одразу надсилання — друге голосове отримав другий телефон"
+  # Спосіб 2: утримання — запис іде, поки тримаєте; відпустили — вибір «Надіслати», «Прослухати», «Записати знову», «Видалити».
+  $UI hold "Голосове повідомлення" 7 || die "Немає кнопки «Голосове повідомлення» для утримання."
+  waitfor "Записати знову" 10; shot vybir-pislia-utrymannia
+  $UI has "Видалити" || die "У виборі немає «Видалити»."
+  tap "Прослухати"; sleep 2; alive
+  waitfor "Записати знову" 10
+  tap "Надіслати" 10
+  waitpeer got-voice2.ok 120
+  note "спосіб 2: утримання, відпускання, вибір, «Прослухати», «Надіслати» — голосове отримав другий телефон"
+  note "не перевірено тут: довге натискання через диктор (на віртуальному телефоні диктора немає)"
   # Своє голосове: подвійний дотик грає, угорі з'являється плеєр; «Закрити плеєр» його ховає.
   if $UI has "Ви, Голосове"; then tap "Ви, Голосове"; sleep 2; alive
     if $UI wait "Закрити плеєр" 15; then shot pleier; tap "Швидкість"; tap "Закрити плеєр"; alive; else note "плеєр угорі не з'явився"; fi
@@ -324,6 +334,143 @@ s_small() {
   ok
 }
 
+# ---------------- зб. 10: сповіщення, дзвінки у фоні, замкнена Ластівка
+say() { echo "$2" > "$PEER/say-$1.go"; waitpeer "say-$1.ok" 60; }
+# Чекає сповіщення з текстом і перевіряє, що воно зі звуком (канал має мелодію, а не «без звуку»).
+notif_sound() {
+  local text="$1" t=0 rec=""
+  while [ $t -lt "${2:-120}" ]; do
+    rec=$(adb shell dumpsys notification --noredact 2>/dev/null | tr -d '\r' | awk -v T="$text" '/NotificationRecord\(/{ if (f) { print b; exit } b=$0; f=0; next } { b=b"\n"$0; if (index($0,T)) f=1 } END { if (f) print b }')
+    [ -n "$rec" ] && break
+    sleep 3; t=$((t + 3))
+  done
+  [ -n "$rec" ] || die "Сповіщення «$text» не прийшло за ${2:-120} с."
+  echo "$rec" > "$OUT/spovishchennia-$N.txt"
+  if echo "$rec" | grep -qE "mSound=(content|file|android\.resource)|sound=(content|file|android\.resource)"; then note "сповіщення «$text» прийшло, канал зі звуком"
+  else die "Сповіщення «$text» прийшло, але без звуку (див. spovishchennia-$N.txt)."; fi
+}
+clear_notifs() { adb shell cmd notification cancel_all ua.lastivka.app >/dev/null 2>&1 || adb shell service call notification 1 >/dev/null 2>&1 || true; }
+
+s_always() {
+  home
+  tap "вкладка 4 з 4"; tap "Звук, вібрація"
+  waitfor "Стан сповіщень" 10; shot stan-spovishchen
+  $UI has "Перевірити сповіщення" || die "Немає кнопки «Перевірити сповіщення»."
+  if ! $UI desc "Завжди на зв’язку" | grep -q "увімкнено\|checked"; then tap "Завжди на зв’язку"; fi
+  # Пояснення про батарею і системне питання.
+  if $UI wait "Працювати без обмежень батареї" 8; then shot batareia; tap "Продовжити"; sleep 2
+    for b in "Allow" "ALLOW" "Дозволити" "ДОЗВОЛИТИ"; do $UI has "$b" >/dev/null 2>&1 && { $UI tap "$b" 5; break; }; done
+  else note "пояснення про батарею не з'явилося (можливо, обмеження вже знято)"; fi
+  sleep 2
+  adb shell dumpsys deviceidle whitelist 2>/dev/null | grep -q ua.lastivka.app && note "обмеження батареї знято" || { note "обмеження батареї не знято через вікно — знімаю командою"; adb shell dumpsys deviceidle whitelist +ua.lastivka.app >/dev/null; }
+  # Пробне сповіщення через 10 секунд.
+  clear_notifs
+  tap "Перевірити сповіщення"
+  adb shell input keyevent KEYCODE_HOME
+  notif_sound "Пробне сповіщення" 40
+  ok
+}
+
+s_bg5() {
+  clear_notifs
+  adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell input keyevent KEYCODE_SLEEP
+  note "програма у фоні, екран вимкнено, чекаю 5 хвилин"
+  sleep 300
+  adb shell dumpsys deviceidle force-idle >/dev/null 2>&1 || true
+  say bg5 "Perevirka pislia 5 khvylyn"
+  notif_sound "Perevirka pislia 5 khvylyn" 120
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+  adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard 2>/dev/null || adb shell input keyevent 82
+  ok
+}
+
+s_netdrop() {
+  clear_notifs
+  adb shell input keyevent KEYCODE_HOME
+  adb shell svc wifi disable; adb shell svc data disable
+  note "інтернет вимкнено"; sleep 25
+  say net "Perevirka pislia obryvu"
+  sleep 5
+  adb shell svc wifi enable; adb shell svc data enable
+  note "інтернет увімкнено"
+  notif_sound "Perevirka pislia obryvu" 120
+  ok
+}
+
+s_reboot() {
+  clear_notifs
+  adb reboot
+  adb wait-for-device
+  local t=0; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 3; t=$((t + 3)); [ $t -gt 240 ] && die "Телефон не ввімкнувся за 4 хвилини."; done
+  sleep 20; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard 2>/dev/null || adb shell input keyevent 82
+  note "телефон перезавантажено, програму не відкривали"
+  say boot "Perevirka pislia perezavantazhennia"
+  notif_sound "Perevirka pislia perezavantazhennia" 180
+  ok
+}
+
+s_call_bg() {
+  home
+  adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell input keyevent KEYCODE_SLEEP; sleep 5
+  echo go > "$PEER/callme-bg.go"; waitpeer callme-bg.ok 60
+  waitfor "Вхідний дзвінок" 40 || die "Вхідний дзвінок не з'явився на вимкненому екрані."
+  shot dzvinok-na-vymknenomu-ekrani
+  $UI has "Прийняти" || die "Немає «Прийняти»."
+  tap "Відхилити"
+  waitpeer hangup-bg.ok 60
+  note "вхідний у фоні з вимкненим екраном з'явився, «Відхилити» спрацювало ($(cat "$PEER/hangup-bg.ok"))"
+  ok
+}
+
+s_call_ui() {
+  open_petro
+  # Вихідний: поки другий телефон не відповідає, на екрані є «Вимкнути мікрофон».
+  echo go > "$PEER/offbase-mute.go"; waitpeer offbase-mute.ok 30
+  tap "Голосовий виклик"
+  waitfor "Вимкнути мікрофон" 20; shot dzvinok-knopky
+  local before after
+  before=$($UI desc "Вимкнути мікрофон"); tap "Вимкнути мікрофон"; after=$($UI desc "Вимкнути мікрофон")
+  note "до: $(echo "$before" | head -1 | tr -d '\n'), після: $(echo "$after" | head -1 | tr -d '\n')"
+  echo "$after" | head -1 | grep -q "увімкнено" || die "Після «Вимкнути мікрофон» кнопка не показує «увімкнено»."
+  [ "$(echo "$before" | tail -1)" = "$(echo "$after" | tail -1)" ] || die "Кнопка «Вимкнути мікрофон» змістилася."
+  note "кнопка на тому самому місці, змінився лише стан (що фокус диктора лишається, перевірено тестом на комп'ютері)"
+  tap "Завершити"; sleep 3
+  # Скасування під час підготовки: «Голосовий виклик» і одразу «Завершити».
+  home; open_petro
+  echo go > "$PEER/offbase-cancel.go"; waitpeer offbase-cancel.ok 30
+  $UI tap "Голосовий виклик" 10 || die "Немає «Голосовий виклик»."
+  local st; st=$($UI texts | grep -m1 -E "Готую дзвінок|Дзвоню|Виклик" || true)
+  $UI tap "Завершити" 5 || die "Немає «Завершити»."
+  note "завершено, коли на екрані було: ${st:-невідомо}"
+  echo go > "$PEER/offers-cancel.go"; waitpeer offers-cancel.ok 40
+  note "у другого телефона: $(cat "$PEER/offers-cancel.ok")"
+  grep -q "open=0" "$PEER/offers-cancel.ok" || die "Після скасування в другого телефона лишився незавершений дзвінок."
+  ok
+}
+
+s_call_locked() {
+  home
+  tap "вкладка 4 з 4"; tap "Приватність"; tap "Замок на вхід"
+  tap "Увімкнути замок"
+  $UI field 1 || die "Немає поля для коду."
+  $UI type "2580"; tap "Зберегти"; sleep 1
+  adb shell input keyevent KEYCODE_HOME; sleep 3
+  echo go > "$PEER/callme-lock.go"; waitpeer callme-lock.ok 60
+  waitfor "Вхідний дзвінок" 40 || die "Вхідний дзвінок не з'явився, коли Ластівка замкнена."
+  shot dzvinok-zamknena
+  $UI has "Ластівку замкнено" && die "Замість дзвінка з'явився екран замка."
+  $UI has "Прийняти" || die "Немає «Прийняти»."
+  tap "Відхилити"
+  waitpeer hangup-lock.ok 60
+  sleep 3
+  adb shell monkey -p ua.lastivka.app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 3
+  waitfor "Ластівку замкнено" 15 || die "Після дзвінка чати відкрилися без коду."
+  note "після дзвінка програма просить код — чати не відкрилися"
+  $UI field 1; $UI type "2580"; tap "Відімкнути"; sleep 2
+  tap "вкладка 4 з 4"; tap "Приватність"; tap "Замок на вхід"; tap "Вимкнути замок"
+  ok
+}
+
 adb logcat -c || true
 if [ "${MALYI:-0}" = "1" ]; then
   # Малий екран: 480×800 точок, щільність 240 (як старий малий телефон).
@@ -355,4 +502,12 @@ run "Дзвінки" s_calls s_receive
 run "Нові екрани: теми, пошук у чаті, «Про програму», ліцензії" s_new_screens s_group
 run "Мелодія для виду сповіщень видна після повернення і перезапуску" s_ringtone s_register
 run "Оновлення: стара версія ставить нову, листування лишається" s_update s_saved
+run "Стан сповіщень, «Завжди на зв’язку», батарея, пробне сповіщення зі звуком" s_always s_register
+run "Вхідний дзвінок у фоні з вимкненим екраном" s_call_bg s_always
+run "Кнопки дзвінка після «Вимкнути мікрофон» і скасування під час підготовки" s_call_ui s_receive
+run "Повідомлення зі звуком після 5 хвилин у фоні з вимкненим екраном" s_bg5 s_always
+run "Повідомлення зі звуком після обриву інтернету" s_netdrop s_always
+run "Вхідний дзвінок, коли Ластівка замкнена" s_call_locked s_always
+run "Повідомлення зі звуком після перезавантаження телефона" s_reboot s_always
+echo go > "$PEER/stop.go"
 finish

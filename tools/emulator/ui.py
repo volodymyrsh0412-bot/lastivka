@@ -233,6 +233,23 @@ def run(cmd, arg):
             time.sleep(1)
         print("немає вікна вибору мелодії")
         sys.exit(1)
+    elif cmd == "hold":
+        # Утримати палець на кнопці: ui.py hold "Назва" секунди (звичайне натискання з утриманням, без диктора).
+        e = find_scroll(arg, 10)
+        if e is None:
+            print(f"немає на екрані: {arg}")
+            sys.exit(1)
+        x, y = center(e)
+        ms = int(float(sys.argv[3]) * 1000) if len(sys.argv) > 3 else 5000
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), str(ms))
+        time.sleep(1)
+    elif cmd == "desc":
+        # Напис або опис першого елемента, що містить текст.
+        e = find(arg, 5)
+        if e is None:
+            sys.exit(1)
+        print(e.get("content-desc") or e.get("text"))
+        print("bounds=" + (e.get("bounds") or ""))
     elif cmd == "reach":
         sys.exit(0 if reach(arg) else 1)
     elif cmd == "crash":
