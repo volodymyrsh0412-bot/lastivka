@@ -37,7 +37,7 @@ object SettingsMenu {
         R.string.who_sees_online to 2, R.string.who_can_write to 2, R.string.who_can_add_group to 2, R.string.who_can_call to 2, R.string.read_receipts to 2,
         R.string.allow_forward to 2, R.string.searchable to 2, R.string.blocked_list to 2, R.string.app_lock to LockSettingsActivity::class.java,
         R.string.help_title to HelpSettingsActivity::class.java,
-        R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
+        R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.scene_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
         R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.call_waiting_setting to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
@@ -251,12 +251,6 @@ class SettingsActivity : BaseActivity() {
         radio(R.string.who_can_write, "who_can_write", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only), server = true)
         radio(R.string.who_can_add_group, "who_can_add_group", "friends", listOf("friends" to R.string.add_group_friends, "nobody" to R.string.add_group_nobody), server = true)
         radio(R.string.who_can_call, "who_can_call", "friends", listOf("friends" to R.string.call_friends, "nobody" to R.string.call_nobody), server = true)
-        body.addView(ui.text(getString(R.string.calls_setting_note), 14, p.text2))
-        // Зб. 10, пункт 7: лише через посередника — показуємо, тільки коли посередник налаштований на сервері.
-        if (m.settingBool("turn_ok", false)) {
-            check("call_hide_ip", false, R.string.call_hide_ip)
-            body.addView(ui.text(getString(R.string.call_hide_ip_note), 14, p.text2))
-        }
         check("read_receipts", true, R.string.read_receipts)
         // Зб. 10, 13В: «друкує» бачать лише в відкритому чаті; знак не зберігається на сервері.
         check("show_typing", true, R.string.show_typing)
@@ -273,11 +267,24 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.help_title), getString(if (Help.enabled(this)) R.string.on else R.string.off)) { startActivity(Intent(this, HelpSettingsActivity::class.java)) })
     }
 
+    private fun sceneName(s: String): String = getString(when (s) {
+        "karpaty" -> R.string.scene_karpaty; "pole" -> R.string.scene_pole; "vysh_red" -> R.string.scene_vysh_red; "vysh_blue" -> R.string.scene_vysh_blue
+        "sonyah" -> R.string.scene_sonyah; "kalyna" -> R.string.scene_kalyna; "tryzub" -> R.string.scene_tryzub; "nich" -> R.string.scene_nich; else -> R.string.scene_none
+    })
+
     // 4. Чати
     private fun chats() {
         body.addView(ui.slider(getString(R.string.text_size), 14, m.setting("text_size", "4").toInt(), { (14 + it * 2).toString() }) { m.setSetting("text_size", it.toString()) })
         radio(R.string.theme, "theme", "system", listOf("system" to R.string.theme_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark))
-        radio(R.string.accent_title, "accent", "blue", listOf("blue" to R.string.accent_blue, "green" to R.string.accent_green, "purple" to R.string.accent_purple, "teal" to R.string.accent_teal, "red" to R.string.accent_red))
+        // 11.7: українські теми. Звичайна — як було, з кольором теми нижче.
+        val scene = m.setting("scene", "")
+        body.addView(ui.row(getString(R.string.scene_title), sceneName(scene)) {
+            val ids = listOf("") + ua.lastivka.core.Scenes.ALL
+            choose(getString(R.string.scene_title), ids.map { sceneName(it) + if (it == scene) ", " + getString(R.string.selected) else "" }) { i ->
+                m.setSetting("scene", ids[i]); focusAfterRecreate = getString(R.string.scene_title); lastTapKey = null; recreate()
+            }
+        })
+        if (scene.isEmpty()) radio(R.string.accent_title, "accent", "blue", listOf("blue" to R.string.accent_blue, "green" to R.string.accent_green, "purple" to R.string.accent_purple, "teal" to R.string.accent_teal, "red" to R.string.accent_red))
         check("pattern", true, R.string.chat_pattern)
         check("enter_sends", false, R.string.enter_sends)
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
@@ -380,7 +387,8 @@ class SettingsActivity : BaseActivity() {
             Calls.restoreByHand(this)
             body.postDelayed({
                 val am = getSystemService(android.media.AudioManager::class.java)
-                info(getString(R.string.restore_sound), getString(if (am?.mode == android.media.AudioManager.MODE_NORMAL) R.string.restore_sound_done else R.string.restore_sound_still))
+                val log = Calls.soundLog(this)
+                info(getString(R.string.restore_sound), getString(if (am?.mode == android.media.AudioManager.MODE_NORMAL) R.string.restore_sound_done else R.string.restore_sound_still) + if (log.isEmpty()) "" else "\n\n" + log)
             }, 1800)
         })
         body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
@@ -393,7 +401,7 @@ class SettingsActivity : BaseActivity() {
         if (Updates.available) {
             body.addView(ui.text(getString(R.string.upd_section), 18).apply { setPadding(0, ui.dp(16), 0, ui.dp(4)) })
             body.addView(ui.row(getString(R.string.upd_check), getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_system_update) { Updates.checkNow(this) })
-            check("upd_auto", false, R.string.upd_auto)
+            check("upd_auto", true, R.string.upd_auto)
             check("upd_wifi", true, R.string.upd_wifi)
         }
     }

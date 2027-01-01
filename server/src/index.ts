@@ -483,7 +483,11 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   // Сервери для дзвінків: STUN завжди; TURN — якщо власник поклав ключ Cloudflare (кроки в server/windows/turn-kroky.txt).
   // Зб. 11, пункт 3: посередник — спершу Cloudflare, запасний Metered; ліміти гігабайтів за місяць.
-  if (path === "/v1/turn" && m === "GET") return json(await turnServers(env));
+  // 11.7: посередник лише для голосу (?kind=voice). Відео йде тільки напряму, щоб не витрачати гігабайти.
+  if (path === "/v1/turn" && m === "GET") {
+    if (url.searchParams.get("kind") === "voice") return json(await turnServers(env));
+    return json({ ice_servers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] }], turn: false, turn_reason: "direct_only" });
+  }
   if (path === "/v1/turn/usage" && m === "POST") {
     const b = await body(req);
     const provider = String(b.provider ?? "");

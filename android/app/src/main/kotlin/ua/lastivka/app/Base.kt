@@ -37,11 +37,13 @@ abstract class BaseActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val theme = if (app.messengerReady) m.setting("theme", "system") else "system"
-        val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }
+        val scene = if (app.messengerReady) m.setting("scene", "") else ""
+        val dark = ua.lastivka.core.Scenes.dark(scene, when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) })
         setTheme(if (dark) R.style.Lastivka_Dark else R.style.Lastivka)
         super.onCreate(savedInstanceState)
         val accent = if (app.messengerReady) m.setting("accent", "blue") else "blue"
-        ui = Ui(this, Palette(dark, accent))
+        ui = Ui(this, Palette(dark, accent, scene))
+        look = lookNow()
         window.decorView.setBackgroundColor(ui.p.bg)
         if (android.os.Build.VERSION.SDK_INT >= 35) keepInsideBars(dark)
     }
@@ -58,13 +60,19 @@ abstract class BaseActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
     }
 
+    companion object { /** Рядок, на який повернути фокус диктора після перебудови екрана. */ var focusAfterRecreate: String? = null }
+
+    /** 11.7: вигляд, з яким побудовано цей екран. Змінили тему в налаштуваннях — екрани позаду перебудуються, коли до них повернуться. */
+    private var look = ""
+    private fun lookNow() = if (app.messengerReady) m.setting("theme", "system") + "/" + m.setting("accent", "blue") + "/" + m.setting("scene", "") + "/" + m.settingBool("pattern", true) else ""
+
     /** Назва рядка, з якого людина пішла на інший екран: після повернення фокус диктора стає на нього ж. */
     var lastTapKey: String? = null
 
     override fun onPostResume() {
         super.onPostResume()
-        val key = lastTapKey ?: return
-        lastTapKey = null
+        val key = lastTapKey ?: focusAfterRecreate ?: return
+        lastTapKey = null; focusAfterRecreate = null
         window.decorView.postDelayed({
             val v = window.decorView.findViewWithTag<View>("row:$key") ?: return@postDelayed
             v.requestFocus()
@@ -74,6 +82,7 @@ abstract class BaseActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (this !is CallActivity && this !is SettingsActivity && look.isNotEmpty() && lookNow().let { it.isNotEmpty() && it != look }) { recreate(); return }
         if (lockable && app.lock.locked) startActivity(Intent(this, LockActivity::class.java))
         Calls.addListener(callBarListener); updateCallBar()
     }

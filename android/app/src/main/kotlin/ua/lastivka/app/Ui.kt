@@ -44,20 +44,22 @@ object Accents {
     )
 }
 
-class Palette(val dark: Boolean, accent: String = "blue") {
+/** scene — українська тема (11.7, ua.lastivka.core.Scenes); порожньо — звичайний вигляд з кольором теми. */
+class Palette(val dark: Boolean, accent: String = "blue", val scene: String = "") {
+    private val sc = ua.lastivka.core.Scenes.colors(scene, dark)
     private val a = Accents.all[accent] ?: Accents.all["blue"]!!
-    val blue = if (dark) a[3].toInt() else a[0].toInt()
+    val blue = sc?.main ?: if (dark) a[3].toInt() else a[0].toInt()
     val onBlue = if (dark) 0xFF0E1622.toInt() else 0xFFFFFFFF.toInt()
-    val blueDark = if (dark) 0xFF0B1320.toInt() else a[1].toInt()
-    val yellow = 0xFFF5C400.toInt()
-    val onYellow = 0xFF10233F.toInt()
-    val bg = if (dark) 0xFF0E1622.toInt() else 0xFFFFFFFF.toInt()
-    val surface = if (dark) 0xFF172233.toInt() else 0xFFF2F6FC.toInt()
+    val blueDark = sc?.head ?: if (dark) 0xFF0B1320.toInt() else a[1].toInt()
+    val yellow = sc?.second ?: 0xFFF5C400.toInt()
+    val onYellow = sc?.onSecond ?: 0xFF10233F.toInt()
+    val bg = sc?.bg ?: if (dark) 0xFF0E1622.toInt() else 0xFFFFFFFF.toInt()
+    val surface = sc?.surface ?: if (dark) 0xFF172233.toInt() else 0xFFF2F6FC.toInt()
     val text = if (dark) 0xFFE8F0FB.toInt() else 0xFF10233F.toInt()
     val text2 = if (dark) 0xFFB4C2D6.toInt() else 0xFF44546A.toInt()
-    val divider = if (dark) 0xFF2A3A52.toInt() else 0xFFD5DEEA.toInt()
-    val bubbleMe = if (dark) a[4].toInt() else a[2].toInt()
-    val bubbleThem = if (dark) 0xFF3A3216.toInt() else 0xFFFFF6D6.toInt()
+    val divider = sc?.divider ?: if (dark) 0xFF2A3A52.toInt() else 0xFFD5DEEA.toInt()
+    val bubbleMe = sc?.me ?: if (dark) a[4].toInt() else a[2].toInt()
+    val bubbleThem = sc?.them ?: if (dark) 0xFF3A3216.toInt() else 0xFFFFF6D6.toInt()
     val danger = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
     val onDanger = if (dark) 0xFF690005.toInt() else 0xFFFFFFFF.toInt()
     val pattern = if (dark) 0x14FFFFFF else 0x121A4FA0
@@ -228,6 +230,46 @@ open class Ui(val ctx: Context, val p: Palette) {
         background = rounded(p.yellow, 12); setPadding(dp(8), dp(2), dp(8), dp(2)); minWidth = dp(26)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+}
+
+/**
+ * 11.7: малюнок української теми в тлі. Малюється один раз у зменшений знімок і далі лише показується, тож прокрутка не сповільнюється.
+ * Висота — на весь екран: коли відкривається клавіатура, малюнок не стискається. soft — блідіший, для списку чатів. Диктор його не бачить.
+ */
+class SceneDrawable(private val p: Palette, private val density: Float, private val screenH: Int, private val soft: Boolean = false) : Drawable() {
+    private var bmp: android.graphics.Bitmap? = null
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    override fun draw(c: Canvas) {
+        val w = bounds.width(); val h = maxOf(screenH, bounds.height()); if (w <= 0 || h <= 0) return
+        val k = if (density >= 2f) 2 else 1
+        val b = bmp?.takeIf { it.width == w / k && it.height == h / k } ?: try {
+            android.graphics.Bitmap.createBitmap(w / k, h / k, android.graphics.Bitmap.Config.ARGB_8888).also {
+                ua.lastivka.core.Scenes.draw(p.scene, p.dark, it.width.toFloat(), it.height.toFloat(), density / k, CanvasPen(Canvas(it)))
+                if (soft) Canvas(it).drawColor((p.bg and 0x00FFFFFF) or 0x73000000)
+                bmp = it
+            }
+        } catch (e: Throwable) { return }
+        c.drawBitmap(b, null, android.graphics.Rect(bounds.left, bounds.top, bounds.left + w, bounds.top + h), paint)
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
+}
+
+private class CanvasPen(private val c: Canvas) : ua.lastivka.core.Pen {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private fun add(t: android.graphics.Path, p: FloatArray) { for (i in 0 until p.size / 2) if (i == 0) t.moveTo(p[0], p[1]) else t.lineTo(p[i * 2], p[i * 2 + 1]); t.close() }
+    override fun gradient(w: Float, y0: Float, y1: Float, top: Int, bottom: Int) {
+        fill.shader = android.graphics.LinearGradient(0f, y0, 0f, y1, top, bottom, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, y0, w, y1, fill); fill.shader = null
+    }
+    override fun poly(p: FloatArray, color: Int) { fill.color = color; c.drawPath(android.graphics.Path().also { add(it, p) }, fill) }
+    override fun rings(r: List<FloatArray>, color: Int) { fill.color = color; c.drawPath(android.graphics.Path().also { t -> t.fillType = android.graphics.Path.FillType.EVEN_ODD; r.forEach { add(t, it) } }, fill) }
+    override fun oval(cx: Float, cy: Float, rx: Float, ry: Float, deg: Float, color: Int) {
+        fill.color = color; c.save(); c.rotate(deg, cx, cy); c.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, fill); c.restore()
+    }
+    override fun line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float, color: Int) { stroke.color = color; stroke.strokeWidth = width; c.drawLine(x1, y1, x2, y2, stroke) }
 }
 
 /** Ледь помітний візерунок вишиванки в тлі чату. Диктор його не бачить. */

@@ -55,3 +55,6 @@ speed, save_alt, headset, call_end, mic_off, volume_up, flip_camera_android, sys
 Дзвіночок «Сповіщення» (`ic_notifications.xml`), папка (`ic_folder.xml`) і стрілки журналу дзвінків
 (`ic_call_made.xml`, `ic_call_received.xml`, `ic_call_missed.xml`) — з Material Icons від Google,
 ліцензія Apache 2.0 (https://github.com/google/material-design-icons). Значок «Перемкнути» (`ic_swap.xml`) — теж Material Icons («swap_vert»).
+
+- coat-of-arms (Islomjon Ergashev), MIT: обрис тризуба в темі «Тризуб» (перетворено на точки у Scenes.kt). Текст ліцензії в програмі: res/raw/license_mit_coat.txt.
+- Мелодії mel_*.wav і решта тем — власні (tools/make_melodies.py, Scenes.kt).

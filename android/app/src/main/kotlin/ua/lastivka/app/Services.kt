@@ -51,6 +51,7 @@ class BootReceiver : BroadcastReceiver() {
         // Зб. 10: після ввімкнення телефона й після оновлення програми «Завжди на зв'язку» запускається саме.
         try { ConnectionService.update(ctx) } catch (e: Exception) { }
         try { Updates.schedule(ctx) } catch (e: Exception) { }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) try { Updates.done(ctx) } catch (e: Exception) { }
     }
 }
 

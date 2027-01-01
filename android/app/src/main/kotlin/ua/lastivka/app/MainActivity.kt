@@ -57,6 +57,7 @@ class MainActivity : BaseActivity() {
         }
         root.addView(status)
         content = FrameLayout(this)
+        if (p.scene.isNotEmpty() && m.settingBool("pattern", true)) content.background = SceneDrawable(p, resources.displayMetrics.density, resources.displayMetrics.heightPixels, soft = true)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra("tab", 0)

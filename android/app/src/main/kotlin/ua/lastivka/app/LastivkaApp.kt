@@ -226,10 +226,10 @@ class LastivkaApp : Application() {
         connect()
         // Зб. 11: Firebase — адреса для сигналу від Google в кожному акаунті (мережа лише тоді, коли адреси ще немає).
         if (Push.available(this)) bg { Push.refresh(this) }
-        // Зб. 10, пункт 7: чи налаштований посередник для дзвінків — раз на добу (від цього залежить перемикач у приватності).
-        val mm = _messenger
-        if (mm != null && mm.isRegistered && System.currentTimeMillis() - (mm.setting("turn_checked", "0").toLongOrNull() ?: 0) > 86_400_000L) bg {
-            try { val j = mm.iceServers(); mm.setSetting("turn_ok", j.optBoolean("turn")); mm.setSetting("turn_checked", System.currentTimeMillis().toString()) } catch (e: Exception) { }
+        // 11.7: оновлення — не лише раз на кілька годин у фоні, а й коли відкрили програму (не частіше ніж раз на годину).
+        if (Updates.available && _messenger?.isRegistered == true) {
+            val sp = getSharedPreferences("ui", MODE_PRIVATE); val now = System.currentTimeMillis()
+            if (now - sp.getLong("upd_checked", 0) !in 0..3_600_000L) { sp.edit().putLong("upd_checked", now).apply(); bg { try { Updates.background(this) } catch (e: Exception) { } } }
         }
     }
 

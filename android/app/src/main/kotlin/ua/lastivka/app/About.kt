@@ -37,6 +37,7 @@ class LicensesActivity : BaseActivity() {
         Lib("OkHttp, Okio (Square), мережа", "Apache License 2.0", R.raw.license_apache2),
         Lib("Kotlin standard library (JetBrains)", "Apache License 2.0", R.raw.license_apache2),
         Lib("Material Symbols (Google), значки кнопок", "Apache License 2.0", R.raw.license_apache2),
+        Lib("coat-of-arms (Islomjon Ergashev), обрис тризуба", "MIT", R.raw.license_mit_coat),
         Lib("Бібліотеки Rust у шифруванні (список із ліцензіями)", "MIT, Apache 2.0, BSD, Unlicense", R.raw.licenses_rust),
         Lib("Текст ліцензії MIT (для бібліотек Rust)", "MIT", R.raw.license_mit),
     )

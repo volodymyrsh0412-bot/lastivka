@@ -5,6 +5,9 @@ title Ластівка: випустити оновлення
 rem Бере вже зібрану lastivka-N.apk з цієї папки (найбільший номер) і кладе її в публічний
 rem репозиторій lastivka-updates як новий випуск. Телефони з Ластівкою побачать оновлення.
 rem Програму не збирає, код не змінює, інших репозиторіїв не чіпає.
+rem З параметром avto (так його кличе lastivka-vse.bat після збірки) не чекає на клавішу і не грає звук.
+set "AVTO=0"
+if /i "%~1"=="avto" set "AVTO=1"
 set "HERE=%~dp0"
 set "STAN=%HERE%stan"
 set "KOD=%HERE%kod"
@@ -13,8 +16,8 @@ set "LOG=%HERE%stan\zhurnal.txt"
 set "WRANGLER_SEND_METRICS=false"
 set "PATH=%PATH%;%ProgramFiles%\Git\cmd;%ProgramFiles%\GitHub CLI;%ProgramFiles%\nodejs"
 
-echo Ластівка: випустити оновлення.
-echo.
+if "%AVTO%"=="0" echo Ластівка: випустити оновлення.
+if "%AVTO%"=="0" echo.
 if not exist "%STAN%\repo.txt" goto :no_main
 set /p REPO=<"%STAN%\repo.txt"
 for /f "tokens=1 delims=/" %%o in ("%REPO%") do set "OWNER=%%o"
@@ -68,7 +71,8 @@ if exist "%KOD%\server\node_modules" (
 )
 
 echo.
-echo ГОТОВО: оновлення %N% випущено. Телефони побачать його протягом доби або одразу
+if "%AVTO%"=="1" (echo Оновлення %N% випущено: телефони з Ластівкою отримають його самі.& exit /b 0)
+echo ГОТОВО: оновлення %N% випущено. Телефони побачать його за кілька годин або одразу
 echo після «Перевірити оновлення» в налаштуваннях, розділ «Інструкція, написати нам».
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" sound ok >nul 2>nul
 echo.
@@ -76,6 +80,7 @@ pause
 exit /b 0
 
 :already
+if "%AVTO%"=="1" (echo Оновлення %N% уже випущено раніше.& exit /b 0)
 echo Випуск %N% уже є. Спершу зберіть нову програму (lastivka-vse.bat), потім запустіть цей файл.
 goto :fail
 :no_main
@@ -98,6 +103,7 @@ echo Не вдалося покласти випуск на GitHub. Подроб
 goto :fail
 :fail
 cd /d "%HERE%"
+if "%AVTO%"=="1" exit /b 1
 echo.
 echo НЕ ВИЙШЛО.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" sound fail >nul 2>nul

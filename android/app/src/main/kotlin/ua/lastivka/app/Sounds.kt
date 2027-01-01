@@ -1,5 +1,6 @@
 package ua.lastivka.app
 
+import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -111,7 +112,38 @@ class ChannelBook(private val ctx: Context) {
     fun soundName(sound: String): String = when (sound) {
         "" -> ctx.getString(R.string.snd_default)
         "none" -> ctx.getString(R.string.snd_none)
-        else -> try { RingtoneManager.getRingtone(ctx, Uri.parse(sound))?.getTitle(ctx) } catch (e: Exception) { null } ?: ctx.getString(R.string.snd_custom)
+        else -> Melodies.of(sound)?.let { Melodies.name(ctx, it) } ?: try { RingtoneManager.getRingtone(ctx, Uri.parse(sound))?.getTitle(ctx) } catch (e: Exception) { null } ?: ctx.getString(R.string.snd_custom)
+    }
+}
+
+/**
+ * 11.7: власні мелодії Ластівки (tools/make_melodies.py), у APK без стиснення. Будь-яку можна поставити на будь-який вид сповіщень і на окремий чат.
+ * Зберігається адреса з назвою файлу, а не номером: номери змінюються від збірки до збірки.
+ */
+object Melodies {
+    val CALL = (1..10).map { "mel_call_$it" }
+    val MSG = (1..10).map { "mel_msg_$it" }
+    val GROUP = (1..5).map { "mel_grp_$it" }
+    val CHANNEL = (1..5).map { "mel_chn_$it" }
+    /** Спершу ті, що зроблені для цього виду. */
+    fun list(type: String): List<String> = when (type) {
+        "call" -> CALL + MSG + GROUP + CHANNEL; "group", "comment" -> GROUP + MSG + CHANNEL + CALL; "channel" -> CHANNEL + GROUP + MSG + CALL; else -> MSG + GROUP + CHANNEL + CALL
+    }
+    private fun prefix(ctx: Context) = "android.resource://" + ctx.packageName + "/raw/"
+    fun uri(ctx: Context, id: String) = prefix(ctx) + id
+    fun of(sound: String): String? = sound.substringAfter("/raw/", "").takeIf { sound.startsWith("android.resource://") && it.startsWith("mel_") }
+    fun raw(ctx: Context, id: String): Int = ctx.resources.getIdentifier(id, "raw", ctx.packageName)
+    fun name(ctx: Context, id: String): String {
+        val kind = when { id.startsWith("mel_call") -> R.string.mel_names_call; id.startsWith("mel_msg") -> R.string.mel_names_msg; id.startsWith("mel_grp") -> R.string.mel_names_grp; else -> R.string.mel_names_chn }
+        return ctx.getString(kind).split("|").getOrNull((id.substringAfterLast('_').toIntOrNull() ?: 1) - 1) ?: id
+    }
+    fun kind(ctx: Context, id: String): String = ctx.getString(when { id.startsWith("mel_call") -> R.string.mel_for_call; id.startsWith("mel_msg") -> R.string.mel_for_msg; id.startsWith("mel_grp") -> R.string.mel_for_grp; else -> R.string.mel_for_chn })
+
+    private var player: android.media.MediaPlayer? = null
+    fun stop() { try { player?.stop(); player?.release() } catch (e: Exception) { }; player = null }
+    fun play(ctx: Context, id: String) {
+        stop(); VoicePlayer.pause()
+        try { player = android.media.MediaPlayer.create(ctx, raw(ctx, id))?.apply { setOnCompletionListener { stop() }; start() } } catch (e: Exception) { }
     }
 }
 
@@ -148,7 +180,10 @@ class SoundsActivity : BaseActivity() {
         body.addView(ui.title(title, 20))
         body.addView(ui.text(if (chatId.isNotEmpty() && cur.isEmpty()) getString(R.string.snd_as_all) else book.soundName(cur), 17, p.text2))
         body.addView(ui.space(8))
-        body.addView(ui.button(getString(R.string.snd_phone)) {
+        body.addView(ui.button(getString(R.string.mel_title)) { pickMelody(title, cur) })
+        body.addView(ui.text(getString(R.string.mel_sub), 15, p.text2))
+        body.addView(ui.space(8))
+        body.addView(ui.button(getString(R.string.snd_phone), primary = false) {
             val ringtoneType = if (type == "call") RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION
             val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, ringtoneType)
@@ -169,6 +204,18 @@ class SoundsActivity : BaseActivity() {
         body.addView(ui.flatButton(getString(R.string.snd_none)) { save("none") })
         body.addView(ui.flatButton(getString(if (chatId.isNotEmpty()) R.string.snd_as_all else R.string.snd_default)) { save("") })
     }
+
+    /** Список власних мелодій: вибрана одразу грає; «Поставити» зберігає, «Скасувати» лишає, як було. */
+    private fun pickMelody(title: String, cur: String) {
+        val ids = Melodies.list(type.ifEmpty { m.store.chat(chatId)?.let { SoundTypes.of(it) } ?: "direct" })
+        var at = ids.indexOf(Melodies.of(cur))
+        AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(ids.map { Melodies.name(this, it) + ", " + Melodies.kind(this, it) }.toTypedArray(), at) { _, i -> at = i; Melodies.play(this, ids[i]) }
+            .setPositiveButton(R.string.mel_set) { _, _ -> if (at >= 0) save(Melodies.uri(this, ids[at])) }
+            .setNegativeButton(R.string.cancel, null).setOnDismissListener { Melodies.stop() }.show()
+    }
+
+    override fun onStop() { super.onStop(); Melodies.stop() }
 
     private fun save(sound: String) {
         if (chatId.isNotEmpty()) book.setChatSound(chatId, sound) else book.setTypeSound(type, sound)

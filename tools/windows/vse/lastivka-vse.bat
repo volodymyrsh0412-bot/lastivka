@@ -191,6 +191,16 @@ set /p APK=<"%STAN%\gotovo-%SHA%.txt"
 echo Програма для цієї версії коду вже зібрана: %APK%
 
 :done
+rem 11.7: нова програма одразу стає оновленням для телефонів. Хто не хоче, кладе поруч порожній файл bez-vypusku.txt.
+set "VYP=0"
+if exist "%HERE%bez-vypusku.txt" goto :no_release
+if not exist "%HERE%vypustyty-lastivku.bat" goto :no_release
+echo.
+echo Крок 6 з 6. Випускаю оновлення для телефонів...
+call "%HERE%vypustyty-lastivku.bat" avto
+if errorlevel 1 (set "VYP=2") else (set "VYP=1")
+:no_release
+cd /d "%HERE%"
 echo.
 echo ГОТОВО.
 echo Репозиторій: https://github.com/%REPO%
@@ -198,6 +208,7 @@ echo Сервер: %URL%
 echo Програма: %APK% лежить у цій самій папці.
 if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: OK" "%%~r" >nul && echo Перевірка на віртуальному телефоні пройшла: %%~nxr
 if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: FAIL" "%%~r" >nul && echo Увага: перевірка на віртуальному телефоні знайшла помилку. Подробиці у %%~nxr
+if "%VYP%"=="2" echo Увага: програму зібрано, але оновлення для телефонів не випущено. Поставте APK вручну. Подробиці в stan\zhurnal.txt.
 if "%ALIVE%"=="0" echo Увага: сервер поки не відповів. Нова адреса інколи оживає за кілька хвилин.
 echo Копія ключа підпису лежить у папці klyuch-pidpysu. Збережіть її: без неї оновлення програми не стануть поверх старої.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" sound ok >nul 2>nul

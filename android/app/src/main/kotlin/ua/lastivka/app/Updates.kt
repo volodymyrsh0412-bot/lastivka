@@ -164,17 +164,19 @@ object Updates {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) || !cm.isActiveNetworkMetered
     }
 
-    // ------------------------------------------------------------ раз на добу
+    // ------------------------------------------------------------ кожні 6 годин (11.7; раніше раз на добу)
 
-    private const val JOB = 41
+    private const val JOB_OLD = 41
+    private const val JOB = 42
     const val CH_UPDATES = "updates"
 
     fun schedule(ctx: Context) {
         val js = ctx.getSystemService(JobScheduler::class.java) ?: return
+        js.cancel(JOB_OLD)
         if (!available) { js.cancel(JOB); return }
         if (js.getPendingJob(JOB) != null) return
         js.schedule(JobInfo.Builder(JOB, ComponentName(ctx, UpdateJob::class.java))
-            .setPeriodic(24L * 60 * 60 * 1000).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build())
+            .setPeriodic(6L * 60 * 60 * 1000).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build())
     }
 
     /** Щоденна перевірка: сповіщення «Є оновлення»; якщо дозволено — ще й тихо завантажує (за бажанням лише через Wi‑Fi). */
@@ -183,7 +185,7 @@ object Updates {
         val m = app.messenger
         val i = check() ?: return
         if (!isNewer(i)) return
-        val auto = m.settingBool("upd_auto", false)
+        val auto = m.settingBool("upd_auto", true)
         val wifiOnly = m.settingBool("upd_wifi", true)
         var ready = false
         if (auto && (!wifiOnly || onWifi(ctx))) ready = try { download(ctx, i); true } catch (e: Exception) { false }
@@ -195,6 +197,16 @@ object Updates {
         nm.notify(12, Notification.Builder(ctx, CH_UPDATES).setSmallIcon(R.drawable.ic_system_update)
             .setContentTitle(ctx.getString(if (ready) R.string.upd_ready_title else R.string.upd_found_title, i.name))
             .setContentText(i.notes.lineSequence().firstOrNull().orEmpty()).setContentIntent(open).setAutoCancel(true).build())
+    }
+
+    /** 11.7: програма оновилася (вона при цьому закривається без слів) — кажемо сповіщенням, яка тепер версія. */
+    fun done(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)!!
+        nm.cancel(12)
+        nm.createNotificationChannel(NotificationChannel(CH_UPDATES, ctx.getString(R.string.ch_updates), NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify(12, Notification.Builder(ctx, CH_UPDATES).setSmallIcon(R.drawable.ic_system_update).setContentTitle(ctx.getString(R.string.upd_done))
+            .setContentText(ctx.getString(R.string.about_build, BuildInfo.BUILD)).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, 14, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
     }
 
     // ------------------------------------------------------------ вікно «Є оновлення»
