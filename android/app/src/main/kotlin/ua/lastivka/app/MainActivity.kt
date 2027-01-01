@@ -176,6 +176,11 @@ class MainActivity : BaseActivity() {
         val list = ListView(this).apply { divider = null; setSelector(android.R.color.transparent) }
         val empty = ui.text(getString(R.string.no_chats), 17, p.text2).apply { gravity = Gravity.CENTER; setPadding(ui.dp(24), ui.dp(40), ui.dp(24), ui.dp(24)) }
         val adapter = ChatAdapter(this, empty)
+        // Папки й архів (Б12): одна кнопка, щоб не гортати зайвого.
+        val folderBtn = ui.button(getString(R.string.folder_button, folderName(adapter.folder)), quiet = true) { }
+        folderBtn.setOnClickListener { pickFolder(adapter) { folderBtn.text = getString(R.string.folder_button, folderName(adapter.folder)) } }
+        col.addView(folderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
+        list.setOnItemLongClickListener { _, _, pos, _ -> val acts = adapter.actions(adapter.items[pos]); choose(getString(R.string.chat_actions), acts.map { it.first }) { acts[it].second() }; true }
         chatAdapter = adapter
         list.adapter = adapter
         list.emptyView = empty
@@ -197,6 +202,33 @@ class MainActivity : BaseActivity() {
         }
         frame.addView(fab, FrameLayout.LayoutParams(ui.dp(64), ui.dp(64), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(20), ui.dp(20)) })
         return frame
+    }
+
+    private fun folderName(f: String) = when (f) {
+        "all" -> getString(R.string.folder_all); "personal" -> getString(R.string.folder_personal)
+        "groups" -> getString(R.string.folder_groups); "archive" -> getString(R.string.folder_archive); else -> f
+    }
+
+    private fun pickFolder(adapter: ChatAdapter, done: () -> Unit) {
+        val keys = listOf("all", "personal", "groups") + m.folders() + "archive"
+        val labels = keys.map { folderName(it) } + getString(R.string.folder_new) + getString(R.string.folders_manage)
+        choose(getString(R.string.folder_button, folderName(adapter.folder)), labels) { i ->
+            when {
+                i < keys.size -> { adapter.folder = keys[i]; adapter.reload(); done(); say(folderName(keys[i])) }
+                i == keys.size -> askLine(getString(R.string.folder_new), getString(R.string.folder_name), getString(R.string.save)) { n ->
+                    if (n.isNotEmpty()) { m.addFolder(n); adapter.folder = n.replace("|", "/"); adapter.reload(); done() }
+                }
+                else -> {
+                    val fs = m.folders()
+                    if (fs.isEmpty()) { info(getString(R.string.folders_manage), getString(R.string.folder_none)); return@choose }
+                    choose(getString(R.string.folders_manage), fs.map { getString(R.string.folder_delete, it) }) { j ->
+                        confirm(getString(R.string.folder_delete, fs[j]), getString(R.string.folder_delete_q, fs[j]), getString(R.string.delete)) {
+                            m.removeFolder(fs[j]); if (adapter.folder == fs[j]) adapter.folder = "all"; adapter.reload(); done()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun openChat(id: String) = startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
@@ -229,11 +261,21 @@ class MainActivity : BaseActivity() {
 class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAdapter() {
     var items: List<Chat> = emptyList()
     var filter = ""
+    var folder = "all"
     private val ui = a.ui
     private val p = a.p
 
     fun reload() {
-        val all = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.id == ChatKind.SAVED_ID || it.draft.isNotEmpty() }
+        val shown = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.id == ChatKind.SAVED_ID || it.draft.isNotEmpty() }
+        val all = shown.filter {
+            when (folder) {
+                "archive" -> it.archived
+                "all" -> !it.archived
+                "personal" -> !it.archived && it.kind != ChatKind.GROUP
+                "groups" -> !it.archived && it.kind == ChatKind.GROUP
+                else -> !it.archived && it.folder == folder
+            }
+        }
         items = if (filter.isBlank()) all else all.filter { it.title.contains(filter, true) || it.lastText.contains(filter, true) }
         notifyDataSetChanged()
     }
@@ -273,11 +315,33 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         if (c.isMuted()) parts.add(mutedText(a, c))
         mid.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         row.contentDescription = parts.joinToString(", ")
-        row.accessibilityActions(listOf(
-            a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { a.app.messenger.setPinned(c.id, !c.pinned) },
-            a.getString(if (c.isMuted()) R.string.unmute else R.string.mute) to { a.muteChat(c.id) { reload() } },
-        ))
+        row.accessibilityActions(actions(c))
         return row
+    }
+
+    fun actions(c: Chat): List<Pair<String, () -> Unit>> {
+        val m = a.app.messenger
+        val l = mutableListOf<Pair<String, () -> Unit>>(
+            a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { m.setPinned(c.id, !c.pinned) },
+            a.getString(if (c.isMuted()) R.string.unmute else R.string.mute) to { a.muteChat(c.id) { reload() } },
+        )
+        if (c.id != ChatKind.SAVED_ID) l.add(a.getString(if (c.archived) R.string.archive_out else R.string.archive_in) to {
+            m.setArchived(c.id, !c.archived); reload()
+            if (!c.archived) a.say(a.getString(R.string.archived_done))
+        })
+        l.add(a.getString(R.string.folder_move) to {
+            val fs = m.folders()
+            a.choose(a.getString(R.string.folder_move), listOf(a.getString(R.string.folder_none)) + fs + a.getString(R.string.folder_new)) { i ->
+                when {
+                    i == 0 -> { m.setFolder(c.id, ""); reload() }
+                    i <= fs.size -> { m.setFolder(c.id, fs[i - 1]); reload(); a.say(a.getString(R.string.folder_moved, fs[i - 1])) }
+                    else -> a.askLine(a.getString(R.string.folder_new), a.getString(R.string.folder_name), a.getString(R.string.save)) { n ->
+                        if (n.isNotEmpty()) { m.addFolder(n); m.setFolder(c.id, n.replace("|", "/")); reload() }
+                    }
+                }
+            }
+        })
+        return l
     }
 
     private fun time(ts: Long): String = if (ts == 0L) "" else if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))

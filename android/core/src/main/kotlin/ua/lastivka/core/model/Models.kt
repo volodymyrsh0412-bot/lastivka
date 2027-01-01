@@ -53,6 +53,10 @@ data class Chat(
     var ttl: Long = 0,
     /** Закріплені повідомлення (id через кому), найновіше в кінці. */
     var pins: String = "",
+    /** Своя папка чату ("" — без папки). */
+    var folder: String = "",
+    /** В архіві: не показується серед усіх чатів. */
+    var archived: Boolean = false,
 ) {
     val pinList: List<String> get() = pins.split(",").filter { it.isNotEmpty() }
 
@@ -61,12 +65,12 @@ data class Chat(
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("title", title).put("lt", lastText).put("lk", lastKind)
         .put("ts", lastTs).put("unread", unread).put("pinned", pinned).put("muted", muted).put("draft", draft).put("lo", lastOutgoing)
-        .put("mu", mutedUntil).put("snd", sound).put("ttl", ttl).put("pins", pins)
+        .put("mu", mutedUntil).put("snd", sound).put("ttl", ttl).put("pins", pins).put("fold", folder).put("arch", archived)
 
     companion object {
         fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
             o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"),
-            o.optLong("mu"), o.optString("snd"), o.optLong("ttl"), o.optString("pins"))
+            o.optLong("mu"), o.optString("snd"), o.optLong("ttl"), o.optString("pins"), o.optString("fold"), o.optBoolean("arch"))
     }
 }
 

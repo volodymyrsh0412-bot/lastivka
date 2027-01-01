@@ -155,6 +155,7 @@ class SettingsActivity : BaseActivity() {
         check("enter_sends", false, R.string.enter_sends)
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
         body.addView(ui.row(getString(R.string.quick_replies), getString(R.string.quick_replies_sub)) { editQuickReplies() })
+        radio(R.string.link_open_title, "link_open", "system", listOf("system" to R.string.link_system, "browser" to R.string.link_browser, "ask" to R.string.link_ask))
         check("share_button_a11y", false, R.string.share_button_a11y)
         body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
     }

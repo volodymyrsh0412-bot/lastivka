@@ -606,6 +606,10 @@ class ChatActivity : BaseActivity() {
         if (msg.kind == MsgKind.SYSTEM) return a
         if (msg.status == MsgStatus.FAILED && msg.outgoing) a.add(getString(R.string.retry) to { bg { m.retry(msg) } })
         if (!msg.deleted) {
+            if (Links.find(msg.text).isNotEmpty()) {
+                a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text) })
+                a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
+            }
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             a.add(getString(R.string.forward) to { forward(msg) })

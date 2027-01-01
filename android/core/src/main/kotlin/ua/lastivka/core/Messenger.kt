@@ -317,6 +317,15 @@ class Messenger(
             ?: store.groups().asSequence().flatMap { it.members.asSequence() }.firstOrNull { it.id == user }?.name ?: "Невідомий"
     }
 
+    fun setArchived(chatId: String, on: Boolean) { store.chat(chatId)?.let { it.archived = on; if (on) it.pinned = false; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setFolder(chatId: String, folder: String) { store.chat(chatId)?.let { it.folder = folder; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun folders(): List<String> = setting("folders", "").split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    fun addFolder(name: String) { val n = name.replace("|", "/").trim(); if (n.isNotEmpty() && n !in folders()) setSetting("folders", (folders() + n).joinToString("|")) }
+    fun removeFolder(name: String) {
+        setSetting("folders", folders().filter { it != name }.joinToString("|"))
+        store.chats().filter { it.folder == name }.forEach { it.folder = ""; store.saveChat(it) }
+        emit(Event.ChatsChanged)
+    }
     fun setPinned(chatId: String, pinned: Boolean) { store.chat(chatId)?.let { it.pinned = pinned; store.saveChat(it); emit(Event.ChatsChanged) } }
     fun setMuted(chatId: String, muted: Boolean) = muteUntil(chatId, if (muted) Long.MAX_VALUE else 0)
     /** Вимкнути звук чату до часу until (мс). 0 — увімкнути, Long.MAX_VALUE — назавжди. */
@@ -340,7 +349,11 @@ class Messenger(
             chat.lastTs = maxOf(m.ts, chat.lastTs)
             chat.lastOutgoing = m.outgoing
         }
-        if (incoming && m.kind != MsgKind.SYSTEM) chat.unread++
+        if (incoming && m.kind != MsgKind.SYSTEM) {
+            chat.unread++
+            // Нове повідомлення повертає чат з архіву, якщо звук у нього не вимкнено.
+            if (chat.archived && !chat.isMuted()) chat.archived = false
+        }
         store.saveChat(chat)
     }
 
