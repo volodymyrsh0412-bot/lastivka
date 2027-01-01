@@ -18,3 +18,12 @@ tasks.test {
     systemProperty("lastivka.migration.state", System.getProperty("lastivka.migration.state") ?: "/tmp/lastivka-migration.json")
     testLogging { events("passed", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+// «Другий телефон» для перевірки на віртуальному телефоні: gradle :core:emulatorPeer -Pserver=... -Pdir=...
+tasks.register<JavaExec>("emulatorPeer") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("ua.lastivka.core.tools.EmulatorPeerKt")
+    systemProperty("java.library.path", rootProject.file("../crypto/target/release").absolutePath)
+    args((findProperty("server") as String?) ?: "http://127.0.0.1:8799", (findProperty("dir") as String?) ?: "/tmp/lastivka-peer")
+}

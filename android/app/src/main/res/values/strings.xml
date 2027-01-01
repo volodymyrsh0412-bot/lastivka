@@ -30,6 +30,12 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="crash_title">Ластівка закрилася через помилку</string>
+    <string name="crash_text">Надішліть цей звіт розробникові. У ньому лише технічна інформація: модель телефона і місце помилки в програмі. Повідомлень, імен і паролів там немає.</string>
+    <string name="crash_send">Надіслати звіт</string>
+    <string name="crash_copy">Скопіювати звіт</string>
+    <string name="crash_copied">Звіт скопійовано</string>
+    <string name="crash_close">Закрити</string>
     <string name="err_not_confirmed">Цей телефон увійшов нещодавно. Писати й читати можна вже зараз. А змінювати пароль, пристрої, ім’я для входу чи видаляти акаунт можна, коли старий телефон відповість «Так». Якщо старий телефон загублено, це стане можливим через добу після входу.</string>
     <string name="err_not_trusted">Відповідати на це питання може лише телефон, яким ви користувалися раніше.</string>
     <string name="not_confirmed_note">Вхід ще не підтверджено старим телефоном. Писати й читати можна. Змінювати акаунт можна після «Так» на старому телефоні або через добу.</string>
@@ -169,12 +175,6 @@
     <string name="err_too_big">Файл завеликий.</string>
     <string name="err_server">Помилка сервера (%1$s). Спробуйте пізніше.</string>
     <string name="err_network">Немає зв’язку з сервером. Перевірте інтернет.</string>
-    <string name="crash_title">Ластівка закрилася через помилку</string>
-    <string name="crash_text">Надішліть цей звіт розробникові. У ньому лише технічна інформація: модель телефона і місце помилки в програмі. Повідомлень, імен і паролів там немає.</string>
-    <string name="crash_send">Надіслати звіт</string>
-    <string name="crash_copy">Скопіювати звіт</string>
-    <string name="crash_copied">Звіт скопійовано</string>
-    <string name="crash_close">Закрити</string>
     <string name="err_generic">Помилка: %1$s</string>
     <string name="voice_call">Голосовий виклик</string>
     <string name="video_call">Відеовиклик</string>

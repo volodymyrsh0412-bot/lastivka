@@ -152,12 +152,21 @@ if exist "%STAN%\apk" rmdir /s /q "%STAN%\apk"
 gh run download %RUN% -R %REPO% -D "%STAN%\apk" >>"%LOG%" 2>&1
 if errorlevel 1 goto :download_failed
 set "APK="
-for /r "%STAN%\apk" %%f in (*.apk) do (
-  copy /y "%%f" "%HERE%" >nul
-  set "APK=%%~nxf"
+rem Лише програма для людей. Збірку для перевірки (lastivka-perevirka.apk) не копіюємо.
+for /r "%STAN%\apk" %%f in (lastivka-*.apk) do (
+  echo %%~nxf | findstr /i "perevirka" >nul || (
+    copy /y "%%f" "%HERE%" >nul
+    set "APK=%%~nxf"
+  )
 )
 if not defined APK goto :download_failed
 >"%STAN%\gotovo-%SHA%.txt" echo %APK%
+rem Звіт перевірки на віртуальному телефоні.
+set "EMU="
+for /r "%STAN%\apk" %%f in (zvit.txt) do if exist "%%f" (
+  copy /y "%%f" "%HERE%perevirka-telefona.txt" >nul
+  set "EMU=1"
+)
 goto :done
 
 :already_built
@@ -170,6 +179,9 @@ echo ГОТОВО.
 echo Репозиторій: https://github.com/%REPO%
 echo Сервер: %URL%
 echo Програма: %APK% лежить у цій самій папці.
+if not defined EMU echo Перевірки на віртуальному телефоні в цій збірці немає.
+if defined EMU findstr /c:"RESULT: OK" "%HERE%perevirka-telefona.txt" >nul && echo Перевірка на віртуальному телефоні пройшла: perevirka-telefona.txt
+if defined EMU findstr /c:"RESULT: FAIL" "%HERE%perevirka-telefona.txt" >nul && echo Увага: перевірка на віртуальному телефоні знайшла помилку. Подробиці у perevirka-telefona.txt
 if "%ALIVE%"=="0" echo Увага: сервер поки не відповів. Нова адреса інколи оживає за кілька хвилин.
 echo Копія ключа підпису лежить у папці klyuch-pidpysu. Збережіть її: без неї оновлення програми не стануть поверх старої.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" sound ok >nul 2>nul
