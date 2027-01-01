@@ -258,10 +258,36 @@ object ChatSounds {
         "typing_peer" -> R.string.chat_snd_typing_peer; "typing_me" -> R.string.chat_snd_typing_me; else -> R.string.chat_snd_error
     })
 
-    private fun res(k: String) = when (k) {
-        "sent" -> R.raw.snd_sent; "received" -> R.raw.snd_received; "rec_start" -> R.raw.snd_rec_start
-        "rec_end" -> R.raw.snd_rec_end; "voice_sent" -> R.raw.snd_voice_sent; "typing_peer", "typing_me" -> R.raw.snd_typing; else -> R.raw.snd_error
-    }
+    /**
+     * 11.6: на кожну дію п'ять звуків. Перший — той, що був до 11.6 (від початку вибраний він, тож після оновлення нічого не змінюється).
+     * «Співрозмовник друкує» і «Коли друкую я» мають спільний набір, але вибір у кожного свій.
+     * Звуки зробив tools/make_sounds.py; у APK вони лежать без стиснення (інакше Android їх не відкриває).
+     */
+    private val SETS = mapOf(
+        "sent" to intArrayOf(R.raw.snd_sent, R.raw.snd_sent_2, R.raw.snd_sent_3, R.raw.snd_sent_4, R.raw.snd_sent_5),
+        "received" to intArrayOf(R.raw.snd_received, R.raw.snd_received_2, R.raw.snd_received_3, R.raw.snd_received_4, R.raw.snd_received_5),
+        "rec_start" to intArrayOf(R.raw.snd_rec_start, R.raw.snd_rec_start_2, R.raw.snd_rec_start_3, R.raw.snd_rec_start_4, R.raw.snd_rec_start_5),
+        "rec_end" to intArrayOf(R.raw.snd_rec_end, R.raw.snd_rec_end_2, R.raw.snd_rec_end_3, R.raw.snd_rec_end_4, R.raw.snd_rec_end_5),
+        "voice_sent" to intArrayOf(R.raw.snd_voice_sent, R.raw.snd_voice_sent_2, R.raw.snd_voice_sent_3, R.raw.snd_voice_sent_4, R.raw.snd_voice_sent_5),
+        "typing" to intArrayOf(R.raw.snd_typing, R.raw.snd_typing_2, R.raw.snd_typing_3, R.raw.snd_typing_4, R.raw.snd_typing_5),
+        "error" to intArrayOf(R.raw.snd_error, R.raw.snd_error_2, R.raw.snd_error_3, R.raw.snd_error_4, R.raw.snd_error_5),
+    )
+    private val NAMES = mapOf(
+        "sent" to intArrayOf(R.string.snd_sent_1, R.string.snd_sent_2, R.string.snd_sent_3, R.string.snd_sent_4, R.string.snd_sent_5),
+        "received" to intArrayOf(R.string.snd_received_1, R.string.snd_received_2, R.string.snd_received_3, R.string.snd_received_4, R.string.snd_received_5),
+        "rec_start" to intArrayOf(R.string.snd_rec_start_1, R.string.snd_rec_start_2, R.string.snd_rec_start_3, R.string.snd_rec_start_4, R.string.snd_rec_start_5),
+        "rec_end" to intArrayOf(R.string.snd_rec_end_1, R.string.snd_rec_end_2, R.string.snd_rec_end_3, R.string.snd_rec_end_4, R.string.snd_rec_end_5),
+        "voice_sent" to intArrayOf(R.string.snd_voice_sent_1, R.string.snd_voice_sent_2, R.string.snd_voice_sent_3, R.string.snd_voice_sent_4, R.string.snd_voice_sent_5),
+        "typing" to intArrayOf(R.string.snd_typing_1, R.string.snd_typing_2, R.string.snd_typing_3, R.string.snd_typing_4, R.string.snd_typing_5),
+        "error" to intArrayOf(R.string.snd_error_1, R.string.snd_error_2, R.string.snd_error_3, R.string.snd_error_4, R.string.snd_error_5),
+    )
+    const val CHOICES = 5
+    private fun set(k: String) = if (k.startsWith("typing")) "typing" else k
+    /** Вибраний звук дії: 1–5 (1 — той, що був). Зберігається в налаштуваннях акаунта, як і прапорці. */
+    fun choice(ctx: Context, k: String) = (ctx.app.messenger.setting("cs_pick_$k", "1").toIntOrNull() ?: 1).coerceIn(1, CHOICES)
+    fun setChoice(ctx: Context, k: String, n: Int) = ctx.app.messenger.setSetting("cs_pick_$k", n.coerceIn(1, CHOICES).toString())
+    fun soundName(ctx: Context, k: String, n: Int): String = ctx.getString(NAMES.getValue(set(k))[n - 1])
+    private fun key(k: String, n: Int) = "${set(k)}_$n"
 
     private val ready = HashSet<Int>()
     /** Звук попросили зіграти раніше, ніж він завантажився: зіграє, щойно буде готовий (якщо минуло небагато часу). */
@@ -282,7 +308,7 @@ object ChatSounds {
                 late.remove(id)?.let { if (android.os.SystemClock.elapsedRealtime() < it.until) sp.play(id, it.v, it.v, 1, 0, it.rate) }
             }
         }
-        for (k in KINDS) ids[k] = p.load(ctx.applicationContext, res(k), 1)
+        for ((set, files) in SETS) for ((i, res) in files.withIndex()) ids["${set}_${i + 1}"] = p.load(ctx.applicationContext, res, 1)
         pool = p
         return p
     }
@@ -290,8 +316,8 @@ object ChatSounds {
     /** Завантажити звуки наперед (коли відкрито чат), щоб перший теж було чути. */
     fun warm(ctx: Context) { try { load(ctx) } catch (e: Exception) { android.util.Log.w("LastivkaSounds", "load: $e") } }
 
-    @Synchronized private fun fire(p: SoundPool, k: String, v: Float, rate: Float) {
-        val id = ids[k] ?: return
+    @Synchronized private fun fire(p: SoundPool, id0: String, v: Float, rate: Float) {
+        val id = ids[id0] ?: return
         if (id in ready) p.play(id, v, v, 1, 0, rate)
         else late[id] = Late(android.os.SystemClock.elapsedRealtime() + 700, v, rate)
     }
@@ -309,18 +335,19 @@ object ChatSounds {
             val p = load(ctx)
             // Машинка трохи різна щоразу: інша висота, як у справжньої.
             val rate = if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f
-            fire(p, k, v, rate)
+            fire(p, key(k, choice(ctx, k)), v, rate)
         } catch (e: Exception) { /* звук не обов'язковий */ }
     }
 
     /** «Прослухати»: звук грає навіть тоді, коли його вимкнено; машинку — кілька ударів. */
-    fun preview(ctx: Context, k: String) {
+    fun preview(ctx: Context, k: String, n: Int = choice(ctx, k)) {
         try {
+            val id = key(k, n)
             val p = load(ctx)
             val v = (if (k.startsWith("typing")) typingVolume(ctx) * volume(ctx) / 100 else volume(ctx)).coerceAtLeast(20) / 100f
             val h = android.os.Handler(android.os.Looper.getMainLooper())
             val times = if (k.startsWith("typing")) listOf(0L, 170L, 300L, 520L, 640L, 900L) else listOf(0L)
-            for (t in times) h.postDelayed({ fire(p, k, v, if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f) }, t + 150)
+            for (t in times) h.postDelayed({ fire(p, id, v, if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f) }, t + 150)
         } catch (e: Exception) {
             // Не мовчати: сказати, що звук не завантажився.
             android.util.Log.w("LastivkaSounds", "preview: $e")
@@ -461,6 +488,11 @@ class ChatSoundsActivity : BaseActivity() {
             row.addView(ui.check(ChatSounds.label(this, k), ChatSounds.enabled(this, k)) { v -> m.setSetting("cs_$k", v) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(ui.flatButton(getString(R.string.listen)) { ChatSounds.preview(this, k) }.apply { contentDescription = getString(R.string.listen_to, ChatSounds.label(this@ChatSoundsActivity, k)) })
             body.addView(row)
+            // 11.6: кнопка з назвою вибраного звуку — відкриває список із п'яти.
+            lateinit var pick: android.widget.Button
+            pick = ui.flatButton(getString(R.string.chat_snd_pick, ChatSounds.soundName(this, k, ChatSounds.choice(this, k)))) { pickSound(k) { pick.text = getString(R.string.chat_snd_pick, ChatSounds.soundName(this, k, ChatSounds.choice(this, k))); describe(pick, k) } }
+            describe(pick, k)
+            body.addView(pick)
         }
         body.addView(ui.space(8))
         body.addView(ui.slider(getString(R.string.chat_snd_volume), 100, ChatSounds.volume(this), { "$it %" }) { v ->
@@ -469,5 +501,22 @@ class ChatSoundsActivity : BaseActivity() {
         body.addView(ui.slider(getString(R.string.chat_snd_typing_volume), 100, ChatSounds.typingVolume(this), { "$it %" }) { v ->
             m.setSetting("cs_typing_volume", v.toString())
         })
+    }
+
+    private fun describe(b: android.view.View, k: String) {
+        b.contentDescription = getString(R.string.chat_snd_pick_for, ChatSounds.label(this, k), ChatSounds.soundName(this, k, ChatSounds.choice(this, k)))
+    }
+
+    /** Список із п'яти звуків: вибраний одразу грає, диктор каже «вибрано». Вибір зберігається для цього акаунта. */
+    private fun pickSound(k: String, done: () -> Unit) {
+        val names = (1..ChatSounds.CHOICES).map { ChatSounds.soundName(this, k, it) }.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle(ChatSounds.label(this, k))
+            .setSingleChoiceItems(names, ChatSounds.choice(this, k) - 1) { _, which ->
+                ChatSounds.setChoice(this, k, which + 1)
+                ChatSounds.preview(this, k, which + 1)
+                say(getString(R.string.selected))
+                done()
+            }
+            .setPositiveButton(R.string.ok, null).show()
     }
 }

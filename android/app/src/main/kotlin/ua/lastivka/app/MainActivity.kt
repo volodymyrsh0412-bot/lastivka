@@ -316,7 +316,7 @@ class MainActivity : BaseActivity() {
     }
 
     private fun callTime(ts: Long): String = if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
-        else SimpleDateFormat("d MMMM, HH:mm", Locale("uk")).format(Date(ts))
+        else Lang.date(this, "dMMMMHHmm", ts)
 
     private fun fillCalls(list: LinearLayout) {
         list.removeAllViews()
@@ -454,5 +454,5 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     }
 
     private fun time(ts: Long): String = if (ts == 0L) "" else if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
-        else SimpleDateFormat("d MMM", Locale("uk")).format(Date(ts))
+        else Lang.date(a, "dMMM", ts)
 }

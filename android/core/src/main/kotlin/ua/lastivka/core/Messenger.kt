@@ -339,7 +339,7 @@ class Messenger(
         if (c.ed25519.isNotEmpty() && (c.ed25519 != ed || c.curve25519 != cv)) {
             c.keyChanged = true
             c.verified = false
-            addSystemMessage(id, T("Ключ безпеки змінився. Можливо, ${c.name} перевстановив програму або має новий телефон. Перевірте код безпеки.", "Ключ безопасности изменился. Возможно, ${c.name} переустановил приложение или имеет новый телефон. Проверьте код безопасности.", "The safety key has changed. ${c.name} may have reinstalled the app or has a new phone. Check the safety code."))
+            addSystemMessage(id, w("key_changed", "name" to c.name))
             emit(Event.KeyChanged(id, c.name))
         }
         c.ed25519 = ed
@@ -404,7 +404,7 @@ class Messenger(
     fun nameOf(user: String): String = when (user) {
         userId -> myName
         else -> store.contact(user)?.name?.takeIf { it.isNotEmpty() }
-            ?: store.groups().asSequence().flatMap { it.members.asSequence() }.firstOrNull { it.id == user }?.name ?: T("Невідомий", "Неизвестный", "Unknown")
+            ?: store.groups().asSequence().flatMap { it.members.asSequence() }.firstOrNull { it.id == user }?.name ?: w("unknown")
     }
 
     fun setArchived(chatId: String, on: Boolean) { store.chat(chatId)?.let { it.archived = on; if (on) it.pinned = false; store.saveChat(it); emit(Event.ChatsChanged) } }
@@ -448,15 +448,15 @@ class Messenger(
     }
 
     fun previewText(m: Message): String = when {
-        m.deleted -> T("Повідомлення видалено", "Сообщение удалено", "Message deleted")
-        m.kind == MsgKind.VOICE -> T("голосове", "голосовое", "voice message")
-        m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) T("фото", "фото", "photo") + ", ${m.text}" else T("фото", "фото", "photo")
-        m.kind == MsgKind.VIDEO -> T("відео", "видео", "video")
-        m.kind == MsgKind.FILE -> (T("файл", "файл", "file") + " ${m.media?.name ?: ""}").trim()
-        m.kind == MsgKind.UNDECRYPTABLE -> T("не вдалося розшифрувати", "не удалось расшифровать", "could not be decrypted")
-        m.kind == MsgKind.POLL -> T("опитування", "опрос", "poll") + ": ${m.text}"
-        m.kind == MsgKind.LOCATION -> T("місце на мапі", "место на карте", "place on the map")
-        m.kind == MsgKind.CONTACT -> T("контакт", "контакт", "contact") + ": ${m.extra.optString("n")}"
+        m.deleted -> w("msg_deleted")
+        m.kind == MsgKind.VOICE -> w("kind_voice")
+        m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) w("kind_photo") + ", ${m.text}" else w("kind_photo")
+        m.kind == MsgKind.VIDEO -> w("kind_video")
+        m.kind == MsgKind.FILE -> (w("kind_file") + " ${m.media?.name ?: ""}").trim()
+        m.kind == MsgKind.UNDECRYPTABLE -> w("kind_undecryptable")
+        m.kind == MsgKind.POLL -> w("kind_poll") + ": ${m.text}"
+        m.kind == MsgKind.LOCATION -> w("kind_location")
+        m.kind == MsgKind.CONTACT -> w("kind_contact") + ": ${m.extra.optString("n")}"
         else -> m.text
     }
 
@@ -705,7 +705,7 @@ class Messenger(
                         m.status = if (res.optBoolean("stored")) MsgStatus.SENT else MsgStatus.FAILED
                         store.updateMessage(m)
                         if (!res.optBoolean("stored") && res.optString("reason") == "not_allowed") {
-                            addSystemMessage(chatId, T("Не надіслано: ця людина приймає повідомлення лише від друзів.", "Не отправлено: этот человек принимает сообщения только от друзей.", "Not sent: this person accepts messages only from friends."))
+                            addSystemMessage(chatId, w("not_sent_friends"))
                         }
                         emit(Event.MessagesChanged(chatId))
                     }
@@ -852,17 +852,16 @@ class Messenger(
     // ---------------------------------------------------------------- автовидалення (Б4), закріплення (Б7), пізніше (Б6)
 
     fun ttlText(ttl: Long): String = when {
-        ttl <= 0 -> T("вимкнено", "выключено", "off")
-        ttl % 86400 == 0L && ttl / 86400 == 30L -> T("1 місяць", "1 месяц", "1 month")
-        ttl % (7 * 86400) == 0L -> "${ttl / (7 * 86400)} " + T("тижн.", "нед.", "wk.")
-        ttl % 86400 == 0L -> "${ttl / 86400} " + T("дн.", "дн.", "days")
-        ttl % 3600 == 0L -> "${ttl / 3600} " + T("год.", "ч.", "h.")
-        else -> "${ttl / 60} " + T("хв.", "мин.", "min.")
+        ttl <= 0 -> w("ttl_off")
+        ttl % 86400 == 0L && ttl / 86400 == 30L -> w("ttl_month")
+        ttl % (7 * 86400) == 0L -> wn("ttl_weeks", (ttl / (7 * 86400)).toInt())
+        ttl % 86400 == 0L -> wn("ttl_days", (ttl / 86400).toInt())
+        ttl % 3600 == 0L -> wn("ttl_hours", (ttl / 3600).toInt())
+        else -> wn("ttl_min", (ttl / 60).toInt())
     }
 
     private fun ttlLine(who: String, ttl: Long) =
-        if (ttl <= 0) T("$who вимкнув автовидалення.", "$who выключил автоудаление.", "$who turned off auto-delete.")
-        else T("$who увімкнув автовидалення: нові повідомлення зникнуть через ${ttlText(ttl)}.", "$who включил автоудаление: новые сообщения исчезнут через ${ttlText(ttl)}.", "$who turned on auto-delete: new messages disappear after ${ttlText(ttl)}.")
+        if (ttl <= 0) w("ttl_line_off", "who" to who) else w("ttl_line_on", "who" to who, "ttl" to ttlText(ttl))
 
     /** Вмикає або вимикає автовидалення для чату. У групі — лише адміністратор. */
     fun setChatTtl(chatId: String, ttl: Long) {
@@ -870,7 +869,7 @@ class Messenger(
         if (g != null && !g.adminMay(userId, "info")) throw IllegalStateException("not_admin")
         val chat = store.chat(chatId) ?: return
         chat.ttl = ttl.coerceAtLeast(0); store.saveChat(chat)
-        addSystemMessage(chatId, ttlLine(T("Ви", "Вы", "You"), chat.ttl).replace("Ви вимкнув", "Ви вимкнули").replace("Ви увімкнув", "Ви увімкнули").replace("Вы выключил", "Вы выключили").replace("Вы включил", "Вы включили"))
+        addSystemMessage(chatId, if (chat.ttl <= 0) w("ttl_me_off") else w("ttl_me_on", "ttl" to ttlText(chat.ttl)))
         emit(Event.ChatsChanged)
         sendToChat(chatId, basePayload("ttl_set", newMsgId(), System.currentTimeMillis()).put("ttl", chat.ttl))
     }
@@ -1048,7 +1047,7 @@ class Messenger(
         val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: JSONArray()
         a.put(JSONObject().put("id", id).put("title", title))
         store.put("topics_$groupId", a.toString())
-        addSystemMessage(groupId, T("Нова тема: «$title»", "Новая тема: «$title»", "New topic: “$title”"))
+        addSystemMessage(groupId, w("new_topic", "title" to title))
         emit(Event.GroupChanged(groupId))
     }
 
@@ -1395,7 +1394,7 @@ class Messenger(
         val chatId = group ?: sender
         if (group == null) ensureDirectChat(sender)
         val m = Message(chatId = chatId, msgId = "bad-" + raw.optString("id"), sender = sender, ts = raw.optLong("ts", System.currentTimeMillis()),
-            kind = MsgKind.UNDECRYPTABLE, text = T("Повідомлення не вдалося розшифрувати.", "Сообщение не удалось расшифровать.", "This message could not be decrypted."), status = MsgStatus.RECEIVED)
+            kind = MsgKind.UNDECRYPTABLE, text = w("undecryptable_text"), status = MsgStatus.RECEIVED)
         if (store.addMessage(m)) { touchChat(m, true); emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged) }
     }
 
@@ -1551,7 +1550,7 @@ class Messenger(
             "unfriend" -> store.contact(e.getString("user"))?.let { it.state = "none"; store.saveContact(it); emit(Event.ContactsChanged) }
             "deleted" -> store.contact(e.getString("user"))?.let {
                 it.state = "deleted"; store.saveContact(it)
-                addSystemMessage(it.id, T("${it.name} видалив акаунт.", "${it.name} удалил аккаунт.", "${it.name} deleted the account."), ts)
+                addSystemMessage(it.id, w("deleted_account", "name" to it.name), ts)
                 emit(Event.ContactsChanged)
             }
             "keys_changed" -> try { fetchProfile(e.getString("user")); emit(Event.ContactsChanged) } catch (x: IOException) { }
@@ -1601,25 +1600,29 @@ class Messenger(
     private fun describeGroupEvent(g: GroupInfo, e: JSONObject): String? {
         val by = e.optString("by")
         val me = by == userId
-        val byName = if (me) T("Ви", "Вы", "You") else nameOf(by)
+        val byName = nameOf(by)
         val user = e.optString("user")
-        val you = T("вас", "вас", "you")
-        val userName = if (user == userId) you else nameOf(user)
+        val toMe = user == userId
+        val userName = nameOf(user)
+        // Речення — у таблицях мов (words/): «_me» — зробив я, «_you» — зробили зі мною.
+        fun ev(key: String) = w(if (me) "${key}_me" else key, "by" to byName, "user" to userName, "group" to g.name)
+        fun evTo(key: String) = if (toMe) w("${key}_you", "by" to byName) else ev(key)
         return when (e.optString("event")) {
-            "created" -> "$byName " + T(if (me) "створили групу" else "створив групу", if (me) "создали группу" else "создал группу", "created the group") + " «${g.name}»"
+            "created" -> ev("grp_created")
             "added" -> {
                 val users = e.optJSONArray("users") ?: JSONArray()
-                val names = (0 until users.length()).map { if (users.getString(it) == userId) you else nameOf(users.getString(it)) }
-                "$byName ${T(if (me) "додали" else "додав", if (me) "добавили" else "добавил", "added")} ${names.joinToString(", ")}"
+                val names = (0 until users.length()).map { if (users.getString(it) == userId) w("you_obj") else nameOf(users.getString(it)) }
+                w(if (me) "grp_added_me" else "grp_added", "by" to byName, "users" to names.joinToString(", "))
             }
-            "joined" -> "${nameOf(user)} " + T("приєднався за посиланням", "присоединился по ссылке", "joined by link")
-            "left" -> if (user == userId) T("Ви вийшли з групи", "Вы вышли из группы", "You left the group") else nameOf(user) + " " + T("вийшов з групи", "вышел из группы", "left the group")
-            "removed" -> "$byName ${T(if (me) "видалили" else "видалив", if (me) "удалили" else "удалил", "removed")} $userName ${T("з групи", "из группы", "from the group")}"
-            "role" -> if (e.optString("role") == "admin") "$userName " + T("тепер адміністратор", "теперь администратор", "is now an administrator") else "$userName " + T("більше не адміністратор", "больше не администратор", "is no longer an administrator")
-            "updated" -> "$byName ${T(if (me) "змінили" else "змінив", if (me) "изменили" else "изменил", "changed")} ${T("налаштування групи", "настройки группы", "the group settings")}"
-            "request" -> "${nameOf(user)} " + T("просить приєднатися. Відповісти можна в «Додатково» → «Налаштування групи».", "просит присоединиться. Ответить можно в «Дополнительно» → «Настройки группы».", "asks to join. You can answer in More → Group settings.")
-            "approved" -> if (user == userId) T("Вас прийняли в групу", "Вас приняли в группу", "You were accepted into the group") else "$byName ${T(if (me) "прийняли" else "прийняв", if (me) "приняли" else "принял", "accepted")} ${nameOf(user)}"
-            "banned" -> "$byName ${T(if (me) "заблокували" else "заблокував", if (me) "заблокировали" else "заблокировал", "blocked")} $userName ${T("у групі", "в группе", "in the group")}"
+            "joined" -> w("grp_joined", "user" to userName)
+            "left" -> if (toMe) w("grp_left_me") else w("grp_left", "user" to userName)
+            "removed" -> evTo("grp_removed")
+            "role" -> if (e.optString("role") == "admin") (if (toMe) w("grp_admin_you") else w("grp_admin", "user" to userName))
+                else (if (toMe) w("grp_not_admin_you") else w("grp_not_admin", "user" to userName))
+            "updated" -> ev("grp_updated")
+            "request" -> w("grp_request", "user" to userName)
+            "approved" -> if (toMe) w("grp_approved_you") else ev("grp_approved")
+            "banned" -> evTo("grp_banned")
             "unbanned" -> null
             else -> null
         }

@@ -196,7 +196,6 @@ echo ГОТОВО.
 echo Репозиторій: https://github.com/%REPO%
 echo Сервер: %URL%
 echo Програма: %APK% лежить у цій самій папці.
-if not defined EMU echo Перевірки на віртуальному телефоні в цій збірці немає.
 if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: OK" "%%~r" >nul && echo Перевірка на віртуальному телефоні пройшла: %%~nxr
 if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: FAIL" "%%~r" >nul && echo Увага: перевірка на віртуальному телефоні знайшла помилку. Подробиці у %%~nxr
 if "%ALIVE%"=="0" echo Увага: сервер поки не відповів. Нова адреса інколи оживає за кілька хвилин.

@@ -9,7 +9,7 @@ import java.util.Locale
  * Вибір лежить окремо від акаунтів, бо потрібен ще до входу.
  */
 object Lang {
-    const val UK = "uk"; const val RU = "ru"; const val EN = "en"; const val SYSTEM = "system"
+    const val UK = "uk"; const val RU = "ru"; const val EN = "en"; const val PL = "pl"; const val DE = "de"; const val SYSTEM = "system"
 
     fun code(ctx: Context): String = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", UK) ?: UK
 
@@ -22,12 +22,22 @@ object Lang {
     fun applyToApp(ctx: Context, c: String = code(ctx)) {
         try {
             val l = localeFor(c).language
-            ua.lastivka.core.Words.lang = if (l == RU || l == EN) l else UK
+            // 11.6: ядро знає мову, якщо для неї є таблиця (words/Words<Код>.kt); інакше — українська, як і самі написи.
+            ua.lastivka.core.Words.lang = if (ua.lastivka.core.Words.has(l)) l else UK
             val app = ctx.applicationContext
             val cfg = Configuration(app.resources.configuration)
             cfg.setLocale(localeFor(c))
             @Suppress("DEPRECATION") app.resources.updateConfiguration(cfg, app.resources.displayMetrics)
         } catch (e: Exception) { }
+    }
+
+    /** 11.6: мова, якою показувати дати (місяці) — вибрана мова програми, а не завжди українська. */
+    fun locale(ctx: Context): Locale = localeFor(code(ctx))
+
+    /** Дата за зразком мови: «1 січня», «1. Januar», «1 stycznia». skeleton — як у DateFormat.getBestDateTimePattern. */
+    fun date(ctx: Context, skeleton: String, ts: Long): String {
+        val loc = locale(ctx)
+        return java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, skeleton), loc).format(java.util.Date(ts))
     }
 
     private fun localeFor(c: String): Locale = when (c) {

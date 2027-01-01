@@ -379,6 +379,15 @@ val apk by tasks.registering {
         val out = outFile.asFile
         out.parentFile.mkdirs()
         project.exec { commandLine(tool("apksigner", "apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:$pass", "--min-sdk-version", "26", "--out", out.absolutePath, aligned.absolutePath) }
+        // 11.6: перевірка вже готового APK — усі звуки .wav мають лежати без стиснення (STORED).
+        // До 11.4 пакувальник їх стискав, Android не міг їх відкрити, і звуки в чаті мовчали.
+        ZipFile(out).use { z ->
+            val wavs = z.entries().toList().filter { it.name.endsWith(".wav") }
+            val packed = wavs.filter { it.method != ZipEntry.STORED }.map { it.name }
+            if (wavs.isEmpty()) { out.delete(); throw GradleException("У APK немає жодного звуку .wav. Збірку зупинено.") }
+            if (packed.isNotEmpty()) { out.delete(); throw GradleException("Звуки в APK стиснуті (Android їх не відкриє): ${packed.joinToString()}. Збірку зупинено.") }
+            println("Звуки в APK без стиснення: ${wavs.size}")
+        }
         println("APK: ${out.absolutePath}")
     }
 }
