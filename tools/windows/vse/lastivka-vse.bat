@@ -134,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" alive "%URL%" >nul 2
 if errorlevel 1 (set "ALIVE=0") else (set "ALIVE=1")
 
 rem ---------- 5. Збірка програми на GitHub ----------
-echo Крок 5 з 6. Збираю програму на GitHub. Це може тривати 10-20 хвилин...
+echo Крок 5 з 6. Збираю програму на GitHub і перевіряю її на віртуальному телефоні. Це може тривати до години...
 set "SHA="
 for /f "usebackq delims=" %%s in (`git -C "%KOD%" rev-parse HEAD`) do set "SHA=%%s"
 if "%FORCE%"=="1" goto :need_build
@@ -161,10 +161,10 @@ for /r "%STAN%\apk" %%f in (lastivka-*.apk) do (
 )
 if not defined APK goto :download_failed
 >"%STAN%\gotovo-%SHA%.txt" echo %APK%
-rem Звіт перевірки на віртуальному телефоні.
+rem Звіти перевірки на віртуальних телефонах (Android 8 і Android 14).
 set "EMU="
-for /r "%STAN%\apk" %%f in (zvit.txt) do if exist "%%f" (
-  copy /y "%%f" "%HERE%perevirka-telefona.txt" >nul
+for /r "%STAN%\apk" %%f in (zvit-api*.txt) do if exist "%%f" (
+  copy /y "%%f" "%HERE%perevirka-telefona-%%~nf.txt" >nul
   set "EMU=1"
 )
 goto :done
@@ -180,8 +180,8 @@ echo Репозиторій: https://github.com/%REPO%
 echo Сервер: %URL%
 echo Програма: %APK% лежить у цій самій папці.
 if not defined EMU echo Перевірки на віртуальному телефоні в цій збірці немає.
-if defined EMU findstr /c:"RESULT: OK" "%HERE%perevirka-telefona.txt" >nul && echo Перевірка на віртуальному телефоні пройшла: perevirka-telefona.txt
-if defined EMU findstr /c:"RESULT: FAIL" "%HERE%perevirka-telefona.txt" >nul && echo Увага: перевірка на віртуальному телефоні знайшла помилку. Подробиці у perevirka-telefona.txt
+if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: OK" "%%~r" >nul && echo Перевірка на віртуальному телефоні пройшла: %%~nxr
+if defined EMU for %%r in ("%HERE%perevirka-telefona-*.txt") do findstr /c:"RESULT: FAIL" "%%~r" >nul && echo Увага: перевірка на віртуальному телефоні знайшла помилку. Подробиці у %%~nxr
 if "%ALIVE%"=="0" echo Увага: сервер поки не відповів. Нова адреса інколи оживає за кілька хвилин.
 echo Копія ключа підпису лежить у папці klyuch-pidpysu. Збережіть її: без неї оновлення програми не стануть поверх старої.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" sound ok >nul 2>nul
