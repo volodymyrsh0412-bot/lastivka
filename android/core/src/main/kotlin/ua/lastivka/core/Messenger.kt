@@ -882,12 +882,68 @@ class Messenger(
 
     // ---------------------------------------------------------------- теми (Д) і коментарі (Е)
 
-    data class Topic(val id: String, val title: String)
+    data class Topic(val id: String, val title: String, val closed: Boolean = false, val pinned: Boolean = false)
 
+    /** Теми групи: закріплені спершу, видалені не показуються. */
     fun topics(groupId: String): List<Topic> {
         val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { Topic(it.getString("id"), it.getString("title")) }
+        return (0 until a.length()).map { a.getJSONObject(it) }.filter { !it.optBoolean("del") }
+            .map { Topic(it.getString("id"), it.getString("title"), it.optBoolean("closed"), it.optBoolean("pin")) }
+            .sortedBy { if (it.pinned) 0 else 1 }
     }
+
+    /** Чи може людина створювати теми (3.3): адміністратор або всі, якщо це дозволено окремо. */
+    fun canCreateTopic(groupId: String): Boolean = store.group(groupId)?.let { it.isAdmin(userId) || it.perm("m_topics", false) } == true
+
+    private fun editTopicLocal(groupId: String, id: String, change: (JSONObject) -> Unit) {
+        val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: return
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) change(a.getJSONObject(i))
+        store.put("topics_$groupId", a.toString())
+        emit(Event.GroupChanged(groupId))
+    }
+
+    /** Змінити тему (лише адміністратор): назва, закрита, закріплена, видалена. Іде зашифрованим повідомленням. */
+    fun editTopic(groupId: String, id: String, title: String? = null, closed: Boolean? = null, pinned: Boolean? = null, delete: Boolean = false) {
+        val g = store.group(groupId) ?: throw IllegalStateException("no_group")
+        if (!g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        val p = basePayload("topic_edit", newMsgId(), System.currentTimeMillis()).put("tid", id)
+        title?.let { p.put("title", it.trim().take(60)) }; closed?.let { p.put("closed", it) }; pinned?.let { p.put("pin", it) }; if (delete) p.put("del", true)
+        applyTopicEdit(groupId, p)
+        sendToChat(groupId, p)
+    }
+
+    private fun applyTopicEdit(groupId: String, p: JSONObject) = editTopicLocal(groupId, p.getString("tid")) { o ->
+        p.optString("title").takeIf { it.isNotBlank() }?.let { o.put("title", it.take(60)) }
+        if (p.has("closed")) o.put("closed", p.optBoolean("closed"))
+        if (p.has("pin")) o.put("pin", p.optBoolean("pin"))
+        if (p.optBoolean("del")) o.put("del", true)
+    }
+
+    /** Скільки нових у темі ("" — «Загальна»). */
+    fun topicUnread(groupId: String, topicId: String): Int {
+        val since = store.get("tread_${groupId}_$topicId")?.toLongOrNull() ?: 0L
+        return messages(groupId).count { !it.outgoing && it.topic == topicId && it.ts > since && it.commentOf.isEmpty() && it.kind != MsgKind.SYSTEM }
+    }
+
+    fun topicsUnread(groupId: String): Int = (listOf("") + topics(groupId).map { it.id }).sumOf { topicUnread(groupId, it) }
+
+    fun markTopicRead(groupId: String, topicId: String?) {
+        val now = System.currentTimeMillis().toString()
+        if (topicId == null) (listOf("") + topics(groupId).map { it.id }).forEach { store.put("tread_${groupId}_$it", now) }
+        else store.put("tread_${groupId}_$topicId", now)
+        emit(Event.GroupChanged(groupId))
+    }
+
+    /** Наступна тема з новими після поточної (по колу). */
+    fun nextUnreadTopic(groupId: String, after: String?): String? {
+        val keys = listOf("") + topics(groupId).map { it.id }
+        val start = keys.indexOf(after ?: "").coerceAtLeast(0)
+        for (k in 1..keys.size) { val t = keys[(start + k) % keys.size]; if (t != after && topicUnread(groupId, t) > 0) return t }
+        return null
+    }
+
+    fun topicMuted(groupId: String, topicId: String) = store.get("tmute_${groupId}_$topicId") == "1"
+    fun setTopicMuted(groupId: String, topicId: String, on: Boolean) { store.put("tmute_${groupId}_$topicId", if (on) "1" else null); emit(Event.GroupChanged(groupId)) }
 
     private fun saveTopic(groupId: String, id: String, title: String) {
         if (title.isBlank() || topics(groupId).any { it.id == id }) return
@@ -901,12 +957,20 @@ class Messenger(
     /** Нова тема в групі. Створює адміністратор (або учасник, якщо їм дозволено додавати). Назва йде зашифрованою. */
     fun createTopic(groupId: String, title: String): Topic {
         val g = store.group(groupId) ?: throw IllegalStateException("no_group")
-        if (!g.isAdmin(userId) && !g.membersAdd) throw IllegalStateException("not_admin")
+        if (!g.isAdmin(userId) && !g.perm("m_topics", false)) throw IllegalStateException("not_admin")
         val t = Topic(newMsgId(), title.trim().take(60))
         saveTopic(groupId, t.id, t.title)
         sendToChat(groupId, basePayload("topic_new", newMsgId(), System.currentTimeMillis()).put("tid", t.id).put("title", t.title))
         return t
     }
+
+    /** Пошук у чаті (3.2): за словом, людиною і проміжком днів. Порожнє слово — усі повідомлення людини або за дні. */
+    fun search(chatId: String, text: String, sender: String? = null, fromTs: Long = 0, toTs: Long = Long.MAX_VALUE): List<Message> =
+        messages(chatId).filter { m ->
+            !m.deleted && m.kind != MsgKind.SYSTEM && m.ts in fromTs..toTs &&
+                (sender == null || m.sender == sender || (sender == userId && m.outgoing)) &&
+                (text.isBlank() || m.text.contains(text.trim(), true) || (m.media?.name ?: "").contains(text.trim(), true))
+        }
 
     fun comments(chatId: String, postId: String): List<Message> = messages(chatId).filter { it.commentOf == postId }
 
@@ -1237,8 +1301,14 @@ class Messenger(
             }
             "topic_new" -> if (group != null) {
                 val g = store.group(group) ?: return
-                if (!g.isAdmin(sender) && !g.membersAdd) return
+                // Старі групи: теми створювали ті, кому дозволено додавати учасників. Нові — окремий дозвіл.
+                if (!g.isAdmin(sender) && !g.perm("m_topics", false) && !(g.membersAdd && !g.perms.has("m_topics"))) return
                 saveTopic(group, p.getString("tid"), p.optString("title").take(60))
+            }
+            "topic_edit" -> if (group != null) {
+                val g = store.group(group) ?: return
+                if (!g.isAdmin(sender)) return
+                applyTopicEdit(group, p)
             }
             "call_offer", "call_answer", "call_end" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {

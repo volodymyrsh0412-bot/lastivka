@@ -165,7 +165,7 @@ data class Message(
     }
 }
 
-data class GroupMember(val id: String, var name: String, var role: String)
+data class GroupMember(val id: String, var name: String, var role: String, var joined: Long = 0)
 
 data class GroupInfo(
     val id: String,
@@ -190,27 +190,46 @@ data class GroupInfo(
     /** Канал: пише лише адміністратор, учасники — коментарі. */
     var channel: Boolean = false,
     var comments: Boolean = true,
+    /** Дозволи учасникам і в коментарях (розділи 4–6). Ключі: m_text, m_voice, … c_who, views, sign, new_links_h, history. */
+    var perms: JSONObject = JSONObject(),
 ) {
+    /** Дозвіл: якщо ключа немає — значення від початку. */
+    fun perm(key: String, def: Boolean = true): Boolean = perms.optBoolean(key, def)
+    fun permNum(key: String, def: Int): Int = if (perms.has(key)) perms.optInt(key, def) else def
+    fun permStr(key: String, def: String): String = perms.optString(key, def).ifEmpty { def }
+
+    /** Чи може учасник user надіслати таке в групу (адміністраторам можна все). kind: text, voice, media, files, links, polls, react, share. */
+    fun memberMay(user: String, kind: String): Boolean = isAdmin(user) || perm("m_$kind")
+
+    /** Новачок (6.6): перші new_links_h годин (від початку 24) після вступу не може надсилати посилання. */
+    fun linksBlocked(user: String, now: Long): Boolean {
+        if (isAdmin(user) || !perm("m_links")) return !isAdmin(user) && !perm("m_links")
+        val h = permNum("new_links_h", 24)
+        val j = members.firstOrNull { it.id == user }?.joined ?: 0
+        return h > 0 && j > 0 && now - j < h * 3_600_000L
+    }
     fun role(user: String) = members.firstOrNull { it.id == user }?.role
     fun isAdmin(user: String) = role(user).let { it == "owner" || it == "admin" }
 
     fun toJson(): JSONObject {
         val arr = JSONArray()
-        for (m in members) arr.put(JSONObject().put("id", m.id).put("name", m.name).put("role", m.role))
+        for (m in members) arr.put(JSONObject().put("id", m.id).put("name", m.name).put("role", m.role).put("j", m.joined))
         return JSONObject().put("id", id).put("name", name).put("about", about).put("members", arr).put("oaw", onlyAdminsWrite)
             .put("op", outPickle).put("os", outSession).put("om", outMembers).put("oc", outCount).put("left", left).put("inv", inviteCode)
             .put("slow", slow).put("appr", approve).put("madd", membersAdd).put("mpin", membersPin).put("req", requests).put("chan", channel).put("cmts", comments)
+            .put("perms", perms)
     }
 
     companion object {
         fun fromJson(o: JSONObject): GroupInfo {
             val g = GroupInfo(o.getString("id"), o.optString("name"), o.optString("about"))
             val arr = o.optJSONArray("members") ?: JSONArray()
-            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("id"), it.optString("name"), it.optString("role", "member"))) }
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("id"), it.optString("name"), it.optString("role", "member"), it.optLong("j"))) }
             g.onlyAdminsWrite = o.optBoolean("oaw"); g.outPickle = o.optString("op"); g.outSession = o.optString("os")
             g.outMembers = o.optString("om"); g.outCount = o.optInt("oc"); g.left = o.optBoolean("left"); g.inviteCode = o.optString("inv")
             g.slow = o.optInt("slow"); g.approve = o.optBoolean("appr"); g.membersAdd = o.optBoolean("madd"); g.membersPin = o.optBoolean("mpin"); g.requests = o.optInt("req")
             g.channel = o.optBoolean("chan"); g.comments = o.optBoolean("cmts", true)
+            g.perms = o.optJSONObject("perms") ?: JSONObject()
             return g
         }
 
@@ -224,9 +243,11 @@ data class GroupInfo(
             g.membersAdd = o.optBoolean("members_add", g.membersAdd); g.membersPin = o.optBoolean("members_pin", g.membersPin)
             g.requests = o.optInt("requests", g.requests)
             g.channel = o.optBoolean("channel", g.channel); g.comments = o.optBoolean("comments", g.comments)
+            // Старий сервер дозволів не надсилає: лишаємо, що було. Новий — текст JSON.
+            when (val pv = o.opt("perms")) { is String -> try { g.perms = JSONObject(pv) } catch (e: Exception) { }; is JSONObject -> g.perms = pv }
             g.members.clear()
             val arr = o.optJSONArray("members") ?: JSONArray()
-            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"))) }
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"), it.optLong("joined"))) }
             return g
         }
     }

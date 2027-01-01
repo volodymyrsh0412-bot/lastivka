@@ -363,6 +363,42 @@ class MessengerTest {
         assertEquals("not_allowed", a.callLog().first { it.id == id4 }.result)
     }
 
+    /** 3.2, 3.3, 6.1: пошук, теми з лічильниками і правкою, дозволи групи на сервері. */
+    @Test fun topicsSearchAndPerms() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val g = a.createGroup("Родина", listOf(b.userId)); b.sync()
+        // Окремий дозвіл створювати теми: від початку лише адміністратор.
+        assertFalse(b.canCreateTopic(g.id))
+        a.groupUpdate(g.id, org.json.JSONObject().put("perms", org.json.JSONObject().put("m_topics", true).put("m_voice", false)))
+        b.refreshGroup(g.id)
+        assertTrue(b.canCreateTopic(g.id))
+        assertFalse(b.store.group(g.id)!!.memberMay(b.userId, "voice"))
+        assertTrue(b.store.group(g.id)!!.memberMay(b.userId, "text"))
+        // Дозволи дописуються: новий ключ не стирає старі.
+        a.groupUpdate(g.id, org.json.JSONObject().put("perms", org.json.JSONObject().put("views", false)))
+        b.refreshGroup(g.id)
+        assertFalse(b.store.group(g.id)!!.perm("m_voice"))
+        val t = a.createTopic(g.id, "Свята"); b.sync()
+        a.sendText(g.id, "Де святкуємо?", topic = t.id); a.sendText(g.id, "Привіт усім"); b.sync()
+        assertEquals(1, b.topicUnread(g.id, t.id)); assertEquals(1, b.topicUnread(g.id, ""))
+        assertEquals(2, b.topicsUnread(g.id))
+        assertEquals(t.id, b.nextUnreadTopic(g.id, ""))
+        b.markTopicRead(g.id, t.id)
+        assertEquals(0, b.topicUnread(g.id, t.id))
+        // Правка теми: лише адміністратор; доходить до інших.
+        a.editTopic(g.id, t.id, title = "Новий рік", closed = true, pinned = true); b.sync()
+        val bt = b.topics(g.id).first { it.id == t.id }
+        assertEquals("Новий рік", bt.title); assertTrue(bt.closed); assertTrue(bt.pinned)
+        assertFailsWith<IllegalStateException> { b.editTopic(g.id, t.id, title = "Ні") }
+        a.editTopic(g.id, t.id, delete = true); b.sync()
+        assertTrue(b.topics(g.id).none { it.id == t.id })
+        // Пошук: слово, людина, дні.
+        assertEquals(1, b.search(g.id, "святкуємо").size)
+        assertEquals(2, b.search(g.id, "", sender = a.userId).size)
+        assertEquals(0, b.search(g.id, "", sender = b.userId).size)
+        assertEquals(0, b.search(g.id, "Привіт", fromTs = System.currentTimeMillis() + 60_000).size)
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

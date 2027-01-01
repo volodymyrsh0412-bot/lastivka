@@ -582,7 +582,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
     if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
-      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean } = {};
+      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string } = {};
+      if (b.perms !== undefined) p.perms = cleanPerms(b.perms);
       if (b.comments !== undefined) p.comments = !!b.comments;
       if (b.name !== undefined) p.name = cleanName(b.name, 100);
       if (b.about !== undefined) p.about = String(b.about);
@@ -635,6 +636,28 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   throw new HttpError(404, "not_found");
+}
+
+/**
+ * Дозволи групи й каналу (розділи 4–6): що можна учасникам і в коментарях. Лише відомі ключі і прості значення.
+ * Вміст повідомлень зашифрований, тож сервер дозволи лише зберігає; ховають кнопки і не показують заборонене програми.
+ */
+const PERM_KEYS = new Set([
+  "m_text", "m_voice", "m_media", "m_files", "m_links", "m_polls", "m_react", "m_topics", "m_share",
+  "c_text", "c_voice", "c_media", "c_files", "c_links", "c_react", "c_who",
+  "views", "sign", "new_links_h", "history",
+]);
+function cleanPerms(v: unknown): string {
+  const out: Record<string, boolean | number | string> = {};
+  if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (!PERM_KEYS.has(k)) continue;
+      if (typeof x === "boolean") out[k] = x;
+      else if (typeof x === "number" && Number.isFinite(x)) out[k] = Math.max(0, Math.min(10000, Math.floor(x)));
+      else if (typeof x === "string" && /^[a-z_]{1,20}$/.test(x)) out[k] = x;
+    }
+  }
+  return JSON.stringify(out);
 }
 
 export default {

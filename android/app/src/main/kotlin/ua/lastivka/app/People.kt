@@ -102,17 +102,34 @@ class GroupActivity : BaseActivity() {
 
     override fun onResume() { super.onResume(); build() }
 
+    private var anchors = HashMap<String, android.view.View>()
+    private var shown = false
+
+    /** 3.1: відкрито з «Додатково» на певному місці — гортаємо туди і ставимо фокус диктора. */
+    private fun showAnchor() {
+        if (shown) return
+        val v = anchors[intent.getStringExtra("show") ?: return] ?: return
+        shown = true
+        v.post {
+            (body.parent as? android.widget.ScrollView)?.smoothScrollTo(0, v.top)
+            v.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            v.requestFocus()
+        }
+    }
+
     private fun build() {
         val g = m.store.group(gid) ?: return
+        anchors.clear()
         body.removeAllViews()
         val admin = g.isAdmin(m.userId)
         body.addView(ui.title(g.name))
         if (g.about.isNotEmpty()) body.addView(ui.text(g.about))
         if (g.left) { body.addView(ui.text(getString(R.string.group_left_status), 16, p.danger)); return }
         if (admin) {
+            body.addView(ui.title(getString(R.string.extra_group_settings), 20).also { anchors["settings"] = it; it.isFocusable = true })
             body.addView(ui.row(getString(R.string.group_rename), "") { rename(g.name, g.about) })
             body.addView(ui.check(getString(R.string.only_admins_write_option), g.onlyAdminsWrite) { v -> task({ m.groupUpdate(gid, JSONObject().put("only_admins_write", v)) }, { build() }) })
-            body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) })
+            body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) }.also { anchors["invite"] = it })
             body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
             // Порядок у групі (Є)
             val slowText = when { g.slow <= 0 -> getString(R.string.slow_off); g.slow < 60 -> getString(R.string.slow_sec, g.slow); else -> getString(R.string.slow_min, g.slow / 60) }
@@ -126,6 +143,7 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.check(getString(R.string.members_add_option), g.membersAdd) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_add", v)) }, { build() }) })
             body.addView(ui.check(getString(R.string.members_pin_option), g.membersPin) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_pin", v)) }, { build() }) })
             if (g.channel) body.addView(ui.check(getString(R.string.comments_option), g.comments) { v -> task({ m.groupUpdate(gid, JSONObject().put("comments", v)) }, { build() }) })
+            permissions(g)
             body.addView(ui.row(getString(R.string.requests_row), getString(R.string.requests_count, g.requests)) { requests() })
             body.addView(ui.row(getString(R.string.bans_row), "") { bans() })
             body.addView(ui.row(getString(R.string.log_row), "") { adminLog() })
@@ -133,7 +151,7 @@ class GroupActivity : BaseActivity() {
         } else if (g.membersAdd) {
             body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
         }
-        body.addView(ui.title(resources.getQuantityString(R.plurals.members, g.members.size, g.members.size), 20))
+        body.addView(ui.title(resources.getQuantityString(R.plurals.members, g.members.size, g.members.size), 20).also { anchors["members"] = it; it.isFocusable = true })
         for (mem in g.members.sortedWith(compareBy({ if (it.role == "owner") 0 else if (it.role == "admin") 1 else 2 }, { it.name.lowercase() }))) {
             val role = when (mem.role) { "owner" -> getString(R.string.role_owner); "admin" -> getString(R.string.role_admin); else -> "" }
             val me = mem.id == m.userId
@@ -156,6 +174,43 @@ class GroupActivity : BaseActivity() {
         body.addView(ui.button(getString(R.string.leave_group), danger = true) {
             confirm(getString(R.string.leave_group), getString(R.string.leave_group_q, g.name), getString(R.string.leave)) { task({ m.groupLeave(gid) }, { finish() }) }
         })
+        showAnchor()
+    }
+
+    private fun setPerm(key: String, value: Any) = task({ m.groupUpdate(gid, JSONObject().put("perms", JSONObject().put(key, value))) }, { build() })
+
+    /**
+     * Дозволи (розділи 4.5, 4.6, 5.1, 5.3, 6.1, 6.6). Вміст зашифрований, тож сервер лише зберігає дозволи,
+     * а програми ховають заборонені кнопки й не показують заборонене від не-адміністраторів.
+     */
+    private fun permissions(g: ua.lastivka.core.model.GroupInfo) {
+        fun perm(key: String, def: Boolean, title: Int) = body.addView(ui.check(getString(title), g.perm(key, def)) { v -> setPerm(key, v) })
+        if (!g.channel) {
+            body.addView(ui.text(getString(R.string.perm_members_title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
+            perm("m_text", true, R.string.perm_m_text); perm("m_voice", true, R.string.perm_m_voice); perm("m_media", true, R.string.perm_m_media)
+            perm("m_files", true, R.string.perm_m_files); perm("m_links", true, R.string.perm_m_links); perm("m_polls", true, R.string.perm_m_polls)
+            perm("m_react", true, R.string.perm_m_react); perm("m_topics", false, R.string.perm_m_topics); perm("m_share", true, R.string.perm_m_share)
+            val h = g.permNum("new_links_h", 24)
+            body.addView(ui.row(getString(R.string.perm_new_links_row), if (h == 0) getString(R.string.slow_off) else getString(R.string.perm_hours, h)) {
+                val opts = listOf(0, 1, 24, 72, 168)
+                choose(getString(R.string.perm_new_links_row), opts.map { if (it == 0) getString(R.string.slow_off) else getString(R.string.perm_hours, it) }) { i -> setPerm("new_links_h", opts[i]) }
+            })
+        }
+        body.addView(ui.text(getString(R.string.perm_comments_title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
+        if (g.channel) {
+            val who = g.permStr("c_who", "all")
+            body.addView(ui.row(getString(R.string.perm_c_who), getString(if (who == "admins") R.string.perm_c_who_admins else R.string.perm_c_who_all)) {
+                choose(getString(R.string.perm_c_who), listOf(getString(R.string.perm_c_who_all), getString(R.string.perm_c_who_admins))) { i -> setPerm("c_who", if (i == 0) "all" else "admins") }
+            })
+        }
+        perm("c_text", true, R.string.perm_c_text); perm("c_voice", true, R.string.perm_c_voice); perm("c_media", true, R.string.perm_c_media)
+        perm("c_files", true, R.string.perm_c_files); perm("c_links", true, R.string.perm_c_links); perm("c_react", true, R.string.perm_c_react)
+        if (g.channel) {
+            body.addView(ui.text(getString(R.string.perm_channel_title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
+            perm("views", true, R.string.perm_views); perm("sign", false, R.string.perm_sign); perm("history", true, R.string.perm_history)
+            body.addView(ui.text(getString(R.string.perm_history_note), 14, p.text2))
+        }
+        body.addView(ui.text(getString(R.string.perm_note), 14, p.text2))
     }
 
     private fun requests() {

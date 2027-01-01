@@ -72,6 +72,8 @@ export class Group extends DurableObject<Env> {
       members_pin: this.get("members_pin") === "1",
       channel: this.get("channel") === "1",
       comments: this.get("comments") !== "0",
+      /** Дозволи як текст JSON (програма розбирає сама). */
+      perms: this.get("perms") ?? "{}",
       requests: this.sql.exec("SELECT COUNT(*) AS n FROM requests").one().n as number,
       members: this.sql.exec("SELECT user, role, name, joined FROM members ORDER BY joined").toArray(),
     };
@@ -224,7 +226,7 @@ export class Group extends DurableObject<Env> {
     return this.info();
   }
 
-  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean }) {
+  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string }) {
     this.requireAdmin(by);
     if (p.name) this.set("name", p.name);
     if (p.about !== undefined) this.set("about", p.about.slice(0, 300));
@@ -234,6 +236,11 @@ export class Group extends DurableObject<Env> {
     if (p.members_add !== undefined) this.set("members_add", p.members_add ? "1" : "0");
     if (p.members_pin !== undefined) this.set("members_pin", p.members_pin ? "1" : "0");
     if (p.comments !== undefined) this.set("comments", p.comments ? "1" : "0");
+    if (p.perms !== undefined) {
+      // Нові дозволи дописуються до старих (ключ, якого немає в запиті, лишається як був).
+      const merged = { ...(JSON.parse(this.get("perms") ?? "{}") as object), ...(JSON.parse(p.perms) as object) };
+      this.set("perms", JSON.stringify(merged));
+    }
     this.log(by, "updated", Object.keys(p).join(","));
     return this.info();
   }

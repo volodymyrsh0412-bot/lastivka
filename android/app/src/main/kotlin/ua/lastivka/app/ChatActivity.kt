@@ -70,6 +70,8 @@ class ChatActivity : BaseActivity() {
         chatId = intent.getStringExtra("chat") ?: run { finish(); return }
         isGroup = m.store.group(chatId) != null || m.store.chat(chatId)?.kind == ChatKind.GROUP
         isSaved = chatId == ChatKind.SAVED_ID
+        // Тему відкрито з екрана тем (3.3): «Назад» повертає до списку тем.
+        if (intent.hasExtra("topic")) currentTopic = intent.getStringExtra("topic")
         val root = ui.vertical()
         root.addView(header())
         pinnedBar = ui.text("", 15, p.text).apply {
@@ -144,7 +146,7 @@ class ChatActivity : BaseActivity() {
         app.notifier.cancelChat(chatId)
         m.addListener(listener)
         reload()
-        if (!isSaved) bg { m.markRead(chatId) }
+        if (!isSaved) bg { m.markRead(chatId); if (isGroup) m.markTopicRead(chatId, currentTopic) }
         if (!isGroup && !isSaved) bg { try { m.fetchProfile(chatId); runOnUiThread { updateSubtitle() } } catch (e: Exception) { } }
     }
 
@@ -197,7 +199,7 @@ class ChatActivity : BaseActivity() {
                 val what = when (e.message.kind) { MsgKind.VOICE -> getString(R.string.kind_voice); MsgKind.PHOTO -> getString(R.string.kind_photo); MsgKind.FILE -> getString(R.string.kind_file); else -> e.message.text }
                 announce(getString(R.string.new_from, e.senderName, what))
                 ChatSounds.play(this, "received")
-                bg { m.markRead(chatId) }
+                bg { m.markRead(chatId); if (isGroup && (currentTopic == null || currentTopic == e.message.topic)) m.markTopicRead(chatId, e.message.topic) }
                 VoicePlayer.append(this, e.message)
             }
             is Event.GroupChanged -> if (e.group == chatId) updateSubtitle()
@@ -226,6 +228,8 @@ class ChatActivity : BaseActivity() {
         adapter.items = all.filter { msg ->
             // У каналі коментарі не в стрічці, а під дописом (Е).
             if (g0?.channel == true && msg.commentOf.isNotEmpty()) return@filter false
+            // 6.1: заборонене адміністратором від учасника не показуємо, навіть якщо стара програма його надіслала.
+            if (g0 != null && !msg.outgoing && msg.kind != MsgKind.SYSTEM && !g0.isAdmin(msg.sender) && !g0.perm("m_" + kindKey(msg))) return@filter false
             val t = currentTopic
             t == null || msg.kind == MsgKind.SYSTEM || msg.topic == t
         }
@@ -248,7 +252,7 @@ class ChatActivity : BaseActivity() {
         bar.addView(ui.icon(R.drawable.ic_arrow_back, getString(R.string.back), white) { finish() })
         val col = ui.vertical().also { headerInfo = it }.apply { setPadding(ui.dp(8), 0, 0, 0); minimumHeight = ui.dp(48); gravity = Gravity.CENTER_VERTICAL; isFocusable = true; background = ui.ripple(null, white); isClickable = true
             setOnClickListener { openInfo() } }
-        col.addView(TextView(this).apply { text = m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
+        col.addView(TextView(this).apply { text = if (isGroup && currentTopic != null) getString(R.string.topic_header, m.chatTitle(chatId), topicName(currentTopic)) else m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
         subtitle = TextView(this).apply { setTextColor(0xFFDDE7F5.toInt()); textSize = 14f; maxLines = 1 }
         col.addView(subtitle)
@@ -289,6 +293,9 @@ class ChatActivity : BaseActivity() {
         subtitle.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** 3.1: «Учасники», «Запросити», «Налаштування групи» відкривають саме своє місце на екрані групи. */
+    private fun openGroup(show: String) = startActivity(Intent(this, GroupActivity::class.java).putExtra("group", chatId).putExtra("show", show))
+
     private fun openInfo() {
         if (isGroup) startActivity(Intent(this, GroupActivity::class.java).putExtra("group", chatId))
         else startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId))
@@ -304,22 +311,31 @@ class ChatActivity : BaseActivity() {
         val admin = g?.isAdmin(m.userId) == true
         val items = mutableListOf<Pair<String, () -> Unit>>()
         items.add(getString(R.string.search_in_chat) to { searchInChat() })
+        // 3.1: поруч із «Теми» — скільки нових; «Наступна тема з новими» — коли відкрито тему.
+        if (isGroup && g?.channel != true && currentTopic != null) m.nextUnreadTopic(chatId, currentTopic)?.let { nt ->
+            items.add(0, getString(R.string.topic_next_unread, topicName(nt), m.topicUnread(chatId, nt)) to {
+                startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", chatId).putExtra("topic", nt)); finish()
+            })
+        }
         items.add(getString(R.string.extra_notifications) to {
             val acts = listOf<Pair<String, () -> Unit>>(
                 getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
                 getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) })
             choose(getString(R.string.extra_notifications), acts.map { it.first }) { acts[it].second() }
         })
-        if (isGroup && m.store.group(chatId)?.channel != true) items.add(0, getString(R.string.topics_title) to { pickTopic() })
-        if (isGroup) items.add(getString(R.string.extra_members) to { openInfo() })
+        if (isGroup && m.store.group(chatId)?.channel != true) {
+            val n = m.topicsUnread(chatId)
+            items.add(0, (if (n > 0) getString(R.string.topics_with_new, n) else getString(R.string.topics_title)) to { startActivity(Intent(this, TopicsActivity::class.java).putExtra("group", chatId)) })
+        }
+        if (isGroup) items.add(getString(R.string.extra_members_n, g?.members?.size ?: 0) to { openGroup("members") })
         items.add(getString(R.string.extra_media) to { mediaBrowser() })
         items.add(getString(R.string.pinned_list) to { showPinned() })
         val planned = m.scheduled(chatId)
         if (planned.isNotEmpty()) items.add(getString(R.string.scheduled_list, planned.size) to { showScheduled() })
         if (!isSaved) items.add(getString(R.string.autodelete_state, m.ttlText(chat.ttl)) to { autoDelete() })
         if (isGroup && admin) {
-            items.add(getString(R.string.extra_invite) to { openInfo() })
-            items.add(getString(R.string.extra_group_settings) to { openInfo() })
+            items.add(getString(R.string.extra_invite) to { openGroup("invite") })
+            items.add(getString(R.string.extra_group_settings) to { openGroup("settings") })
         } else if (!isGroup && !isSaved) items.add(getString(R.string.extra_invite) to { Invite.show(this) })
         items.add(getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) })
         items.add(getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } })
@@ -401,7 +417,7 @@ class ChatActivity : BaseActivity() {
     private fun sendSilent() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) { info(getString(R.string.send_silent), getString(R.string.write_first)); return }
-        if (!canWrite()) return
+        if (!canWrite("text", t)) return
         input.setText("")
         bg { m.sendText(chatId, t, silent = true) }
         ChatSounds.play(this, "sent")
@@ -411,7 +427,7 @@ class ChatActivity : BaseActivity() {
     private fun sendLater() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) { info(getString(R.string.send_later), getString(R.string.write_first)); return }
-        if (!canWrite()) return
+        if (!canWrite("text", t)) return
         val cal = java.util.Calendar.getInstance()
         fun at(h: Int, plusDays: Int): Long = java.util.Calendar.getInstance().apply {
             add(java.util.Calendar.DAY_OF_YEAR, plusDays); set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0) }.timeInMillis
@@ -528,14 +544,37 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    /** 3.2: пошук за словом, людиною і днями. Знайдене відкривається на своєму місці в чаті. */
+    private var searchWho: String? = null
+    private var searchDays = 0
     private fun searchInChat() {
-        val e = ui.input(getString(R.string.search))
-        android.app.AlertDialog.Builder(this).setTitle(R.string.search_in_chat).setView(ui.vertical(20).apply { addView(e) })
+        val e = ui.input(getString(R.string.search)).apply { contentDescription = getString(R.string.search_word) }
+        val people: List<Pair<String?, String>> = listOf<Pair<String?, String>>(null to getString(R.string.search_anyone), m.userId to getString(R.string.you)) +
+            (m.store.group(chatId)?.members?.filter { it.id != m.userId }?.map { it.id to it.name } ?: if (!isGroup && !isSaved) listOf(chatId to m.chatTitle(chatId)) else emptyList())
+        val days = listOf(0 to R.string.search_any_time, 1 to R.string.search_today, 7 to R.string.search_week, 30 to R.string.search_month, 365 to R.string.search_year)
+        val box = ui.vertical(20)
+        box.addView(e)
+        lateinit var whoBtn: android.widget.Button
+        lateinit var dayBtn: android.widget.Button
+        whoBtn = ui.button(getString(R.string.search_who, people.firstOrNull { it.first == searchWho }?.second ?: getString(R.string.search_anyone)), quiet = true) {
+            choose(getString(R.string.search_who_title), people.map { it.second }) { i -> searchWho = people[i].first; whoBtn.text = getString(R.string.search_who, people[i].second) }
+        }
+        dayBtn = ui.button(getString(R.string.search_when, getString(days.first { it.first == searchDays }.second)), quiet = true) {
+            choose(getString(R.string.search_when_title), days.map { getString(it.second) }) { i -> searchDays = days[i].first; dayBtn.text = getString(R.string.search_when, getString(days[i].second)) }
+        }
+        box.addView(whoBtn); box.addView(dayBtn)
+        android.app.AlertDialog.Builder(this).setTitle(R.string.search_in_chat).setView(box)
             .setPositiveButton(R.string.find) { _, _ ->
-                val q = e.text.toString()
-                val found = adapter.items.withIndex().filter { it.value.text.contains(q, true) }
-                if (found.isEmpty()) { say(getString(R.string.nothing_found)); return@setPositiveButton }
-                choose(getString(R.string.found), found.map { "${m.nameOf(it.value.sender)}: ${it.value.text.take(80)}" }) { i -> list.setSelection(found[i].index); list.requestFocus() }
+                val from = if (searchDays == 0) 0L else if (searchDays == 1) android.text.format.DateUtils.DAY_IN_MILLIS.let { val c = java.util.Calendar.getInstance(); c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0); c.timeInMillis }
+                    else System.currentTimeMillis() - searchDays * 86_400_000L
+                val found = m.search(chatId, e.text.toString(), searchWho, from).filter { g -> m.store.group(chatId)?.channel != true || g.commentOf.isEmpty() }
+                if (found.isEmpty()) { say(getString(R.string.nothing_found)); info(getString(R.string.search_in_chat), getString(R.string.nothing_found)); return@setPositiveButton }
+                choose(getString(R.string.found_n, found.size), found.reversed().map { "${if (it.outgoing) getString(R.string.you) else m.nameOf(it.sender)}, ${android.text.format.DateUtils.formatDateTime(this, it.ts, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)}: ${m.previewText(it).take(80)}" }) { i ->
+                    val msg = found.reversed()[i]
+                    // Знайдене в іншій темі: показуємо всі повідомлення, щоб воно було в стрічці.
+                    if (currentTopic != null && msg.topic != currentTopic) { currentTopic = null; reload(); updateSubtitle() }
+                    focusMessage(msg.msgId)
+                }
             }.setNegativeButton(R.string.cancel, null).show()
     }
 
@@ -579,21 +618,36 @@ class ChatActivity : BaseActivity() {
         else startRecording()
     }
 
-    private fun canWrite(): Boolean {
+    /** kind: text, voice, media, files, polls. text — щоб перевірити посилання (6.1, 6.6). */
+    private fun canWrite(kind: String = "text", text: String = ""): Boolean {
         if (isGroup) {
             val g = m.store.group(chatId)
             if (g == null || g.left) { info(getString(R.string.app_name), getString(R.string.group_left_status)); return false }
             if (g.channel && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.channel_readonly)); return false }
             if (g.onlyAdminsWrite && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.only_admins_write)); return false }
+            val t = currentTopic
+            if (t != null && t.isNotEmpty() && m.topics(chatId).firstOrNull { it.id == t }?.closed == true && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.topic_closed_write)); return false }
+            if (!g.memberMay(m.userId, kind)) { info(getString(R.string.app_name), getString(R.string.perm_denied_kind, getString(permLabel(kind)))); return false }
+            if (Links.find(text).isNotEmpty()) {
+                if (!g.memberMay(m.userId, "links")) { info(getString(R.string.app_name), getString(R.string.perm_denied_kind, getString(R.string.perm_m_links))); return false }
+                if (g.linksBlocked(m.userId, System.currentTimeMillis())) { info(getString(R.string.app_name), getString(R.string.perm_new_links, g.permNum("new_links_h", 24))); return false }
+            }
             val wait = m.slowWait(chatId)
             if (wait > 0) { info(getString(R.string.app_name), getString(R.string.slow_wait, wait)); return false }
         }
         return true
     }
 
+    private fun kindKey(msg: Message): String = when (msg.kind) {
+        MsgKind.VOICE -> "voice"; MsgKind.PHOTO, MsgKind.VIDEO -> "media"; MsgKind.FILE -> "files"; MsgKind.POLL -> "polls"
+        else -> if (Links.find(msg.text).isNotEmpty()) "links" else "text"
+    }
+
+    private fun permLabel(kind: String) = when (kind) { "voice" -> R.string.perm_m_voice; "media" -> R.string.perm_m_media; "files" -> R.string.perm_m_files; "polls" -> R.string.perm_m_polls; "links" -> R.string.perm_m_links; else -> R.string.perm_m_text }
+
     private fun sendText() {
         val text = input.text.toString().trim()
-        if (text.isEmpty() || !canWrite()) return
+        if (text.isEmpty() || !canWrite("text", text)) return
         val ed = editing
         input.setText("")
         if (ed != null) { editing = null; bg { m.edit(ed, text) } }
@@ -606,7 +660,7 @@ class ChatActivity : BaseActivity() {
     // ---------- голосові
 
     private fun startRecording(quiet: Boolean = false) {
-        if (!canWrite()) return
+        if (!canWrite("voice")) return
         discardPending()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
@@ -849,21 +903,24 @@ class ChatActivity : BaseActivity() {
 
     private fun attach() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
-        if (!canWrite()) return
+        if (!canWrite("any")) return
         val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
             getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList())
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
-                3 -> { Extras.newPoll(this, chatId); return@choose }
+                3 -> { if (canWrite("polls")) Extras.newPoll(this, chatId); return@choose }
                 4 -> { Extras.pickContact(this); return@choose }
                 5 -> { Extras.sendLocation(this, chatId); return@choose }
                 6 -> { sendLater(); return@choose }
                 7 -> { sendSilent(); return@choose }
                 8 -> { mentionMember(); return@choose }
             }
-            val type = if (i == 0) "image/*" else "*/*"
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), if (i == 0) 10 else 11)
+            if (!canWrite(if (i == 0) "media" else "files")) return@choose
+            // 7.2: «Фото або відео» — обидва види; «Файл» — будь-що (аудіо, документи, відео).
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            if (i == 0) pick.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")) else pick.setType("*/*")
+            startActivityForResult(pick, if (i == 0) 10 else 11)
         }
     }
 
@@ -906,7 +963,7 @@ class ChatActivity : BaseActivity() {
             if (gg?.channel == true && msg.commentOf.isEmpty()) a.add(getString(R.string.comments_row, m.comments(chatId, msg.msgId).size) to { showComments(msg) })
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
-            if (msg.outgoing || !msg.extra.optBoolean("nofwd")) {
+            if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
                 a.add(getString(R.string.forward) to { forward(msg) })
                 a.add(getString(R.string.share) to { Share.open(this, msg) })
             }
@@ -916,7 +973,8 @@ class ChatActivity : BaseActivity() {
             })
             a.add(getString(R.string.select_many) to { selectMany(msg) })
             if (msg.outgoing && msg.kind == MsgKind.TEXT) a.add(getString(R.string.edit) to { startEdit(msg) })
-            if (BuildInfo.LEVEL >= 2) a.add(getString(R.string.react) to { react(msg) })
+            val reactKey = if (msg.commentOf.isNotEmpty()) "c_react" else "m_react"
+            if (BuildInfo.LEVEL >= 2 && (gg == null || gg.isAdmin(m.userId) || gg.perm(reactKey))) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
         }
         a.add(getString(R.string.delete_for_me) to { confirm(getString(R.string.delete_for_me), getString(R.string.delete_q), getString(R.string.delete)) { bg { m.deleteForMe(msg) } } })

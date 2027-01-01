@@ -178,6 +178,8 @@ class Notifier(private val ctx: Context) {
         // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
         val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
         if (chat.isMuted() && !mentioned) return
+        // Тема без звуку (3.3): сповіщення не показуємо, крім згадки.
+        if (chat.kind == "group" && m.topicMuted(chat.id, msg.topic) && !mentioned) return
         val locked = ctx.app.lock.enabled
         val show = m.setting("notif_show", "text")
         val title: String
