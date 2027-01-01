@@ -1,5 +1,7 @@
 // Збірка APK без Android Studio і без Google Maven.
-// Інструменти: aapt2 (ресурси), dx (байткод Android), zipalign, apksigner.
+// Інструменти: aapt2 (ресурси), d8 з Android SDK (байткод Android), zipalign, apksigner.
+// Старий dx не годиться: він лишає в бібліотеках invokedynamic (LambdaMetafactory), якого на Android немає,
+// і програма падає вже на створенні OkHttpClient.
 // Бібліотеки Android беруться з Maven Central (org.robolectric:android-all),
 // ресурси системи — з framework-res.apk (пакет android-framework-res у Ubuntu).
 // Так само збирається на GitHub Actions (див. .github/workflows/build.yml).
@@ -145,7 +147,7 @@ sourceSets["main"].kotlin.srcDir(gen.map { it.dir("info") })
 tasks.named("compileKotlin") { dependsOn(linkRes, buildInfo) }
 tasks.named("compileJava") { dependsOn(linkRes) }
 
-/** Бібліотеки для dx: без module-info і META-INF/versions, яких dx не розуміє. */
+/** Бібліотеки для d8: без module-info і META-INF/versions. */
 val dexInputs by tasks.registering {
     dependsOn("classes", ":core:jar")
     val out = work.map { it.dir("dexin") }
@@ -175,12 +177,34 @@ val dex by tasks.registering(Exec::class) {
     val classesDirs = sourceSets["main"].output.classesDirs
     inputs.files(classesDirs); inputs.dir(work.map { it.dir("dexin") })
     outputs.dir(out)
-    doFirst { out.get().asFile.deleteRecursively(); out.get().asFile.mkdirs() }
-    val args = mutableListOf(tool("dx", "dalvik-exchange"), "--dex", "--multi-dex", "--min-sdk-version=26", "--output=${out.get().asFile.absolutePath}")
-    argumentProviders.add(CommandLineArgumentProvider {
-        classesDirs.files.filter { it.exists() }.map { it.absolutePath } + (work.get().dir("dexin").asFile.listFiles()?.map { it.absolutePath }?.sorted() ?: emptyList())
-    })
-    commandLine(args)
+    val sdk = androidSdk()
+    val argFile = work.map { it.file("d8-args.txt") }
+    doFirst {
+        if (sdk == null) throw GradleException("Немає Android SDK з d8. Задайте ANDROID_HOME (на GitHub він уже є). Старий dx не підходить: програма з ним падає.")
+        out.get().asFile.deleteRecursively(); out.get().asFile.mkdirs()
+        val inputs = classesDirs.files.filter { it.exists() }.flatMap { d -> d.walkTopDown().filter { it.isFile && it.extension == "class" }.toList() } +
+            (work.get().dir("dexin").asFile.listFiles()?.toList() ?: emptyList())
+        argFile.get().asFile.writeText(inputs.map { it.absolutePath }.sorted().joinToString("\n"))
+    }
+    commandLine(listOf(sdk?.first ?: "d8", "--release", "--min-api", "26", "--lib", sdk?.second ?: "android.jar", "--output", out.get().asFile.absolutePath, "@" + argFile.get().asFile.absolutePath))
+    doLast {
+        // Сторож: якщо в програмі лишилася фабрика лямбд Java, на телефоні вона впаде. Краще зупинити збірку.
+        val bad = "Ljava/lang/invoke/LambdaMetafactory;".toByteArray()
+        for (f in out.get().asFile.listFiles()!!.filter { it.extension == "dex" }) {
+            val b = f.readBytes()
+            val found = (0..b.size - bad.size).any { i -> var k = 0; while (k < bad.size && b[i + k] == bad[k]) k++; k == bad.size }
+            if (found) throw GradleException("${f.name}: лишився LambdaMetafactory, на Android такого немає. Програма впаде.")
+        }
+    }
+}
+
+/** d8 і android.jar з найновішого встановленого Android SDK. */
+fun androidSdk(): Pair<String, String>? {
+    val home = File(System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: return null)
+    fun ver(f: File) = f.name.removePrefix("android-").split('.').map { it.toIntOrNull() ?: -1 }.let { v -> v.getOrElse(0) { -1 } * 1_000_000L + v.getOrElse(1) { 0 } * 1000L + v.getOrElse(2) { 0 } }
+    val d8 = File(home, "build-tools").listFiles()?.filter { File(it, "d8").exists() && ver(it) > 0 }?.maxByOrNull { ver(it) } ?: return null
+    val jar = File(home, "platforms").listFiles()?.filter { File(it, "android.jar").exists() && ver(it) >= 35_000_000L }?.maxByOrNull { ver(it) } ?: return null
+    return File(d8, "d8").absolutePath to File(jar, "android.jar").absolutePath
 }
 
 /**

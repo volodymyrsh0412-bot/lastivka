@@ -40,7 +40,7 @@ switch ($cmd) {
   'setcert' {
     # Відбиток ключа підпису у wrangler.toml (для посилань-запрошень, що відкривають програму).
     $t = [IO.File]::ReadAllText($a1)
-    $n = [regex]::Replace($t, '(?m)^APK_CERT_SHA256 = ".*"$', ('APK_CERT_SHA256 = "' + $a2 + '"'))
+    $n = [regex]::Replace($t, '(?m)^APK_CERT_SHA256 = "[0-9A-F:]*"', ('APK_CERT_SHA256 = "' + $a2 + '"'))
     if ($n -ne $t) { [IO.File]::WriteAllText($a1, $n, (New-Object Text.UTF8Encoding $false)); 'changed' } else { 'same' }
   }
   'setaddr' {
