@@ -18,7 +18,6 @@ import java.util.concurrent.Executors
 /** Програма: одне ядро на весь час роботи, зв'язок, коли програма відкрита. */
 class LastivkaApp : Application() {
     lateinit var vault: Vault
-    private var _messenger: Messenger? = null
     val pool = Executors.newFixedThreadPool(4)
     val main = Handler(Looper.getMainLooper())
     var started = 0
@@ -60,39 +59,103 @@ class LastivkaApp : Application() {
         VoicePlayer.addListener { val now = VoicePlayer.playing; if (now != wasPlaying) { wasPlaying = now; try { Nika.event(this, "playing", now) } catch (e: Exception) { } } }
     }
 
-    val messenger: Messenger
-        @Synchronized get() {
-            _messenger?.let { return it }
-            val dbKey = vault.getOrCreate("db_key")
-            val pickleKey = vault.getOrCreate("pickle_key")
-            val m = Messenger(SqlStore(this, dbKey), Api(System.getProperty("lastivka.test.server") ?: BuildInfo.SERVER), pickleKey, File(filesDir, "lastivka"))
-            m.addListener { e -> onEvent(e) }
-            m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
-            _messenger = m
-            Calls.init(this, m)
-            return m
-        }
+    // ---------------------------------------------------------------- зб. 10, пункт 10: кілька акаунтів, до п'яти
+    // Кожен акаунт — окрема база, ключі, файли й налаштування. Акаунт 0 — той, що був до оновлення (нічого не переноситься).
+    // Замок на вхід спільний: він зберігається в першому акаунті списку.
+    private val accountPrefs by lazy { getSharedPreferences("accounts", MODE_PRIVATE) }
+    private val messengers = HashMap<Int, Messenger>()
 
-    val messengerReady: Boolean get() = vault.get("pickle_key") != null
+    /** Номери акаунтів на телефоні, по порядку. */
+    val slots: List<Int> get() {
+        val raw = accountPrefs.getString("slots", null) ?: return listOf(0)
+        return raw.split(",").mapNotNull { it.toIntOrNull() }.ifEmpty { listOf(0) }
+    }
+    val current: Int get() = accountPrefs.getInt("current", slots.first()).let { if (it in slots) it else slots.first() }
+    val multi: Boolean get() = slots.count { slotReady(it) } > 1
 
-    /** Після відновлення копії: ключ сесій із копії. */
+    fun slotKey(name: String, slot: Int) = if (slot == 0) name else "${name}_$slot"
+    fun slotReady(slot: Int) = vault.get(slotKey("pickle_key", slot)) != null
+    fun pickleKey(slot: Int = current): ByteArray? = vault.get(slotKey("pickle_key", slot))
+
+    @Synchronized fun messengerFor(slot: Int): Messenger {
+        messengers[slot]?.let { return it }
+        val dbKey = vault.getOrCreate(slotKey("db_key", slot))
+        val pickleKey = vault.getOrCreate(slotKey("pickle_key", slot))
+        val m = Messenger(SqlStore(this, dbKey, if (slot == 0) "lastivka.db" else "lastivka-$slot.db"),
+            Api(System.getProperty("lastivka.test.server") ?: BuildInfo.SERVER), pickleKey, File(filesDir, if (slot == 0) "lastivka" else "lastivka-$slot"))
+        m.addListener { e -> onEvent(e, slot) }
+        m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
+        messengers[slot] = m
+        Calls.init(this, m)
+        return m
+    }
+
+    val messenger: Messenger get() = messengerFor(current)
+    private val _messenger: Messenger? get() = synchronized(this) { messengers[current] }
+    /** Перший акаунт списку: у ньому спільний замок. */
+    val primaryMessenger: Messenger get() = messengerFor(slots.firstOrNull { slotReady(it) } ?: current)
+
+    val messengerReady: Boolean get() = slotReady(current)
+
+    /** Слухачі зміни акаунта (головний екран оновлює кнопку з іменем). */
+    val accountListeners = ArrayList<() -> Unit>()
+
+    /** Перемкнути акаунт. Повідомлення продовжують приходити на всі акаунти. */
+    fun switchAccount(slot: Int) {
+        if (slot !in slots || slot == current) return
+        accountPrefs.edit().putInt("current", slot).apply()
+        openChat = null
+        for (l in accountListeners.toList()) try { l() } catch (e: Exception) { }
+    }
+
+    /** «Додати акаунт»: новий порожній номер; далі звичайне створення або вхід. Не більше п'яти. */
+    fun addAccountSlot(): Int? {
+        val list = slots.filter { slotReady(it) || it == current }
+        if (list.size >= 5) return null
+        val n = (0..9).first { it !in slots }
+        accountPrefs.edit().putString("slots", (list + n).joinToString(",")).putInt("current", n).apply()
+        return n
+    }
+
+    /** Порожній номер, з якого так і не створили акаунт: прибрати й повернутися до попереднього. */
+    fun dropEmptySlot(back: Int) {
+        val s = current
+        if (slotReady(s) && messengerFor(s).isRegistered) return
+        accountPrefs.edit().putString("slots", slots.filter { it != s }.joinToString(",")).putInt("current", back).apply()
+        synchronized(this) { messengers.remove(s) }
+    }
+
+    /** Кількість нових повідомлень в акаунті. */
+    fun unreadIn(slot: Int): Int = try { messengerFor(slot).store.chats().sumOf { it.unread } } catch (e: Exception) { 0 }
+    fun accountName(slot: Int): String = try { messengerFor(slot).store.get("name") ?: "" } catch (e: Exception) { "" }
+
+    /** Після відновлення копії: ключ сесій із копії (для поточного акаунта). */
     @Synchronized fun adoptPickleKey(key: ByteArray) {
-        vault.set("pickle_key", key)
-        _messenger?.disconnect()
-        _messenger = null
+        val s = current
+        vault.set(slotKey("pickle_key", s), key)
+        messengers.remove(s)?.disconnect()
     }
 
+    /** Вийти з поточного акаунта на цьому телефоні: стерти його дані. Інші акаунти лишаються. */
     @Synchronized fun resetAll() {
-        _messenger?.disconnect()
-        _messenger?.wipeLocal()
-        vault.remove("pickle_key")
-        _messenger = null
+        val s = current
+        messengers.remove(s)?.let { it.disconnect(); it.wipeLocal() } ?: run { if (slotReady(s)) { val m = messengerFor(s); messengers.remove(s); m.disconnect(); m.wipeLocal() } }
+        vault.remove(slotKey("pickle_key", s))
+        val rest = slots.filter { it != s && slotReady(it) }
+        if (rest.isNotEmpty()) accountPrefs.edit().putString("slots", rest.joinToString(",")).putInt("current", rest.first()).apply()
+        else accountPrefs.edit().remove("slots").remove("current").apply()
+        if (s != 0) { deleteDatabase("lastivka-$s.db"); vault.remove(slotKey("db_key", s)) }
     }
 
-    private fun onEvent(e: Event) {
+    /** Усі акаунти, у які вже ввійшли. */
+    fun readyMessengers(): List<Pair<Int, Messenger>> = slots.filter { slotReady(it) }.map { it to messengerFor(it) }.filter { it.second.isRegistered }
+
+    private fun onEvent(e: Event, slot: Int = current) {
+        val notifyOn = try { messengerFor(slot).settingBool("notif_account_on", true) } catch (x: Exception) { true }
         when (e) {
             is Event.Incoming -> {
-                if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+                // Зб. 10: сповіщення кожного акаунта можна вимкнути; у сповіщенні сказано, на який акаунт.
+                if (notifyOn && (started == 0 || openChat != e.chat.id || slot != current)) notifier.message(e.chat, e.message, e.senderName, slot)
                 // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
                 if (!e.message.silent && _messenger?.settingBool("nika_read_aloud", true) == true) try { Nika.event(this, "new_message", e.chat.title) } catch (x: Exception) { }
             }
@@ -127,10 +190,10 @@ class LastivkaApp : Application() {
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         // Під час дзвінка зв'язок не рвемо: по ньому йде «завершити».
         // «Завжди на зв'язку» і дзвінок: зв'язок не рвемо (зб. 10, розділ 1).
-        main.postDelayed({ if (started == 0 && !Calls.active && !alwaysConnected()) _messenger?.disconnect() }, 30_000)
+        main.postDelayed({ if (started == 0 && !Calls.active && !alwaysConnected()) synchronized(this) { messengers.values.toList() }.forEach { it.disconnect() } }, 30_000)
     }
 
-    fun alwaysConnected(): Boolean = try { _messenger?.settingBool("always_connected", false) == true } catch (e: Exception) { false }
+    fun alwaysConnected(): Boolean = try { readyMessengers().any { it.second.settingBool("always_connected", false) } } catch (e: Exception) { false }
 
     private var lastNetworkChange = 0L
     private fun onNetworkChanged() {
@@ -139,15 +202,17 @@ class LastivkaApp : Application() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastNetworkChange < 3000) return
         lastNetworkChange = now
-        if (started > 0 || alwaysConnected() || Calls.active) { main.post { connect(); m.reconnectNow() } }
+        if (started > 0 || alwaysConnected() || Calls.active) { main.post { connect(); for ((_, mm) in readyMessengers()) mm.reconnectNow() } }
     }
 
     fun connect() {
-        val m = _messenger ?: if (vault.get("pickle_key") != null) messenger else return
-        if (!m.isRegistered || m.replaced) return
+        // Зб. 10: повідомлення і дзвінки приходять на всі акаунти, тож з'єднання — для кожного.
         main.removeCallbacks(reconnect)
-        m.connect { bg { m.sync() } }
-        bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
+        for ((_, m) in readyMessengers()) {
+            if (m.replaced || m.loginWaiting) continue
+            m.connect { bg { m.sync() } }
+            bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
+        }
     }
 
     fun bg(block: () -> Unit) { pool.execute { try { block() } catch (e: Throwable) { /* мережа або сервер недоступні */ } } }

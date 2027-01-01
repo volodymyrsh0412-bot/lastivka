@@ -38,7 +38,7 @@ class MainActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (app.vault.get("pickle_key") == null || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        if (!app.messengerReady || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
         // Зб. 10: вхід ще чекає підтвердження — спершу екран очікування.
         if (m.loginWaiting) { startActivity(Intent(this, WaitLoginActivity::class.java)); finish(); return }
         try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }

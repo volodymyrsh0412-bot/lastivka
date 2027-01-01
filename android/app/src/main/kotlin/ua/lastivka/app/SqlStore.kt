@@ -21,8 +21,8 @@ import javax.crypto.spec.SecretKeySpec
  * База на телефоні. Листування, друзі й ключі лежать зашифровані (AES-256-GCM),
  * ключ бази зберігається через Android Keystore. Інші програми цієї бази не бачать.
  */
-class SqlStore(ctx: Context, private val key: ByteArray) : Store {
-    private val helper = object : SQLiteOpenHelper(ctx, "lastivka.db", null, 1) {
+class SqlStore(ctx: Context, private val key: ByteArray, dbName: String = "lastivka.db") : Store {
+    private val helper = object : SQLiteOpenHelper(ctx, dbName, null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE kv (k TEXT PRIMARY KEY, v BLOB)")
             db.execSQL("CREATE TABLE contacts (id TEXT PRIMARY KEY, data BLOB)")

@@ -69,6 +69,8 @@ class ChatActivity : BaseActivity() {
     private lateinit var pinnedBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Зб. 10: сповіщення з іншого акаунта — спершу перемкнути акаунт.
+        if (intent.hasExtra("account")) app.switchAccount(intent.getIntExtra("account", app.current))
         super.onCreate(savedInstanceState)
         chatId = intent.getStringExtra("chat") ?: run { finish(); return }
         isGroup = m.store.group(chatId) != null || m.store.chat(chatId)?.kind == ChatKind.GROUP

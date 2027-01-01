@@ -29,11 +29,11 @@ abstract class BaseActivity : Activity() {
     open val lockable = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val theme = if (app.vault.get("pickle_key") != null) m.setting("theme", "system") else "system"
+        val theme = if (app.messengerReady) m.setting("theme", "system") else "system"
         val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }
         setTheme(if (dark) R.style.Lastivka_Dark else R.style.Lastivka)
         super.onCreate(savedInstanceState)
-        val accent = if (app.vault.get("pickle_key") != null) m.setting("accent", "blue") else "blue"
+        val accent = if (app.messengerReady) m.setting("accent", "blue") else "blue"
         ui = Ui(this, Palette(dark, accent))
         window.decorView.setBackgroundColor(ui.p.bg)
         if (android.os.Build.VERSION.SDK_INT >= 35) keepInsideBars(dark)
@@ -153,8 +153,9 @@ class AppLock(private val app: LastivkaApp) {
     @Volatile var locked = false
     private var backgroundAt = 0L
 
-    private fun m() = app.messenger
-    val enabled: Boolean get() = app.vault.get("pickle_key") != null && m().settingBool("lock_on", false) && m().store.get("lock_pin") != null
+    /** Зб. 10: замок спільний для всіх акаунтів — лежить у першому. */
+    private fun m() = app.primaryMessenger
+    val enabled: Boolean get() = app.readyMessengers().isNotEmpty() && m().settingBool("lock_on", false) && m().store.get("lock_pin") != null
     val useFingerprint: Boolean get() = enabled && m().settingBool("lock_bio", false)
 
     fun wentBackground() { backgroundAt = System.currentTimeMillis() }

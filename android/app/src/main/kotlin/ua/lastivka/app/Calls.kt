@@ -110,13 +110,17 @@ object Calls {
 
     fun eglContext(): EglBase.Context? = egl?.eglBaseContext
 
+    /** Зб. 10: акаунт, з якого йде або на який прийшов дзвінок. */
+    @Volatile private var cm: ua.lastivka.core.Messenger? = null
+    private val msgr: ua.lastivka.core.Messenger get() = cm ?: app.messenger
+
     fun init(a: LastivkaApp, m: ua.lastivka.core.Messenger) {
         app = a
         m.addListener { e ->
             when (e) {
-                is Event.CallOffer -> main.post { onOffer(e) }
-                is Event.CallAnswer -> main.post { onAnswer(e) }
-                is Event.CallEnded -> main.post { onRemoteEnd(e) }
+                is Event.CallOffer -> main.post { onOffer(e, m) }
+                is Event.CallAnswer -> main.post { if (cm === m) onAnswer(e) }
+                is Event.CallEnded -> main.post { if (cm === m) onRemoteEnd(e) }
                 else -> {}
             }
         }
@@ -148,7 +152,7 @@ object Calls {
 
     fun start(ctx: Context, to: String, withVideo: Boolean) {
         if (active) return
-        reset(); peer = to; video = withVideo; outgoing = true; state = State.PREPARING; cameraOn = withVideo
+        reset(); peer = to; video = withVideo; outgoing = true; state = State.PREPARING; cameraOn = withVideo; cm = app.messenger
         val my = ++attempt
         fun still() = attempt == my && state == State.PREPARING
         changed(); started(ctx)
@@ -164,9 +168,9 @@ object Calls {
                             try {
                                 // Перевірка перед startCall: завершили під час підготовки — нікому не дзвонимо.
                                 if (!still()) return@bg
-                                val id = app.messenger.startCall(peer, local, video)
+                                val id = msgr.startCall(peer, local, video)
                                 // І після: якщо завершили, поки запит ішов, — одразу кладемо слухавку в того, кому дзвонили.
-                                if (!still()) { app.messenger.endCall(to, id, "cancelled"); return@bg }
+                                if (!still()) { msgr.endCall(to, id, "cancelled"); return@bg }
                                 callId = id
                                 state = State.RINGING_OUT; changed()
                                 // Ніхто не відповів за 45 секунд — кладемо слухавку.
@@ -192,9 +196,9 @@ object Calls {
 
     // ------------------------------------------------------------ вхідний
 
-    private fun onOffer(e: Event.CallOffer) {
-        val m = app.messenger
+    private fun onOffer(e: Event.CallOffer, m: ua.lastivka.core.Messenger) {
         if (active || phoneBusy(app)) { app.bg { m.endCall(e.peer, e.callId, "busy") }; return }
+        cm = m
         reset(); peer = e.peer; callId = e.callId; video = e.video; outgoing = false; remoteSdp = e.sdp; cameraOn = e.video
         state = State.RINGING_IN; changed()
         // Зб. 10: телефон спить з вимкненим екраном — тримаємо процесор, поки дзвонить, щоб мелодія і таймер спрацювали.
@@ -217,7 +221,7 @@ object Calls {
                 pc!!.setRemoteDescription(sdpSet {
                     pc?.createAnswer(sdpCreate { answer ->
                         pc?.setLocalDescription(sdpSet { gatherThen { local ->
-                            app.bg { try { app.messenger.answerCall(peer, callId, local) } catch (ex: Exception) { fail(app.getString(R.string.call_failed_send)) } }
+                            app.bg { try { msgr.answerCall(peer, callId, local) } catch (ex: Exception) { fail(app.getString(R.string.call_failed_send)) } }
                         } }, answer)
                     }, MediaConstraints())
                 }, SessionDescription(SessionDescription.Type.OFFER, remoteSdp))
@@ -232,7 +236,7 @@ object Calls {
     fun replyWithMessage(text: String) {
         val to = peer
         reject()
-        app.bg { app.messenger.sendText(to, text) }
+        app.bg { msgr.sendText(to, text) }
     }
 
     private fun onRemoteEnd(e: Event.CallEnded) {
@@ -263,7 +267,9 @@ object Calls {
 
     fun flipCamera() { capturer?.switchCamera(null); frontCamera = !frontCamera; changed() }
 
-    fun name(): String = try { app.messenger.chatTitle(peer) } catch (e: Exception) { "" }
+    fun name(): String = try { msgr.chatTitle(peer) } catch (e: Exception) { "" }
+    /** Зб. 10: на який акаунт дзвінок (порожньо, якщо акаунт один). */
+    fun accountName(): String = try { if (!app.multi) "" else app.slots.firstOrNull { app.slotReady(it) && app.messengerFor(it) === msgr }?.let { app.accountName(it) } ?: "" } catch (e: Exception) { "" }
 
     // ------------------------------------------------------------ звук: динамік, навушники, Bluetooth
 
@@ -339,9 +345,9 @@ object Calls {
     // ------------------------------------------------------------ WebRTC
 
     private fun iceServers(): List<PeerConnection.IceServer> {
-        val j = app.messenger.iceServers()
+        val j = msgr.iceServers()
         turn = j.optBoolean("turn")
-        try { app.messenger.setSetting("turn_ok", turn) } catch (e: Exception) { }
+        try { msgr.setSetting("turn_ok", turn) } catch (e: Exception) { }
         val list = ArrayList<PeerConnection.IceServer>()
         val arr = j.optJSONArray("ice_servers") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -363,7 +369,7 @@ object Calls {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             // Зб. 10, пункт 7: «Приховувати мою інтернет-адресу» — лише через посередника, прямого з'єднання немає.
-            if (turn && app.messenger.settingBool("call_hide_ip", false)) iceTransportsType = PeerConnection.IceTransportsType.RELAY
+            if (turn && msgr.settingBool("call_hide_ip", false)) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
         pc = f.createPeerConnection(cfg, observer) ?: throw IllegalStateException("peer connection")
         audioSource = f.createAudioSource(MediaConstraints())
@@ -436,7 +442,7 @@ object Calls {
                 when (s) {
                     PeerConnection.PeerConnectionState.CONNECTED -> if (state == State.CONNECTING || state == State.CONNECTED) {
                         main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
-                        if (state != State.CONNECTED) { state = State.CONNECTED; connectedAt = SystemClock.elapsedRealtime(); app.bg { app.messenger.callConnected(callId) } }
+                        if (state != State.CONNECTED) { state = State.CONNECTED; connectedAt = SystemClock.elapsedRealtime(); app.bg { msgr.callConnected(callId) } }
                         changed()
                     }
                     PeerConnection.PeerConnectionState.DISCONNECTED -> main.postDelayed(disconnectTimeout, 10_000)
@@ -474,7 +480,7 @@ object Calls {
     private fun finish(reason: String, text: String) {
         attempt++
         val p = peer; val id = callId
-        if (id.isNotEmpty()) app.bg { app.messenger.endCall(p, id, reason) }
+        if (id.isNotEmpty()) app.bg { msgr.endCall(p, id, reason) }
         cleanup(text)
     }
 
@@ -570,6 +576,7 @@ object CallNotifier {
         val accept = PendingIntent.getActivity(ctx, 2, Intent(open).putExtra("accept", true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val reject = PendingIntent.getBroadcast(ctx, 3, Intent(ctx, CallReceiver::class.java).setAction("reject"), PendingIntent.FLAG_IMMUTABLE)
         val title = ctx.getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, name)
+            .let { t -> Calls.accountName().let { acc -> if (acc.isEmpty()) t else ctx.getString(R.string.notif_for_account, acc) + ", " + t } }
         val b = Notification.Builder(ctx, CH_CALLS).setSmallIcon(R.drawable.ic_call)
             .setContentTitle(title).setContentText(ctx.getString(if (quiet) R.string.call_quiet_hours else R.string.call_tap_to_answer))
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setAutoCancel(false).setContentIntent(full)
@@ -610,12 +617,15 @@ class CallService : Service() {
                 startForeground(8, n, 0x80 /* microphone */ or (if (camera) 0x40 /* camera */ else 0))
             } else startForeground(8, n)
         } catch (e: Exception) { /* телефон не дозволив — розмова йде, поки відкритий екран дзвінка */ }
+        // Дзвінок завершили ще до запуску служби: тепер, після startForeground(), можна зупинитися (зб. 10, 12А).
+        if (Fg.takeStop(CallService::class.java) || !Calls.active) { stopForeground(true); stopSelf() }
         return START_NOT_STICKY
     }
+    override fun onDestroy() { Fg.destroyed(CallService::class.java); super.onDestroy() }
 
     companion object {
-        fun start(ctx: Context) { try { ctx.startForegroundService(Intent(ctx, CallService::class.java)) } catch (e: Exception) { } }
-        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, CallService::class.java)) }
+        fun start(ctx: Context) { Fg.start(ctx, CallService::class.java, Intent(ctx, CallService::class.java)) }
+        fun stop(ctx: Context) { Fg.stop(ctx, CallService::class.java) }
     }
 }
 

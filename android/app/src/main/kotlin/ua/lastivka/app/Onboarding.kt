@@ -21,7 +21,7 @@ class WelcomeActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (app.vault.get("pickle_key") != null && m.isRegistered) {
+        if (app.messengerReady && m.isRegistered) {
             startActivity(Intent(this, MainActivity::class.java).also { it.data = intent.data })
             finish(); return
         }

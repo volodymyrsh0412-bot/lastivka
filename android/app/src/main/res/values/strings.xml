@@ -30,6 +30,7 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="notif_for_account">Для %1$s</string>
     <string name="anti_scam">Вводьте пароль лише в самій програмі. Ми ніколи не просимо його або код у повідомленнях, дзвінках чи на сайтах.</string>
     <string name="tfa_title">Двофакторний вхід</string>
     <string name="tfa_row_sub">пароль і друге підтвердження на новому телефоні</string>

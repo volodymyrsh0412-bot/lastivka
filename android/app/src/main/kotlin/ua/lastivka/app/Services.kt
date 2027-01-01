@@ -29,10 +29,11 @@ import java.util.Calendar
 class SyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = applicationContext as LastivkaApp
-        if (app.vault.get("pickle_key") == null) return false
+        if (app.readyMessengers().isEmpty()) return false
         app.pool.execute {
             try {
-                app.messenger.sync()
+                // Зб. 10: кожен акаунт.
+                for ((_, mm) in app.readyMessengers()) try { mm.sync() } catch (e: Exception) { }
                 BackupScheduler.maybeAutoBackup(app)
             } catch (e: Exception) { }
             jobFinished(params, false)
@@ -63,17 +64,18 @@ class ConnectionService : Service() {
         val n = Notification.Builder(this, Notifier.CH_SERVICE).setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(getString(R.string.service_title)).setContentText(getString(R.string.service_text))
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
-        if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(3, n, 0x200 /* remoteMessaging */) else startForeground(3, n)
-        if (app.vault.get("pickle_key") != null) app.messenger.connect { app.bg { app.messenger.sync() } }
+        try { if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(3, n, 0x200 /* remoteMessaging */) else startForeground(3, n) } catch (e: Exception) { }
+        if (Fg.takeStop(ConnectionService::class.java)) { stopForeground(true); stopSelf(); return START_NOT_STICKY }
+        app.connect()
         return START_STICKY
     }
-    override fun onDestroy() { super.onDestroy() }
+    override fun onDestroy() { Fg.destroyed(ConnectionService::class.java); super.onDestroy() }
 
     companion object {
         fun update(ctx: Context) {
-            val on = ctx.app.vault.get("pickle_key") != null && ctx.app.messenger.settingBool("always_connected", false)
+            val on = ctx.app.alwaysConnected()
             val i = Intent(ctx, ConnectionService::class.java)
-            if (on) ctx.startForegroundService(i) else ctx.stopService(i)
+            if (on) Fg.start(ctx, ConnectionService::class.java, i) else Fg.stop(ctx, ConnectionService::class.java)
         }
     }
 }
@@ -126,8 +128,10 @@ class ReplyReceiver : BroadcastReceiver() {
         val app = ctx.app
         val pending = goAsync()
         app.pool.execute {
-            try { app.messenger.sendText(chat, text); app.messenger.markRead(chat) } catch (e: Exception) { }
-            app.notifier.cancelChat(chat)
+            // Зб. 10: відповідь іде з того акаунта, на який прийшло повідомлення.
+            val mm = app.messengerFor(intent.getIntExtra("account", app.current))
+            try { mm.sendText(chat, text); mm.markRead(chat) } catch (e: Exception) { }
+            app.notifier.cancelChat(chat, intent.getIntExtra("account", app.current))
             pending.finish()
         }
     }
@@ -178,8 +182,11 @@ class Notifier(private val ctx: Context) {
         return if (from <= to) now in from until to else now >= from || now < to
     }
 
-    fun message(chat: Chat, msg: Message, sender: String) {
-        val m = ctx.app.messenger
+    /** Номер сповіщення: окремий для кожного акаунта (зб. 10). */
+    fun chatNotifId(chatId: String, slot: Int) = if (slot == 0) chatId.hashCode() else (chatId + "#" + slot).hashCode()
+
+    fun message(chat: Chat, msg: Message, sender: String, slot: Int = ctx.app.current) {
+        val m = ctx.app.messengerFor(slot)
         // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
         val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
         if (chat.isMuted() && !mentioned) return
@@ -213,10 +220,14 @@ class Notifier(private val ctx: Context) {
         }
         // Без звуку і без вібрації — тихий канал; лише без звуку — звичайний канал, у якого звук вимкнено (ChannelBook).
         val quiet = msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
-        val open = PendingIntent.getActivity(ctx, chat.id.hashCode(), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        // Зб. 10: кілька акаунтів — у сповіщенні сказано, на який; дотик відкриває потрібний акаунт і чат.
+        val accountName = if (ctx.app.multi) ctx.app.accountName(slot) else ""
+        val open = PendingIntent.getActivity(ctx, chatNotifId(chat.id, slot), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).putExtra("account", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat, msg), chat)
-        val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
+        val fullTitle = if (accountName.isEmpty()) title else ctx.getString(R.string.notif_for_account, accountName) + if (title.isEmpty()) "" else ", $title"
+        val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(fullTitle.ifEmpty { null }).setContentText(text)
+            .also { if (accountName.isNotEmpty()) it.setSubText(accountName) }
             // 7.5: час — лише так, як людина вибрала у «Вигляді сповіщення» (у тексті); свого Android не додає.
             .setShowWhen(false)
             .setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
@@ -229,13 +240,13 @@ class Notifier(private val ctx: Context) {
             val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY).setLabel(ctx.getString(R.string.reply_in_notif))
                 .setChoices(QuickReplies.list(ctx).take(5).toTypedArray()).build()
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val pi = PendingIntent.getBroadcast(ctx, chat.id.hashCode(), Intent(ctx, ReplyReceiver::class.java).putExtra("chat", chat.id), flags)
+            val pi = PendingIntent.getBroadcast(ctx, chatNotifId(chat.id, slot), Intent(ctx, ReplyReceiver::class.java).putExtra("chat", chat.id).putExtra("account", slot), flags)
             nb.addAction(Notification.Action.Builder(null, ctx.getString(R.string.reply_in_notif), pi).addRemoteInput(input).build())
         }
-        nm.notify(chat.id.hashCode(), nb.build())
+        nm.notify(chatNotifId(chat.id, slot), nb.build())
     }
 
-    fun cancelChat(chatId: String) = nm.cancel(chatId.hashCode())
+    fun cancelChat(chatId: String, slot: Int = ctx.app.current) = nm.cancel(chatNotifId(chatId, slot))
 
     fun loginAlert(device: String, deviceId: String = "") {
         fun action(allow: Boolean, label: Int) = Notification.Action.Builder(null, ctx.getString(label),
@@ -266,5 +277,44 @@ class Notifier(private val ctx: Context) {
     companion object {
         const val CH_MESSAGES = "messages"; const val CH_QUIET = "quiet"; const val CH_ALERTS = "alerts"; const val CH_SERVICE = "service"; const val CH_PLAYER = "player"
         const val ID_LOGIN = 5
+    }
+}
+
+/**
+ * Зб. 10, 12А: служби на передньому плані. Android кладе програму, якщо після startForegroundService()
+ * служба зупинилася раніше, ніж викликала startForeground(). Тому зупинка до запуску лише позначається,
+ * а служба сама зупиняється одразу після startForeground().
+ */
+object Fg {
+    private val starting = HashSet<Class<*>>()
+    private val runningSet = HashSet<Class<*>>()
+    private val stopAfter = HashSet<Class<*>>()
+
+    @Synchronized fun running(c: Class<*>) = c in runningSet || c in starting
+
+    @Synchronized fun start(ctx: android.content.Context, c: Class<*>, i: android.content.Intent) {
+        stopAfter.remove(c)
+        try {
+            if (c in runningSet) ctx.startService(i)
+            else { starting.add(c); if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i) }
+        } catch (e: Exception) { starting.remove(c) }
+    }
+
+    @Synchronized fun stop(ctx: android.content.Context, c: Class<*>) {
+        if (c in starting && c !in runningSet) { stopAfter.add(c); return }   // ще не викликала startForeground()
+        try { ctx.stopService(android.content.Intent(ctx, c)) } catch (e: Exception) { }
+        runningSet.remove(c)
+    }
+
+    /** Служба викликала startForeground(). true — її просили зупинитися раніше. */
+    @Synchronized fun takeStop(c: Class<*>): Boolean { starting.remove(c); runningSet.add(c); return stopAfter.remove(c) }
+    @Synchronized fun destroyed(c: Class<*>) { runningSet.remove(c); starting.remove(c); stopAfter.remove(c) }
+
+    /** Порожнє сповіщення лише для того, щоб виконати вимогу Android перед зупинкою. */
+    fun placeholder(s: android.app.Service, id: Int, channel: String, type: Int) {
+        try {
+            val n = android.app.Notification.Builder(s, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(s.getString(R.string.app_name)).build()
+            if (android.os.Build.VERSION.SDK_INT >= 29) s.startForeground(id, n, type) else s.startForeground(id, n)
+        } catch (e: Exception) { }
     }
 }
