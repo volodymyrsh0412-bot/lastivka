@@ -225,7 +225,7 @@ s_group() {
 s_calls() {
   open_petro
   # Вихідний: екран дзвінка, другий телефон відхиляє.
-  tap "Голосовий виклик"
+  tap "Голосовий виклик"; call_explain_ok
   waitfor "Петро" 20; shot dzvinok-vykhidnyi
   waitpeer call-rejected.ok 200
   waitfor "відхиляє дзвінок" 30; shot dzvinok-vidkhyleno
@@ -334,6 +334,9 @@ s_small() {
   ok
 }
 
+# Пояснення про дзвінки з'являється один раз перед першим дзвінком (зб. 10, пункт 7).
+call_explain_ok() { if $UI wait "Як захищені дзвінки" 3 >/dev/null 2>&1; then shot poiasnennia-dzvinky; note "перед першим дзвінком показано пояснення «Як захищені дзвінки»"; $UI tap "Зрозуміло" 5; fi; }
+
 # ---------------- зб. 10: сповіщення, дзвінки у фоні, замкнена Ластівка
 say() { echo "$2" > "$PEER/say-$1.go"; waitpeer "say-$1.ok" 60; }
 # Чекає сповіщення з текстом і перевіряє, що воно зі звуком (канал має мелодію, а не «без звуку»).
@@ -426,7 +429,7 @@ s_call_ui() {
   open_petro
   # Вихідний: поки другий телефон не відповідає, на екрані є «Вимкнути мікрофон».
   echo go > "$PEER/offbase-mute.go"; waitpeer offbase-mute.ok 30
-  tap "Голосовий виклик"
+  tap "Голосовий виклик"; call_explain_ok
   waitfor "Вимкнути мікрофон" 20; shot dzvinok-knopky
   local before after
   before=$($UI desc "Вимкнути мікрофон"); tap "Вимкнути мікрофон"; after=$($UI desc "Вимкнути мікрофон")
@@ -438,7 +441,7 @@ s_call_ui() {
   # Скасування під час підготовки: «Голосовий виклик» і одразу «Завершити».
   home; open_petro
   echo go > "$PEER/offbase-cancel.go"; waitpeer offbase-cancel.ok 30
-  $UI tap "Голосовий виклик" 10 || die "Немає «Голосовий виклик»."
+  $UI tap "Голосовий виклик" 10 || die "Немає «Голосовий виклик»."; call_explain_ok
   local st; st=$($UI texts | grep -m1 -E "Готую дзвінок|Дзвоню|Виклик" || true)
   $UI tap "Завершити" 5 || die "Немає «Завершити»."
   note "завершено, коли на екрані було: ${st:-невідомо}"

@@ -225,6 +225,11 @@ class SettingsActivity : BaseActivity() {
         radio(R.string.who_can_add_group, "who_can_add_group", "friends", listOf("friends" to R.string.add_group_friends, "nobody" to R.string.add_group_nobody), server = true)
         radio(R.string.who_can_call, "who_can_call", "friends", listOf("friends" to R.string.call_friends, "nobody" to R.string.call_nobody), server = true)
         body.addView(ui.text(getString(R.string.calls_setting_note), 14, p.text2))
+        // Зб. 10, пункт 7: лише через посередника — показуємо, тільки коли посередник налаштований на сервері.
+        if (m.settingBool("turn_ok", false)) {
+            check("call_hide_ip", false, R.string.call_hide_ip)
+            body.addView(ui.text(getString(R.string.call_hide_ip_note), 14, p.text2))
+        }
         check("read_receipts", true, R.string.read_receipts)
         check("allow_forward", true, R.string.allow_forward)
         body.addView(ui.text(getString(R.string.allow_forward_note), 14, p.text2))
@@ -319,6 +324,7 @@ class SettingsActivity : BaseActivity() {
     // 10. Допомога
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
+        body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
         body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
             val text = getString(R.string.about_build, BuildInfo.BUILD) + "\nAndroid ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}"
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))

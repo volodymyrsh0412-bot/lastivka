@@ -341,6 +341,7 @@ object Calls {
     private fun iceServers(): List<PeerConnection.IceServer> {
         val j = app.messenger.iceServers()
         turn = j.optBoolean("turn")
+        try { app.messenger.setSetting("turn_ok", turn) } catch (e: Exception) { }
         val list = ArrayList<PeerConnection.IceServer>()
         val arr = j.optJSONArray("ice_servers") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -361,6 +362,8 @@ object Calls {
         val cfg = PeerConnection.RTCConfiguration(iceServers()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            // Зб. 10, пункт 7: «Приховувати мою інтернет-адресу» — лише через посередника, прямого з'єднання немає.
+            if (turn && app.messenger.settingBool("call_hide_ip", false)) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
         pc = f.createPeerConnection(cfg, observer) ?: throw IllegalStateException("peer connection")
         audioSource = f.createAudioSource(MediaConstraints())
@@ -829,6 +832,14 @@ class CallActivity : BaseActivity() {
         fun formatDuration(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
         fun start(a: Activity, peer: String, video: Boolean) {
             if (Calls.active) { a.startActivity(Intent(a, CallActivity::class.java)); return }
+            // Зб. 10, пункт 7: один раз перед першим дзвінком — пояснення з кнопкою «Зрозуміло».
+            val m = (a.application as LastivkaApp).messenger
+            if (!m.settingBool("call_explained", false)) {
+                android.app.AlertDialog.Builder(a).setTitle(R.string.call_explain_title).setMessage(R.string.call_explain)
+                    .setPositiveButton(R.string.understood) { _, _ -> m.setSetting("call_explained", true); start(a, peer, video) }
+                    .setNegativeButton(R.string.cancel, null).show()
+                return
+            }
             a.startActivity(Intent(a, CallActivity::class.java).putExtra("peer", peer).putExtra("video", video))
         }
     }

@@ -111,6 +111,11 @@ class LastivkaApp : Application() {
         if (lock.shouldLockOnReturn()) lock.locked = true
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         connect()
+        // Зб. 10, пункт 7: чи налаштований посередник для дзвінків — раз на добу (від цього залежить перемикач у приватності).
+        val mm = _messenger
+        if (mm != null && mm.isRegistered && System.currentTimeMillis() - (mm.setting("turn_checked", "0").toLongOrNull() ?: 0) > 86_400_000L) bg {
+            try { val j = mm.iceServers(); mm.setSetting("turn_ok", j.optBoolean("turn")); mm.setSetting("turn_checked", System.currentTimeMillis().toString()) } catch (e: Exception) { }
+        }
     }
 
     private fun onBackground() {
