@@ -34,6 +34,11 @@ sealed class Event {
     data class KeyChanged(val user: String, val name: String) : Event()
     data class GroupChanged(val group: String) : Event()
     object Connection : Event()
+    /** Дзвінки (розділ 2). Опис з'єднання (SDP) іде зашифрованим, як звичайне повідомлення. */
+    data class CallOffer(val peer: String, val callId: String, val sdp: String, val video: Boolean) : Event()
+    data class CallAnswer(val peer: String, val callId: String, val sdp: String) : Event()
+    data class CallEnded(val peer: String, val callId: String, val reason: String) : Event()
+    object CallsChanged : Event()
 }
 
 /**
@@ -905,6 +910,107 @@ class Messenger(
 
     fun comments(chatId: String, postId: String): List<Message> = messages(chatId).filter { it.commentOf == postId }
 
+    // ---------------------------------------------------------------- дзвінки (розділ 2)
+
+    data class CallRecord(val id: String, val peer: String, val outgoing: Boolean, val video: Boolean, val ts: Long, var duration: Long, var result: String) {
+        fun toJson() = JSONObject().put("id", id).put("peer", peer).put("out", outgoing).put("video", video).put("ts", ts).put("dur", duration).put("res", result)
+        companion object { fun of(o: JSONObject) = CallRecord(o.getString("id"), o.getString("peer"), o.optBoolean("out"), o.optBoolean("video"), o.getLong("ts"), o.optLong("dur"), o.optString("res")) }
+    }
+
+    /** Журнал дзвінків лише на телефоні. result: answered, missed, rejected, busy, failed, not_allowed, cancelled. */
+    fun callLog(): List<CallRecord> = synchronized(callLock) {
+        val a = store.get("calls")?.let { JSONArray(it) } ?: JSONArray()
+        (0 until a.length()).map { CallRecord.of(a.getJSONObject(it)) }.sortedByDescending { it.ts }
+    }
+
+    private val callLock = Any()
+    private val activeCalls = HashMap<String, Long>() // id -> коли почався (для тривалості)
+
+    private fun saveCall(r: CallRecord) = synchronized(callLock) {
+        val list = callLog().filter { it.id != r.id }.toMutableList()
+        list.add(0, r)
+        store.put("calls", JSONArray(list.take(200).map { it.toJson() }).toString())
+        emit(Event.CallsChanged)
+    }
+
+    private fun updateCall(id: String, block: (CallRecord) -> Unit) = synchronized(callLock) {
+        callLog().firstOrNull { it.id == id }?.let { block(it); saveCall(it) }
+    }
+
+    fun clearCallLog() { store.put("calls", null); emit(Event.CallsChanged) }
+
+    private fun sendCall(peer: String, kind: String, callId: String, extra: JSONObject.() -> Unit) {
+        val p = basePayload(kind, newMsgId(), System.currentTimeMillis()).put("cid", callId)
+        p.extra()
+        queueDirect(peer, p.getString("id"), p)
+        flushOutboxQuietly()
+    }
+
+    /** Почати дзвінок: SDP з усіма кандидатами вже в описі (без окремих повідомлень про кандидатів). */
+    fun startCall(peer: String, sdp: String, video: Boolean): String {
+        val id = newMsgId()
+        saveCall(CallRecord(id, peer, true, video, System.currentTimeMillis(), 0, "calling"))
+        sendCall(peer, "call_offer", id) { put("sdp", sdp).put("video", video) }
+        return id
+    }
+
+    fun answerCall(peer: String, callId: String, sdp: String) {
+        activeCalls[callId] = System.currentTimeMillis()
+        updateCall(callId) { it.result = "answered" }
+        sendCall(peer, "call_answer", callId) { put("sdp", sdp) }
+    }
+
+    /** З'єднання встановлено: з цього моменту рахується тривалість. */
+    fun callConnected(callId: String) { if (callId !in activeCalls) activeCalls[callId] = System.currentTimeMillis(); updateCall(callId) { it.result = "answered" } }
+
+    /** Завершити, відхилити або скасувати. reason: ended, rejected, busy, timeout, failed, not_allowed. */
+    fun endCall(peer: String, callId: String, reason: String) {
+        val started = activeCalls.remove(callId)
+        updateCall(callId) { r ->
+            if (started != null) { r.duration = System.currentTimeMillis() - started; if (r.result == "calling") r.result = "answered" }
+            else if (r.result == "calling" || r.result == "ringing") r.result = when (reason) { "rejected" -> "rejected"; "timeout" -> if (r.outgoing) "no_answer" else "missed"; "busy" -> "busy"; "failed" -> "failed"; else -> if (r.outgoing) "cancelled" else "rejected" }
+        }
+        sendCall(peer, "call_end", callId) { put("reason", reason) }
+    }
+
+    /** Чи може ця людина мені дзвонити: друг і в налаштуваннях не «ніхто». */
+    fun canCallMe(user: String): Boolean = store.contact(user)?.state == "friend" && serverSettings().optString("who_can_call", "friends") != "nobody"
+
+    private fun handleCall(sender: String, kind: String, p: JSONObject, serverTs: Long) {
+        val id = p.optString("cid").ifEmpty { return }
+        when (kind) {
+            "call_offer" -> {
+                val video = p.optBoolean("video")
+                val ts = p.optLong("ts", serverTs)
+                if (callLog().any { it.id == id }) return
+                saveCall(CallRecord(id, sender, false, video, ts, 0, "ringing"))
+                when {
+                    !canCallMe(sender) -> { updateCall(id) { it.result = "not_allowed" }; sendCall(sender, "call_end", id) { put("reason", "not_allowed") } }
+                    // Дзвінок дійшов запізно (телефон був без зв'язку): лише «пропущений».
+                    System.currentTimeMillis() - ts > 60_000 -> updateCall(id) { it.result = "missed" }
+                    else -> emit(Event.CallOffer(sender, id, p.optString("sdp"), video))
+                }
+            }
+            "call_answer" -> {
+                updateCall(id) { it.result = "answered" }
+                emit(Event.CallAnswer(sender, id, p.optString("sdp")))
+            }
+            "call_end" -> {
+                val reason = p.optString("reason", "ended")
+                val started = activeCalls.remove(id)
+                updateCall(id) { r ->
+                    if (started != null) r.duration = System.currentTimeMillis() - started
+                    else if (r.result == "ringing") r.result = "missed"
+                    else if (r.result == "calling") r.result = when (reason) { "rejected" -> "rejected"; "busy" -> "busy"; "not_allowed" -> "not_allowed"; else -> "no_answer" }
+                }
+                emit(Event.CallEnded(sender, id, reason))
+            }
+        }
+    }
+
+    /** Сервери для з'єднання: STUN, а якщо власник налаштував Cloudflare TURN — і тимчасовий доступ до TURN. */
+    fun iceServers(): JSONObject = try { api.get("/v1/turn") } catch (e: Exception) { JSONObject().put("ice_servers", JSONArray().put(JSONObject().put("urls", JSONArray().put("stun:stun.cloudflare.com:3478")))).put("turn", false) }
+
     /** Створює чат «Збережене», якщо його ще немає. */
     fun ensureSaved(title: String) {
         if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
@@ -1134,6 +1240,7 @@ class Messenger(
                 if (!g.isAdmin(sender) && !g.membersAdd) return
                 saveTopic(group, p.getString("tid"), p.optString("title").take(60))
             }
+            "call_offer", "call_answer", "call_end" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.isAdmin(sender) && !g.membersPin) return

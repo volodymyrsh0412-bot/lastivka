@@ -326,6 +326,43 @@ class MessengerTest {
         assertEquals(listOf("мій коментар"), a.comments(ch.id, post.msgId).map { it.text })
     }
 
+    /** 2.8: дзвінок через сигнали ядра — прийняти, завершити, відхилити, пропущений, «ніхто не дзвонить». */
+    @Test fun callsSignaling() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val events = java.util.concurrent.CopyOnWriteArrayList<Event>()
+        b.addListener { events.add(it) }; a.addListener { events.add(it) }
+        assertTrue(a.iceServers().getJSONArray("ice_servers").length() >= 1)
+        // 1. Дзвінок, прийняли, мікрофон вимикає сама програма (локально), завершили.
+        val id = a.startCall(b.userId, "v=0 offer", video = false); b.sync()
+        val offer = events.filterIsInstance<Event.CallOffer>().single { it.callId == id }
+        assertEquals("v=0 offer", offer.sdp)
+        b.answerCall(a.userId, id, "v=0 answer"); a.sync()
+        assertEquals("v=0 answer", events.filterIsInstance<Event.CallAnswer>().single { it.callId == id }.sdp)
+        a.callConnected(id); b.callConnected(id)
+        Thread.sleep(50)
+        a.endCall(b.userId, id, "ended"); b.sync()
+        assertTrue(events.filterIsInstance<Event.CallEnded>().any { it.callId == id })
+        assertEquals("answered", a.callLog().first { it.id == id }.result)
+        assertEquals("answered", b.callLog().first { it.id == id }.result)
+        assertTrue(a.callLog().first { it.id == id }.duration > 0)
+        // 2. Відхилили.
+        val id2 = a.startCall(b.userId, "offer2", video = true); b.sync()
+        b.endCall(a.userId, id2, "rejected"); a.sync()
+        assertEquals("rejected", a.callLog().first { it.id == id2 }.result)
+        assertEquals("rejected", b.callLog().first { it.id == id2 }.result)
+        // 3. Ніхто не відповів — у друга «пропущений».
+        val id3 = a.startCall(b.userId, "offer3", video = false); b.sync()
+        a.endCall(b.userId, id3, "timeout"); b.sync()
+        assertEquals("missed", b.callLog().first { it.id == id3 }.result)
+        assertEquals("no_answer", a.callLog().first { it.id == id3 }.result)
+        // 4. «Хто може мені дзвонити: ніхто» — дзвінок не дзвонить, відповідь «не дозволено».
+        b.updateProfile(org.json.JSONObject().put("who_can_call", "nobody"))
+        val before = events.filterIsInstance<Event.CallOffer>().size
+        val id4 = a.startCall(b.userId, "offer4", video = false); b.sync(); a.sync()
+        assertEquals(before, events.filterIsInstance<Event.CallOffer>().size)
+        assertEquals("not_allowed", a.callLog().first { it.id == id4 }.result)
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

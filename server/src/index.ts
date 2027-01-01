@@ -32,7 +32,7 @@ function userLimit(path: string, m: string): RateLimit | undefined {
   if (path === "/v1/send" || /^\/v1\/groups\/[a-z0-9]+\/send$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
   const table: Record<string, [number, number]> = {
     "/v1/keys/claim": [300, HOUR], "/v1/invites/accept": [30, HOUR], "/v1/friends/request": [50, DAY],
-    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY],
+    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY],
   };
   const t = table[path];
   return t ? { key: path, n: t[0], windowMs: t[1] } : undefined;
@@ -127,7 +127,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       version: SERVER_VERSION,
       google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
       push: !!env.FCM_SERVICE_ACCOUNT,
-      calls: false,
+      calls: true,
+      turn: !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN),
       pow_bits: Number(env.POW_BITS ?? 18),
       max_blob: MAX_BLOB,
       download: env.DOWNLOAD_URL ?? "",
@@ -278,6 +279,24 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   // Новий телефон, вхід ще не підтверджено: писати й читати можна, змінювати акаунт — ні.
   const guarded = ["/v1/devices/remove", "/v1/password", "/v1/me/keys", "/v1/google/link", "/v1/login/unlock"].includes(path) && m !== "GET";
   if (guarded || (path === "/v1/me" && m === "DELETE")) requireConfirmed(auth);
+
+  // Сервери для дзвінків: STUN завжди; TURN — якщо власник поклав ключ Cloudflare (кроки в server/windows/turn-kroky.txt).
+  if (path === "/v1/turn" && m === "GET") {
+    const stun = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] };
+    if (!env.CF_TURN_KEY_ID || !env.CF_TURN_API_TOKEN) return json({ ice_servers: [stun], turn: false });
+    try {
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.CF_TURN_API_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ttl: 86400 }),
+      });
+      if (!r.ok) return json({ ice_servers: [stun], turn: false, turn_error: r.status });
+      const j = (await r.json()) as { iceServers?: unknown[] };
+      return json({ ice_servers: j.iceServers ?? [stun], turn: true });
+    } catch {
+      return json({ ice_servers: [stun], turn: false, turn_error: "network" });
+    }
+  }
 
   if (path === "/v1/me" && m === "PUT") {
     const b = await body(req);

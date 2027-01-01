@@ -23,6 +23,9 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   ADMIN_TOKEN?: string;
+  /** Cloudflare Realtime TURN для дзвінків (розділ 2). Ключ лише на сервері; програма отримує тимчасовий доступ на добу. */
+  CF_TURN_KEY_ID?: string;
+  CF_TURN_API_TOKEN?: string;
   /** "1" лише для автоматичних перевірок на комп'ютері: підміна адреси й часу. У справжньому сервері не задається. */
   TEST_HOOKS?: string;
 }
