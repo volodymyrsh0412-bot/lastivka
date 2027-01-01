@@ -58,6 +58,16 @@ ${PICTURE}
 </script></body></html>`;
 }
 
+/** Доповнення 1 до 12: ключа Google на сервері ще немає — звичайна сторінка з поясненням, а не JSON. */
+export function googleOffPage(): string {
+  return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google Диск ще не налаштований</title><style>${STYLE}</style></head>
+<body><main><h1>Google Диск ще не налаштований</h1>
+<p>Власник сервера Ластівки ще не підключив Google. Тому вхід через Google і копії на Google Диску поки не працюють.</p>
+<p>Копію листування можна зберегти файлом: у Ластівці відкрийте «Налаштування», «Пам’ять і копії», «Зберегти копію у файл».</p>
+<p>Коли Google підключать, усе запрацює само, оновлювати програму не треба.</p>
+<p>Цю сторінку можна закрити і повернутися в Ластівку.</p></main></body></html>`;
+}
+
 export function homePage(env: Env): string {
   return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ластівка</title><style>${STYLE}</style></head>
 <body><main>${PICTURE}<h1>Ластівка</h1><p>Безкоштовний месенджер. Повідомлення шифруються на телефоні, і сервер не може їх прочитати.</p>

@@ -9,7 +9,7 @@ import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
 import { Group, MAX_ROOM_PEOPLE, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
 import { DAY, HttpError, checkHandle, checkPow, cleanName, json, now, randomId, sha256b64, verifyEd25519 } from "./util";
-import { landingPage, homePage, privacyPage, downloadUrl } from "./pages";
+import { landingPage, homePage, privacyPage, downloadUrl, googleOffPage } from "./pages";
 
 export { Directory, Mailbox, Group, Blob };
 
@@ -318,7 +318,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   // ---------- вхід через Google (проєкт Google створює власник) ----------
   if (path === "/v1/google/start" && m === "GET") {
-    if (!env.GOOGLE_CLIENT_ID) throw new HttpError(501, "google_off");
+    if (!env.GOOGLE_CLIENT_ID) return new Response(googleOffPage(), { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
     const state = (url.searchParams.get("state") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
     const q = new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/v1/google/callback`, response_type: "code",
@@ -329,7 +329,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (path === "/v1/google/callback" && m === "GET") {
-    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new HttpError(501, "google_off");
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return new Response(googleOffPage(), { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
     const code = url.searchParams.get("code");
     const state = (url.searchParams.get("state") ?? "").replace(/[^A-Za-z0-9_-]/g, "");
     if (!code) return new Response("Вхід скасовано", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
