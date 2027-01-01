@@ -33,6 +33,8 @@ sealed class Event {
     object DeviceReplaced : Event()
     /** Зб. 10: змінено захист акаунта (пароль, пошта, Google, двофакторний вхід, вихід на інших). */
     data class Security(val what: String) : Event()
+    /** Зб. 10, пункт 13В: хтось друкує (t) чи записує голосове (v) у чаті; порожньо — перестав. */
+    data class Typing(val chatId: String, val user: String, val state: String) : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
     data class GroupChanged(val group: String) : Event()
     object Connection : Event()
@@ -1791,6 +1793,7 @@ class Messenger(
             when (e.optString("t")) {
                 "new" -> onWake()
                 "login_alert" -> emit(Event.LoginAlert(e.optString("name"), e.optString("device_id")))
+                "typing" -> try { onTyping(e) } catch (x: Exception) { }
             }
             if (!online) { online = true; emit(Event.Connection) }
         }, {
@@ -1813,6 +1816,65 @@ class Messenger(
             synchronized(this) { reconnectTask = null }
             lastWake?.let { if (wantSocket) connect(it) }
         }, wait, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    // ---------------------------------------------------------------- зб. 10, пункт 13В: «друкує»
+
+    private val typingSent = HashMap<String, Pair<String, Long>>()
+
+    /**
+     * Знак «друкує» (state t), «записує голосове» (v) або «перестав» (порожньо). Іде лише через відкрите з'єднання,
+     * зашифрований так само, як повідомлення, на сервері не зберігається, не частіше ніж раз на 4 секунди.
+     */
+    fun sendTyping(chatId: String, state: String) {
+        val ws = socket ?: return
+        if (!settingBool("show_typing", true) || chatId == ChatKind.SAVED_ID) return
+        val now = System.currentTimeMillis()
+        synchronized(typingSent) {
+            val last = typingSent[chatId]
+            if (state.isEmpty() && (last == null || last.first.isEmpty())) return
+            // «Перестав» одразу після знака: сервер пропускає не частіше ніж раз на секунду — трохи почекати.
+            if (state.isEmpty() && last != null && now - last.second < 1100) {
+                reconnector.schedule({ try { sendTyping(chatId, "") } catch (e: Exception) { } }, 1100 - (now - last.second), java.util.concurrent.TimeUnit.MILLISECONDS)
+                return
+            }
+            if (state.isNotEmpty() && last != null && last.first == state && now - last.second < 4000) return
+            typingSent[chatId] = state to now
+        }
+        val payload = JSONObject().put("k", "typing").put("s", state).put("ts", now).toString()
+        synchronized(lock) {
+            val g = store.group(chatId)
+            val msg = if (g != null) {
+                if (g.left || g.outPickle.isEmpty()) return
+                val (pickle, body, _) = crypto.groupEncrypt(g.outPickle, payload)
+                g.outPickle = pickle; store.saveGroup(g)
+                JSONObject().put("t", "typing").put("group", chatId).put("type", 10).put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
+            } else {
+                if (store.sessions(chatId).isEmpty()) return   // без готової сесії знак не шлемо (не будемо тягнути ключі заради нього)
+                val enc = encryptFor(chatId, payload)
+                JSONObject().put("t", "typing").put("to", chatId).put("type", enc.type).put("body", enc.body)
+            }
+            ws.send(msg.toString())
+        }
+    }
+
+    private fun onTyping(e: JSONObject) {
+        val from = e.optString("from"); val group = e.optString("group")
+        if (from.isEmpty() || from == userId) return
+        val p = synchronized(lock) {
+            if (group.isNotEmpty()) {
+                val outer = JSONObject(e.getString("body"))
+                val igs = store.inboundGroupSession(outer.getString("s")) ?: return
+                if (igs.first != from) return
+                JSONObject(crypto.groupDecrypt(igs.second, outer.getString("b")).plaintext)
+            } else {
+                if (store.contact(from)?.state != "friend") return
+                JSONObject(decryptOlm(from, e.optInt("type"), e.getString("body")))
+            }
+        }
+        if (p.optString("k") != "typing") return
+        if (Math.abs(System.currentTimeMillis() - p.optLong("ts")) > 60_000) return   // застарілий
+        emit(Event.Typing(if (group.isNotEmpty()) group else from, from, p.optString("s")))
     }
 
     /** Лише для перевірок: обрив зв'язку, наче зник інтернет. */

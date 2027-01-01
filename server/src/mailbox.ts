@@ -716,7 +716,38 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, msg: string | ArrayBuffer) {
-    if (msg === "ping") ws.send("pong");
+    if (msg === "ping") { ws.send("pong"); return; }
+    // Зб. 10, пункт 13В: знак «друкує». Іде лише через відкрите з'єднання, зашифрований, на сервері не зберігається.
+    if (typeof msg !== "string" || msg.length > 4096 || !msg.startsWith("{")) return;
+    let o: { t?: string; to?: string; group?: string; type?: number; body?: string };
+    try { o = JSON.parse(msg); } catch { return; }
+    if (o.t !== "typing" || !this.ctx.getTags(ws).includes("active")) return;
+    const att = (ws.deserializeAttachment() as { ty?: number } | null) ?? {};
+    if (now() - (att.ty ?? 0) < 1000) return; // не частіше ніж раз на секунду з одного з'єднання (програма сама — раз на 4 с)
+    att.ty = now(); ws.serializeAttachment(att);
+    const me = this.get("id"); if (!me) return;
+    const body = String(o.body ?? "").slice(0, 2048); const type = Number(o.type) || 0;
+    const ns = <T extends Rpc.DurableObjectBranded | undefined>(n: DurableObjectNamespace<T & Rpc.DurableObjectBranded>) =>
+      this.env.JURISDICTION ? n.jurisdiction(this.env.JURISDICTION as DurableObjectJurisdiction) : n;
+    const box = (u: string) => ns(this.env.MAILBOX).get(ns(this.env.MAILBOX).idFromName(u));
+    try {
+      if (typeof o.group === "string" && o.group) {
+        const g = ns(this.env.GROUP).get(ns(this.env.GROUP).idFromName(o.group));
+        if (!(await g.isMember(me))) return;
+        const ids = (await g.memberIds()).filter((u) => u !== me).slice(0, 200);
+        await Promise.all(ids.map((u) => box(u).typing(me, o.group!, type, body)));
+      } else if (typeof o.to === "string" && this.contactState(o.to) === "friend") {
+        await box(o.to).typing(me, "", type, body);
+      }
+    } catch { /* знак необов'язковий */ }
+  }
+
+  /** Передати знак «друкує» на відкриті з'єднання. Нічого не записується. */
+  async typing(from: string, group: string, type: number, body: string) {
+    if (!this.exists()) return;
+    if (!group && this.contactState(from) !== "friend") return;
+    const s = JSON.stringify({ t: "typing", from, group, type, body });
+    for (const ws of this.ctx.getWebSockets("active")) { try { ws.send(s); } catch { /* закритий */ } }
   }
 
   async webSocketClose(ws: WebSocket) {

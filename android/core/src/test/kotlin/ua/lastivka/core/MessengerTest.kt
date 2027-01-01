@@ -599,6 +599,37 @@ class MessengerTest {
         assertFalse(r.tfaState().getBoolean("must_set_password"))
     }
 
+    /** Зб. 10, пункт 13В: знак «друкує» — через відкрите з'єднання, зашифрований, у групі теж; вимкнений — не йде. */
+    @Test fun typingIndicator() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        a.sendText(b.userId, "привіт"); a.flushOutbox(); b.sync(); b.sendText(a.userId, "і тобі"); b.flushOutbox(); a.sync()
+        val got = java.util.concurrent.CopyOnWriteArrayList<Event.Typing>()
+        b.addListener { if (it is Event.Typing) got.add(it) }
+        c.addListener { if (it is Event.Typing) got.add(it) }
+        a.connect {}; b.connect {}; c.connect {}
+        var t = 0; while (!(a.online && b.online && c.online) && t < 100) { Thread.sleep(100); t++ }
+        a.sendTyping(b.userId, "t")
+        t = 0; while (got.none { it.chatId == a.userId && it.state == "t" } && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.chatId == a.userId && it.user == a.userId && it.state == "t" }, "Богдан бачить, що Аня друкує")
+        // Повтор швидше ніж за 4 секунди не йде.
+        val before = got.size; a.sendTyping(b.userId, "t"); Thread.sleep(800); assertEquals(before, got.size)
+        // Перестала — знак «перестав» іде одразу.
+        a.sendTyping(b.userId, ""); t = 0; while (got.none { it.state.isEmpty() } && t < 60) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.state.isEmpty() })
+        // Група: Вірко бачить «Аня записує голосове».
+        val g = a.createGroup("Друкарі", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        a.sendText(g.id, "перше"); a.flushOutbox(); b.sync(); c.sync()
+        Thread.sleep(1200)
+        a.sendTyping(g.id, "v")
+        t = 0; while (got.none { it.chatId == g.id && it.state == "v" } && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.chatId == g.id && it.user == a.userId && it.state == "v" }, "у групі видно, хто записує")
+        // «Показувати, що я друкую» вимкнено — нічого не йде.
+        a.setSetting("show_typing", false); got.clear(); Thread.sleep(1200)
+        a.sendTyping(b.userId, "t"); Thread.sleep(1500)
+        assertTrue(got.isEmpty())
+        a.disconnect(); b.disconnect(); c.disconnect()
+    }
+
     /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
     @Test fun reconnectsAfterDropAndSyncs() {
         val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
