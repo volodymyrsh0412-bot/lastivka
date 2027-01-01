@@ -336,6 +336,15 @@ class SettingsActivity : BaseActivity() {
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
+        // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.
+        body.addView(ui.row(getString(R.string.restore_sound), getString(R.string.restore_sound_sub)) {
+            if (Calls.active) { info(getString(R.string.restore_sound), getString(R.string.restore_sound_in_call)); return@row }
+            Calls.restoreByHand(this)
+            body.postDelayed({
+                val am = getSystemService(android.media.AudioManager::class.java)
+                info(getString(R.string.restore_sound), getString(if (am?.mode == android.media.AudioManager.MODE_NORMAL) R.string.restore_sound_done else R.string.restore_sound_still))
+            }, 1300)
+        })
         body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
             val text = getString(R.string.about_build, BuildInfo.BUILD) + "\nAndroid ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}"
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))

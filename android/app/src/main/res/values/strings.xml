@@ -30,6 +30,11 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="restore_sound">Повернути звук телефона</string>
+    <string name="restore_sound_sub">Якщо після дзвінка звук зник або став тихим</string>
+    <string name="restore_sound_in_call">Зараз триває дзвінок. Завершіть його, і тоді повертайте звук.</string>
+    <string name="restore_sound_done">Готово: звук телефона у звичайному режимі. Якщо він досі тихий, напишіть нам і перезавантажте телефон.</string>
+    <string name="restore_sound_still">Телефон не дав повернути звичайний режим звуку. Перезавантажте телефон і напишіть нам, будь ласка.</string>
     <string name="call_no_ring_sign">Телефон співрозмовника поки не відповідає</string>
     <string name="call_return">Повернутися</string>
     <string name="ch_call_ongoing">Триває дзвінок</string>

@@ -131,14 +131,23 @@ object Calls {
         }
     }
 
+    /** Зб. 10, 14Б: модуль звуку WebRTC (AudioTrack і AudioRecord усередині). Після кожного дзвінка звільняється, на новий — новий. */
+    private var adm: JavaAudioDeviceModule? = null
+    /** Створення і звільнення WebRTC не йдуть одночасно (скасований дзвінок ще готується у фоні). */
+    private val rtcLock = Any()
+    private var rtcInit = false
+
     private fun ensureFactory(ctx: Context): PeerConnectionFactory {
         factory?.let { return it }
-        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
+        if (!rtcInit) { PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()); rtcInit = true }
+        // Старий EglBase звільняємо лише тут, перед новим дзвінком: екран минулого дзвінка вже закрито.
+        try { egl?.release() } catch (ex: Exception) { }
         val e = EglBase.create()
         egl = e
-        val adm = JavaAudioDeviceModule.builder(ctx.applicationContext)
+        val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
             .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
-        return PeerConnectionFactory.builder().setAudioDeviceModule(adm)
+        adm = a
+        return PeerConnectionFactory.builder().setAudioDeviceModule(a)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(e.eglBaseContext))
             .createPeerConnectionFactory().also { factory = it }
@@ -391,8 +400,16 @@ object Calls {
     }
 
     private fun createPc(ctx: Context, my: Int) {
+        val servers = iceServers()   // мережа — поза замком, щоб завершення дзвінка не чекало на неї
+        synchronized(rtcLock) {
+            if (attempt != my || !active) throw IllegalStateException("cancelled")
+            createPcLocked(ctx, my, servers)
+        }
+    }
+
+    private fun createPcLocked(ctx: Context, my: Int, servers: List<PeerConnection.IceServer>) {
         val f = ensureFactory(ctx)
-        val cfg = PeerConnection.RTCConfiguration(iceServers()).apply {
+        val cfg = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             // Зб. 10, пункт 7: «Приховувати мою інтернет-адресу» — лише через посередника, прямого з'єднання немає.
@@ -453,19 +470,66 @@ object Calls {
         }.also { sm.registerListener(it, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL, main) }
     }
 
+    /** Закрити з'єднання, модуль звуку WebRTC (його AudioTrack і AudioRecord) і фабрику. Наступний дзвінок створить нові. */
+    fun releaseRtc() = synchronized(rtcLock) {
+        try { pc?.close(); pc?.dispose() } catch (e: Exception) { }
+        try { audioSource?.dispose() } catch (e: Exception) { }
+        capturer = null; videoSource = null; textureHelper = null; pc = null; audioSource = null; audioTrack = null; videoTrack = null; remoteVideo = null
+        try { factory?.dispose() } catch (e: Exception) { }
+        factory = null
+        try { adm?.release() } catch (e: Exception) { }
+        adm = null
+    }
+
     /** Звичайний режим і звичайний вихід звуку. Кличеться після кожного кінця дзвінка і після запуску, якщо програма впала під час дзвінка. */
     fun restoreAudio(ctx: Context) {
         prox?.let { ctx.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(it) }; prox = null; near = false
         val am = ctx.getSystemService(AudioManager::class.java)
-        try {
-            if (Build.VERSION.SDK_INT >= 31) am?.clearCommunicationDevice() else @Suppress("DEPRECATION") { am?.stopBluetoothSco(); am?.isBluetoothScoOn = false; am?.isSpeakerphoneOn = false }
-            if (am?.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
-        } catch (e: Exception) { }
+        Tones.release()
+        resetAudio(am)
         try { focus?.let { am?.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
         focus = null
+        // Деякі телефони (за словами власника — Samsung A25) лишають режим «розмова». Через секунду перевіряємо ще раз.
+        main.postDelayed({
+            if (!active && am != null && am.mode != AudioManager.MODE_NORMAL && am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE) {
+                android.util.Log.i("LastivkaAudio", "again mode=${am.mode}")
+                resetAudio(am)
+                val pr = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
+                pr.edit().putInt("audio_again", pr.getInt("audio_again", 0) + 1).apply()
+                android.util.Log.i("LastivkaAudio", "after-again ${audioState(am)}")
+            }
+        }, 1000)
         ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", false).apply()
         // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
-        try { android.util.Log.i("LastivkaAudio", "mode=${am?.mode} speaker=${if (Build.VERSION.SDK_INT >= 31) am?.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else @Suppress("DEPRECATION") am?.isSpeakerphoneOn}") } catch (e: Exception) { }
+        try { android.util.Log.i("LastivkaAudio", audioState(am)) } catch (e: Exception) { }
+    }
+
+    /** Усе, що дзвінок міг змінити в звуці телефона: вихід, динамік, Bluetooth, режим. Не чіпає справжню телефонну розмову. */
+    private fun resetAudio(am: AudioManager?) {
+        am ?: return
+        try { if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() } catch (e: Exception) { }
+        @Suppress("DEPRECATION") try { am.stopBluetoothSco(); am.isBluetoothScoOn = false } catch (e: Exception) { }
+        @Suppress("DEPRECATION") try { am.isSpeakerphoneOn = false } catch (e: Exception) { }
+        try { if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE) am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
+    }
+
+    fun audioState(am: AudioManager?): String {
+        am ?: return "немає AudioManager"
+        @Suppress("DEPRECATION")
+        val sp = if (Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else am.isSpeakerphoneOn
+        @Suppress("DEPRECATION")
+        val sco = am.isBluetoothScoOn
+        val dev = if (Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type?.toString() ?: "-" else "-"
+        return "mode=${am.mode} speaker=$sp sco=$sco device=$dev adm=${adm != null} factory=${factory != null}"
+    }
+
+    /** «Повернути звук телефона» (Налаштування → Допомога): те саме, що після дзвінка, вручну. Повертає стан після. */
+    fun restoreByHand(ctx: Context): String {
+        if (active) return ""
+        releaseRtc()
+        Tones.stop()
+        restoreAudio(ctx)
+        return audioState(ctx.getSystemService(AudioManager::class.java))
     }
 
     /** Програма впала під час дзвінка: після запуску повертаємо звичайний звук. */
@@ -602,9 +666,7 @@ object Calls {
         try { capturer?.dispose() } catch (e: Exception) { }
         try { videoSource?.dispose() } catch (e: Exception) { }
         try { textureHelper?.dispose() } catch (e: Exception) { }
-        try { pc?.close(); pc?.dispose() } catch (e: Exception) { }
-        try { audioSource?.dispose() } catch (e: Exception) { }
-        capturer = null; videoSource = null; textureHelper = null; pc = null; audioSource = null; audioTrack = null; videoTrack = null; remoteVideo = null
+        releaseRtc()
         val wait = when (tone) { "busy" -> Tones.busy(); "end" -> Tones.ended(); else -> 0 }
         if (wait == 0) restoreAudio(app)
         else {
@@ -679,6 +741,8 @@ object Tones {
     /** Завершено: окремий сигнал (три низхідні ноти). */
     fun ended(): Int { return try { g()?.startTone(android.media.ToneGenerator.TONE_CDMA_CALLDROP_LITE, 700); 700 } catch (e: Exception) { 0 } }
     fun stop() { try { gen?.stopTone() } catch (e: Exception) { } }
+    /** Після дзвінка генератор гудків звільняється, щоб не тримати потік розмови. */
+    fun release() { try { gen?.stopTone(); gen?.release() } catch (e: Exception) { }; gen = null }
 }
 
 /** Сповіщення про вхідний дзвінок: на весь екран (і на екрані блокування), з кнопками «Прийняти» і «Відхилити». */

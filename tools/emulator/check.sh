@@ -517,6 +517,9 @@ audio_normal() {
   note "$1: ${l#*: }"
   echo "$l" | grep -q "mode=0" || die "$1: після дзвінка режим звуку не звичайний ($l)."
   echo "$l" | grep -q "speaker=true" && die "$1: після дзвінка лишився ввімкнений динамік."
+  echo "$l" | grep -q "sco=true" && die "$1: після дзвінка лишився ввімкнений Bluetooth SCO."
+  echo "$l" | grep -q "adm=true" && die "$1: модуль звуку WebRTC не звільнено."
+  adb logcat -d -s LastivkaAudio:I 2>/dev/null | grep -q "again mode=" && note "$1: через секунду режим ще був не звичайний, програма повернула його вдруге ($(adb logcat -d -s LastivkaAudio:I | grep after-again | tail -1 | sed 's/.*: //'))"
   local v; v=$(music_vol)
   [ -z "$MUSIC0" ] || [ -z "$v" ] || [ "$v" = "$MUSIC0" ] || die "$1: гучність музики змінилася ($MUSIC0 → $v)."
   adb logcat -c 2>/dev/null
@@ -571,6 +574,13 @@ s_call_sound() {
   $UI tap "Голосовий виклик" 10; call_explain_ok
   $UI tap "Завершити" 5 || die "Немає «Завершити»."
   audio_normal "миттєве завершення"
+  # 7. «Повернути звук телефона» в «Допомозі».
+  home; tap "вкладка 4 з 4"; tap "Допомога"
+  tap "Повернути звук телефона"
+  waitfor "Готово" 10 || die "«Повернути звук телефона» не сказало «Готово»."
+  shot povernuty-zvuk
+  $UI tap "Добре" 5 || back
+  audio_normal "кнопка «Повернути звук телефона»"
   ok
 }
 
