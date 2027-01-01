@@ -43,3 +43,9 @@ speed, save_alt, headset, call_end, mic_off, volume_up, flip_camera_android, sys
 ## Звуки
 
 Чужих звуків немає. Сигнал перед записом голосового — стандартний тон Android (ToneGenerator).
+
+## Звуки (збірка 10)
+
+Звуки «початок запису», «голосове надіслано», «текст надіслано» і «друкарська машинка» (`snd_rec_start.wav`,
+`snd_voice_sent.wav`, `snd_sent.wav`, `snd_typing.wav`) не взяті з чужих наборів: їх синтезує скрипт
+`tools/make_sounds.py` з простих синусоїд і шуму. Вони належать Ластівці, як і решта коду.

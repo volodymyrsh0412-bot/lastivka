@@ -31,6 +31,10 @@ sealed class Event {
     data class FriendAdded(val user: String, val name: String, val via: String) : Event()
     data class LoginAlert(val deviceName: String, val deviceId: String = "") : Event()
     object DeviceReplaced : Event()
+    /** Зб. 10: змінено захист акаунта (пароль, пошта, Google, двофакторний вхід, вихід на інших). */
+    data class Security(val what: String) : Event()
+    /** Зб. 10, пункт 13В: хтось друкує (t) чи записує голосове (v) у чаті; порожньо — перестав. */
+    data class Typing(val chatId: String, val user: String, val state: String) : Event()
     data class KeyChanged(val user: String, val name: String) : Event()
     data class GroupChanged(val group: String) : Event()
     object Connection : Event()
@@ -38,6 +42,8 @@ sealed class Event {
     data class CallOffer(val peer: String, val callId: String, val sdp: String, val video: Boolean) : Event()
     data class CallAnswer(val peer: String, val callId: String, val sdp: String) : Event()
     data class CallEnded(val peer: String, val callId: String, val reason: String) : Event()
+    /** Зб. 10, пункт 14: телефон співрозмовника справді задзвонив. */
+    data class CallRinging(val peer: String, val callId: String) : Event()
     object CallsChanged : Event()
 }
 
@@ -138,12 +144,74 @@ class Messenger(
 
     // ---------------------------------------------------------------- головний пароль
 
-    fun setMasterPassword(password: String, hint: String) {
+    /** oldPassword, ticket, code — лише коли ввімкнено двофакторний вхід: старий пароль і друге підтвердження (зб. 10). */
+    fun setMasterPassword(password: String, hint: String, oldPassword: String? = null, ticket: String? = null, code: String? = null) {
         val v = Crypto.loginVerifier(userId, password)
-        api.post("/v1/password", JSONObject().put("verifier", v).put("hint", hint))
+        val b = JSONObject().put("verifier", v).put("hint", hint)
+        if (oldPassword != null) b.put("old_verifier", Crypto.loginVerifier(userId, oldPassword))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        api.post("/v1/password", b)
         store.put("has_password", "1")
         store.put("password_hint", hint)
+        store.put("password_check", v)
+        store.put("must_set_password", null)
     }
+
+    // ---------------------------------------------------------------- зб. 10, пункт 8: двофакторний вхід
+
+    /** Стан: on, has_password, google, email, young (телефон доданий менш ніж 7 днів тому), email_on (пошта налаштована на сервері). */
+    fun tfaState(): JSONObject = api.get("/v1/tfa")
+    fun setTfa(on: Boolean, password: String, ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("on", on).put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/tfa", b)
+    }
+    /** Нова пошта: лист із кодом іде на неї. purpose second — код для другого підтвердження на збережену пошту. */
+    fun emailStart(email: String, password: String? = null, purpose: String = "set", ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("email", email).put("purpose", purpose)
+        if (password != null) b.put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/email/start", b)
+    }
+    fun emailVerify(code: String): JSONObject = api.post("/v1/email/verify", JSONObject().put("code", code))
+    fun emailRemove(password: String, ticket: String? = null, code: String? = null): JSONObject {
+        val b = JSONObject().put("verifier", Crypto.loginVerifier(userId, password))
+        if (ticket != null) b.put("ticket", ticket); if (code != null) b.put("code", code)
+        return api.post("/v1/email/remove", b)
+    }
+    /** Новий телефон чекає підтвердження входу. */
+    val loginWaiting: Boolean get() = store.get("login_wait") == "1"
+    fun loginStatus(): JSONObject {
+        val r = api.get("/v1/login/status")
+        if (r.optString("role") == "active") finishWaitingLogin()
+        return r
+    }
+    fun loginEmailStart(email: String): JSONObject = api.post("/v1/login/email/start", JSONObject().put("email", email))
+    fun loginEmailVerify(code: String): JSONObject = api.post("/v1/login/email/verify", JSONObject().put("code", code)).also { if (it.optBoolean("confirmed")) finishWaitingLogin() }
+    fun loginGoogle(ticket: String): JSONObject = api.post("/v1/login/google", JSONObject().put("ticket", ticket)).also { if (it.optBoolean("confirmed")) finishWaitingLogin() }
+    private fun finishWaitingLogin() {
+        if (store.get("login_wait") != "1") return
+        store.put("login_wait", null)
+        try { val me = api.get("/v1/me"); me.optJSONObject("profile")?.let { store.put("name", it.optString("name")); store.put("handle", it.optString("handle")) } } catch (e: Exception) { }
+    }
+
+    /** «Забув пароль»: вхід без пароля, далі Google чи пошта і «Так, це я» на старому телефоні або 24 години. */
+    fun resetStart(handle: String, deviceName: String): JSONObject {
+        val r = api.post("/v1/login/reset", JSONObject().put("handle", handle).put("device", deviceName))
+        store.transaction {
+            store.put("user_id", r.getString("user_id")); store.put("token", r.getString("token")); store.put("device_id", r.getString("device_id"))
+            store.put("login_wait", "1"); store.put("must_set_password", "1"); store.put("has_password", null)
+        }
+        api.token = r.getString("token"); replaced = false
+        return r
+    }
+    val mustSetPassword: Boolean get() = store.get("must_set_password") == "1"
+
+    fun logoutOthers(): JSONObject = api.post("/v1/devices/logout_others")
+    /** Вийти на цьому пристрої: сервер забуває пристрій. Листування на телефоні стирає програма. */
+    fun logoutHere(): JSONObject = api.post("/v1/devices/logout")
+    /** Лише для перевірок на комп'ютері. */
+    fun testCode(): String = api.get("/v1/test/code").optString("code")
 
     val hasMasterPassword: Boolean get() = store.get("has_password") == "1"
 
@@ -161,11 +229,11 @@ class Messenger(
      */
     fun loginInfo(handle: String): JSONObject = api.post("/v1/login/info", JSONObject().put("handle", handle))
 
-    fun login(handle: String?, googleTicket: String?, password: String, deviceName: String): JSONObject {
+    fun login(handle: String?, googleTicket: String?, password: String, deviceName: String, googleUser: String? = null): JSONObject {
         val userIdForKey = if (handle != null) loginInfo(handle).getString("user_id") else store.get("pending_google_user") ?: throw IOException("no_user")
         val verifier = Crypto.loginVerifier(userIdForKey, password)
         val body = JSONObject().put("verifier", verifier).put("device", deviceName)
-        if (handle != null) body.put("handle", handle) else body.put("google_ticket", googleTicket)
+        if (handle != null) body.put("handle", handle) else { body.put("google_ticket", googleTicket); if (googleUser != null) body.put("user", googleUser) }
         val r = api.post("/v1/login", body)
         store.transaction {
             store.put("user_id", r.getString("user_id"))
@@ -174,6 +242,8 @@ class Messenger(
             store.put("has_password", "1")
             store.put("password_check", verifier)
             store.put("restricted_until", r.optLong("restricted_until").toString())
+            // Зб. 10: двофакторний вхід — новий телефон чекає підтвердження.
+            store.put("login_wait", if (r.optBoolean("tfa")) "1" else null)
             val p = r.optJSONObject("profile")
             if (p != null) { store.put("name", p.optString("name")); store.put("handle", p.optString("handle")) }
         }
@@ -607,7 +677,8 @@ class Messenger(
                     val res = if (o.group.isNotEmpty() && o.to.isNotEmpty()) {
                         api.post("/v1/groups/${o.group}/key", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
                     } else if (o.group.isNotEmpty()) {
-                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")))
+                        val chan = store.group(o.group)?.channel == true && !payload.optBoolean("comment")
+                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")).put("store", chan))
                         JSONObject().put("stored", true)
                     } else {
                         api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
@@ -781,7 +852,7 @@ class Messenger(
     /** Вмикає або вимикає автовидалення для чату. У групі — лише адміністратор. */
     fun setChatTtl(chatId: String, ttl: Long) {
         val g = store.group(chatId)
-        if (g != null && !g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        if (g != null && !g.adminMay(userId, "info")) throw IllegalStateException("not_admin")
         val chat = store.chat(chatId) ?: return
         chat.ttl = ttl.coerceAtLeast(0); store.saveChat(chat)
         addSystemMessage(chatId, ttlLine("Ви", chat.ttl).replace("Ви вимкнув", "Ви вимкнули").replace("Ви увімкнув", "Ви увімкнули"))
@@ -818,7 +889,7 @@ class Messenger(
     /** Закріпити або відкріпити повідомлення в чаті. У групі — лише адміністратор. */
     fun pinMessage(m: Message, on: Boolean) {
         val g = store.group(m.chatId)
-        if (g != null && !g.isAdmin(userId) && !g.membersPin) throw IllegalStateException("not_admin")
+        if (g != null && !g.adminMay(userId, "pin") && !g.membersPin) throw IllegalStateException("not_admin")
         applyPin(m.chatId, m.msgId, on)
         sendToChat(m.chatId, basePayload("pin", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("on", on))
     }
@@ -1062,6 +1133,9 @@ class Messenger(
         sendCall(peer, "call_answer", callId) { put("sdp", sdp) }
     }
 
+    /** Зб. 10, пункт 14: знак «дзвоню» — наш телефон показав вхідний дзвінок. Стара програма цей знак мовчки пропускає. */
+    fun callRinging(peer: String, callId: String) = sendCall(peer, "call_ringing", callId) {}
+
     /** З'єднання встановлено: з цього моменту рахується тривалість. */
     fun callConnected(callId: String) { if (callId !in activeCalls) activeCalls[callId] = System.currentTimeMillis(); updateCall(callId) { it.result = "answered" } }
 
@@ -1093,6 +1167,7 @@ class Messenger(
                     else -> emit(Event.CallOffer(sender, id, p.optString("sdp"), video))
                 }
             }
+            "call_ringing" -> emit(Event.CallRinging(sender, id))
             "call_answer" -> {
                 updateCall(id) { it.result = "answered" }
                 emit(Event.CallAnswer(sender, id, p.optString("sdp")))
@@ -1160,7 +1235,7 @@ class Messenger(
             var ack = pending
             while (true) {
                 val list = try {
-                    if (combinedInbox) try { api.post("/v1/inbox", JSONObject().put("ack", ack).put("limit", 100)).getJSONArray("messages") }
+                    if (combinedInbox) try { api.post("/v1/inbox", JSONObject().put("ack", ack).put("limit", 100).put("caps", JSONArray().put("posts"))).getJSONArray("messages") }
                         catch (e: ApiException) { if (e.status == 404 || e.status == 405) { combinedInbox = false; if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") } else throw e }
                     else { if (ack.length() > 0) api.post("/v1/ack", JSONObject().put("seqs", ack)); api.get("/v1/inbox?limit=100").getJSONArray("messages") }
                 } catch (e: ApiException) {
@@ -1227,6 +1302,8 @@ class Messenger(
                 if (viaGroup.isNotEmpty() && p.optString("k") != "room_key") return
                 handlePayload(sender, p, null, raw.optLong("ts"))
             }
+            // 5.2 (зб. 10): короткий знак «у каналі новий допис» — сам допис лежить на сервері один раз.
+            11 -> { val group = raw.optString("group"); if (group.isNotEmpty()) fetchPosts(group) }
             10 -> {
                 val group = raw.optString("group")
                 val outer = JSONObject(raw.getString("body"))
@@ -1239,6 +1316,27 @@ class Messenger(
                 store.saveInboundGroupSession(outer.getString("s"), sender, group, d.pickle)
                 handlePayload(sender, JSONObject(d.plaintext), group, raw.optLong("ts"))
             }
+        }
+    }
+
+    /**
+     * 5.2, 5.3: забрати дописи каналу з сервера після останнього забраного номера.
+     * Новий підписник забирає з початку, тож бачить і старі дописи (ключі до них надсилає адміністратор).
+     */
+    fun fetchPosts(group: String) {
+        var after = store.get("posts_after_$group")?.toLongOrNull() ?: 0L
+        for (page in 0 until 20) {
+            val arr = try { api.get("/v1/groups/$group/posts?after=$after&limit=100").getJSONArray("posts") } catch (e: Exception) { return }
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i)
+                after = maxOf(after, p.getLong("seq"))
+                if (p.getString("sender") == userId) continue
+                if (store.message(group, p.getString("id")) != null) continue
+                try { processIncoming(JSONObject().put("sender", p.getString("sender")).put("type", 10).put("body", p.getString("body")).put("group", group).put("ts", p.optLong("ts")).put("id", p.getString("id"))) } catch (e: Exception) { }
+            }
+            store.put("posts_after_$group", after.toString())
+            if (arr.length() < 100) break
         }
     }
 
@@ -1368,7 +1466,7 @@ class Messenger(
             "purge" -> if (group != null) {
                 val g = store.group(group) ?: return
                 val target = p.optString("user")
-                if (!g.isAdmin(sender) || target == userId || (g.isAdmin(target) && g.role(sender) != "owner")) return
+                if (!g.adminMay(sender, "delete") || target == userId || (g.isAdmin(target) && g.role(sender) != "owner")) return
                 applyPurge(group, target)
             }
             "cmt_off" -> if (group != null) {
@@ -1382,10 +1480,10 @@ class Messenger(
                 if (!g.isAdmin(sender)) return
                 applyTopicEdit(group, p)
             }
-            "call_offer", "call_answer", "call_end" -> if (group == null) handleCall(sender, kind, p, serverTs)
+            "call_offer", "call_answer", "call_end", "call_ringing" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
-                if (g != null && !g.isAdmin(sender) && !g.membersPin) return
+                if (g != null && !g.adminMay(sender, "pin") && !g.membersPin) return
                 applyPin(chatId, p.getString("target"), p.optBoolean("on", true))
             }
             "ping" -> { /* нова сесія встановлена */ }
@@ -1407,6 +1505,7 @@ class Messenger(
 
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
+            "security" -> emit(Event.Security(e.optString("what")))
             "friend" -> {
                 val user = e.getString("user")
                 val c = store.contact(user) ?: Contact(user, e.optString("name"), "friend")
@@ -1450,14 +1549,22 @@ class Messenger(
 
     private fun onGroupInfo(id: String, info: JSONObject?, event: JSONObject?, ts: Long = System.currentTimeMillis()): GroupInfo {
         val old = store.group(id)
+        // Склад до змін — до fromServer, бо fromServer оновлює той самий об'єкт.
+        val before = old?.members?.map { it.id }?.toSet() ?: emptySet()
+        val wasLeft = old?.left == true
         val g = if (info != null) GroupInfo.fromServer(info, old) else old ?: GroupInfo(id, "")
         val amMember = g.members.any { it.id == userId }
-        val before = old?.members?.map { it.id }?.toSet() ?: emptySet()
         val after = g.members.map { it.id }.toSet()
         // Хтось вийшов: наш ключ більше не годиться, буде новий.
         if (old != null && (before - after).isNotEmpty()) { g.outPickle = ""; g.outSession = ""; g.outMembers = "" }
         g.left = !amMember
         store.saveGroup(g)
+        // 5.3: хтось новий у каналі — надіслати йому ключі до старих дописів; я сам щойно приєднався — забрати дописи.
+        if (old != null && g.channel && amMember) {
+            val added = after - before
+            if (added.isNotEmpty()) try { shareChannelHistory(g, added) } catch (e: Exception) { }
+        }
+        if (g.channel && amMember && (old == null || wasLeft)) try { fetchPosts(id) } catch (e: Exception) { }
         val chat = store.chat(id) ?: Chat(id, ChatKind.GROUP, g.name)
         chat.title = g.name
         store.saveChat(chat)
@@ -1503,13 +1610,22 @@ class Messenger(
                 val n = crypto.groupNew()
                 g.outPickle = n.pickle; g.outSession = n.sessionId; g.outMembers = ""; g.outCount = 0
                 store.saveInboundGroupSession(n.sessionId, userId, g.id, crypto.groupInbound(n.sessionKey).second)
+                // 5.3: у каналі ключ від початку кожної сесії зберігаємо, щоб нові підписники могли прочитати старі дописи.
+                if (g.channel) {
+                    val h = store.get("hist_${g.id}")?.let { JSONArray(it) } ?: JSONArray()
+                    h.put(JSONArray().put(n.sessionId).put(n.sessionKey))
+                    while (h.length() > 100) h.remove(0)
+                    store.put("hist_${g.id}", h.toString())
+                }
             }
             val sent = g.outMembers.split(",").filter { it.isNotEmpty() }.toMutableSet()
             val currentKey = crypto.groupKey(g.outPickle)
             for (m in g.members) {
                 if (m.id == userId || m.id in sent) continue
                 try {
-                    queueDirectGroupKey(m.id, g.id, g.outSession, currentKey)
+                    // У каналі новий підписник отримує ключ від початку сесії (5.3), інакше — з поточного місця.
+                    val hk = if (g.channel && g.perm("history")) historyKey(g.id, g.outSession) else null
+                    queueDirectGroupKey(m.id, g.id, g.outSession, hk ?: currentKey)
                     sent.add(m.id)
                 } catch (e: Exception) { /* цей учасник отримає ключ наступного разу */ }
             }
@@ -1519,6 +1635,26 @@ class Messenger(
             store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
                 .put("comment", payload.optString("cmt").isNotEmpty()).toString(), g.id)
         }
+    }
+
+    private fun historyKey(group: String, session: String): String? {
+        val h = store.get("hist_$group")?.let { JSONArray(it) } ?: return null
+        for (i in 0 until h.length()) h.getJSONArray(i).let { if (it.getString(0) == session) return it.getString(1) }
+        return null
+    }
+
+    /** 5.3: новим підписникам каналу — ключі до старих дописів (надсилає адміністратор, у якого вони є). */
+    private fun shareChannelHistory(g: GroupInfo, newMembers: Collection<String>) {
+        if (!g.channel || !g.isAdmin(userId) || !g.perm("history")) return
+        val h = store.get("hist_${g.id}")?.let { JSONArray(it) } ?: return
+        for (member in newMembers) {
+            if (member == userId) continue
+            for (i in 0 until h.length()) {
+                val e = h.getJSONArray(i)
+                try { queueDirectGroupKey(member, g.id, e.getString(0), e.getString(1)) } catch (x: Exception) { }
+            }
+        }
+        try { flushOutbox() } catch (x: Exception) { }
     }
 
     private fun queueDirectGroupKey(member: String, group: String, session: String, key: String) {
@@ -1548,12 +1684,15 @@ class Messenger(
     fun groupRequests(id: String): List<JSONObject> = api.get("/v1/groups/$id/requests").getJSONArray("requests").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     fun groupAnswer(id: String, user: String, ok: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/answer", JSONObject().put("user", user).put("ok", ok)).getJSONObject("info"), null)
     /** Заборона (6.5): hours = 0 — назавжди, інакше на стільки годин. */
+    /** 6.2: права адміністратора (власник) і обмеження учасника. false — заборонено. */
+    fun groupSetRights(id: String, user: String, rights: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/rights", JSONObject().put("user", user).put("rights", rights)).getJSONObject("info"), null)
+    fun groupSetMemberPerms(id: String, user: String, perms: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/mperms", JSONObject().put("user", user).put("perms", perms)).getJSONObject("info"), null)
     fun groupBan(id: String, user: String, on: Boolean, hours: Int = 0) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on).put("hours", hours)).getJSONObject("info"), null)
 
     /** 6.5: видалити в усіх усі повідомлення учасника в групі (лише адміністратор). */
     fun purgeMember(groupId: String, user: String) {
         val g = store.group(groupId) ?: throw IllegalStateException("no_group")
-        if (!g.isAdmin(userId) || g.isAdmin(user) && g.role(userId) != "owner") throw IllegalStateException("not_admin")
+        if (!g.adminMay(userId, "delete") || g.isAdmin(user) && g.role(userId) != "owner") throw IllegalStateException("not_admin")
         applyPurge(groupId, user)
         sendToChat(groupId, basePayload("purge", newMsgId(), System.currentTimeMillis()).put("user", user))
     }
@@ -1641,25 +1780,126 @@ class Messenger(
     private var socket: okhttp3.WebSocket? = null
     @Volatile private var wantSocket = false
 
-    fun connect(onWake: () -> Unit) {
+    private val reconnector = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lastivka-reconnect").apply { isDaemon = true } }
+    private var reconnectTask: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile private var backoffSec = 2L
+    @Volatile private var lastWake: (() -> Unit)? = null
+
+    /**
+     * Зв'язок у реальному часі. Після обриву сам підключається знову з паузами 2, 4, 8 … до 60 секунд
+     * (зб. 10, розділ 1). Після кожного підключення — onWake(), тобто забрати все, що прийшло, поки зв'язку не було.
+     */
+    @Synchronized fun connect(onWake: () -> Unit) {
         wantSocket = true
-        if (socket != null || !isRegistered) return
-        socket = api.openSocket({ e ->
+        lastWake = onWake
+        if (socket != null || !isRegistered || replaced) return
+        reconnectTask?.cancel(false); reconnectTask = null
+        lateinit var me: okhttp3.WebSocket
+        me = api.openSocket({ e ->
             when (e.optString("t")) {
                 "new" -> onWake()
                 "login_alert" -> emit(Event.LoginAlert(e.optString("name"), e.optString("device_id")))
+                "typing" -> try { onTyping(e) } catch (x: Exception) { }
             }
             if (!online) { online = true; emit(Event.Connection) }
         }, {
-            socket = null
+            synchronized(this) { if (socket === me) socket = null }
             if (online) { online = false; emit(Event.Connection) }
+            scheduleReconnect()
+        }, {
+            backoffSec = 2
+            if (!online) { online = true; emit(Event.Connection) }
+            try { onWake() } catch (e: Exception) { }
         })
-        online = true
-        emit(Event.Connection)
+        socket = me
     }
 
-    fun disconnect() {
+    @Synchronized private fun scheduleReconnect() {
+        if (!wantSocket || socket != null || reconnectTask != null) return
+        val wait = backoffSec
+        backoffSec = minOf(60L, backoffSec * 2)
+        reconnectTask = reconnector.schedule({
+            synchronized(this) { reconnectTask = null }
+            lastWake?.let { if (wantSocket) connect(it) }
+        }, wait, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    // ---------------------------------------------------------------- зб. 10, пункт 13В: «друкує»
+
+    private val typingSent = HashMap<String, Pair<String, Long>>()
+
+    /**
+     * Знак «друкує» (state t), «записує голосове» (v) або «перестав» (порожньо). Іде лише через відкрите з'єднання,
+     * зашифрований так само, як повідомлення, на сервері не зберігається, не частіше ніж раз на 4 секунди.
+     */
+    fun sendTyping(chatId: String, state: String) {
+        val ws = socket ?: return
+        if (!settingBool("show_typing", true) || chatId == ChatKind.SAVED_ID) return
+        val now = System.currentTimeMillis()
+        synchronized(typingSent) {
+            val last = typingSent[chatId]
+            if (state.isEmpty() && (last == null || last.first.isEmpty())) return
+            // «Перестав» одразу після знака: сервер пропускає не частіше ніж раз на секунду — трохи почекати.
+            if (state.isEmpty() && last != null && now - last.second < 1100) {
+                reconnector.schedule({ try { sendTyping(chatId, "") } catch (e: Exception) { } }, 1100 - (now - last.second), java.util.concurrent.TimeUnit.MILLISECONDS)
+                return
+            }
+            if (state.isNotEmpty() && last != null && last.first == state && now - last.second < 4000) return
+            typingSent[chatId] = state to now
+        }
+        val payload = JSONObject().put("k", "typing").put("s", state).put("ts", now).toString()
+        synchronized(lock) {
+            val g = store.group(chatId)
+            val msg = if (g != null) {
+                if (g.left || g.outPickle.isEmpty()) return
+                val (pickle, body, _) = crypto.groupEncrypt(g.outPickle, payload)
+                g.outPickle = pickle; store.saveGroup(g)
+                JSONObject().put("t", "typing").put("group", chatId).put("type", 10).put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
+            } else {
+                if (store.sessions(chatId).isEmpty()) return   // без готової сесії знак не шлемо (не будемо тягнути ключі заради нього)
+                val enc = encryptFor(chatId, payload)
+                JSONObject().put("t", "typing").put("to", chatId).put("type", enc.type).put("body", enc.body)
+            }
+            ws.send(msg.toString())
+        }
+    }
+
+    private fun onTyping(e: JSONObject) {
+        val from = e.optString("from"); val group = e.optString("group")
+        if (from.isEmpty() || from == userId) return
+        val p = synchronized(lock) {
+            if (group.isNotEmpty()) {
+                val outer = JSONObject(e.getString("body"))
+                val igs = store.inboundGroupSession(outer.getString("s")) ?: return
+                if (igs.first != from) return
+                JSONObject(crypto.groupDecrypt(igs.second, outer.getString("b")).plaintext)
+            } else {
+                if (store.contact(from)?.state != "friend") return
+                JSONObject(decryptOlm(from, e.optInt("type"), e.getString("body")))
+            }
+        }
+        if (p.optString("k") != "typing") return
+        if (Math.abs(System.currentTimeMillis() - p.optLong("ts")) > 60_000) return   // застарілий
+        emit(Event.Typing(if (group.isNotEmpty()) group else from, from, p.optString("s")))
+    }
+
+    /** Лише для перевірок: обрив зв'язку, наче зник інтернет. */
+    fun dropSocketForTest() { socket?.cancel() }
+
+    /** З'явився інтернет або змінилася мережа: підключитися одразу, не чекаючи паузи. */
+    @Synchronized fun reconnectNow() {
+        if (!wantSocket) return
+        val old = socket
+        // Після зміни мережі старе з'єднання часто «висить»: закриваємо і відкриваємо нове.
+        if (old != null) { socket = null; try { old.cancel() } catch (e: Exception) { } }
+        reconnectTask?.cancel(false); reconnectTask = null
+        backoffSec = 2
+        lastWake?.let { connect(it) }
+    }
+
+    @Synchronized fun disconnect() {
         wantSocket = false
+        reconnectTask?.cancel(false); reconnectTask = null
         socket?.close(1000, "bye")
         socket = null
         online = false

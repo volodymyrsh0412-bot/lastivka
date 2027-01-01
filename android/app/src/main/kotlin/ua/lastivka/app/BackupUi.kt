@@ -122,7 +122,7 @@ class BackupActivity : BaseActivity() {
         val pd = ProgressDialog.show(this, null, getString(R.string.backup_running), true)
         task({
             val tmp = File(cacheDir, "kopiia.zip")
-            Backup.export(m, app.vault.get("pickle_key")!!, pw, tmp, BackupScheduler.options(m))
+            Backup.export(m, app.pickleKey()!!, pw, tmp, BackupScheduler.options(m))
             contentResolver.openOutputStream(uri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
             tmp.delete()
         }, { pd.dismiss(); toast(getString(R.string.backup_file_saved)) }, { pd.dismiss(); showError(it) })
@@ -173,7 +173,7 @@ object BackupScheduler {
             m.store.put("drive_media", map.toString())
         }
         val ids = HashMap<String, String>(); for (k in map.keys()) ids[k] = map.getString(k)
-        val main = Backup.exportMain(m, ctx.app.vault.get("pickle_key")!!, password, options(m), ids)
+        val main = Backup.exportMain(m, ctx.app.pickleKey()!!, password, options(m), ids)
         val tmp = File(ctx.cacheDir, "lastivka-main.bin").also { it.writeBytes(main) }
         val newId = d.upload(tmp, "lastivka-main.bin", appData = true)
         existing["lastivka-main.bin"]?.let { if (it.optString("id") != newId) d.delete(it.optString("id")) }

@@ -84,6 +84,10 @@ object Calls {
     /** Чому дзвінок закінчився (текст для людини), порожньо — звичайне завершення. */
     var endText = ""; private set
     var turn = false; private set
+    /** Зб. 10, 14А: 0 — з'єдную, 1 — у співрозмовника справді дзвонить, 2 — знака «дзвоню» немає. */
+    var ringStage = 0; private set
+    /** Людина сама вибрала, куди йде звук: тоді програма більше нічого не перемикає. */
+    var manualRoute = false; private set
 
     val active get() = state != State.IDLE && state != State.ENDED
 
@@ -110,26 +114,40 @@ object Calls {
 
     fun eglContext(): EglBase.Context? = egl?.eglBaseContext
 
+    /** Зб. 10: акаунт, з якого йде або на який прийшов дзвінок. */
+    @Volatile private var cm: ua.lastivka.core.Messenger? = null
+    private val msgr: ua.lastivka.core.Messenger get() = cm ?: app.messenger
+
     fun init(a: LastivkaApp, m: ua.lastivka.core.Messenger) {
         app = a
         m.addListener { e ->
             when (e) {
-                is Event.CallOffer -> main.post { onOffer(e) }
-                is Event.CallAnswer -> main.post { onAnswer(e) }
-                is Event.CallEnded -> main.post { onRemoteEnd(e) }
+                is Event.CallOffer -> main.post { onOffer(e, m) }
+                is Event.CallAnswer -> main.post { if (cm === m) onAnswer(e) }
+                is Event.CallEnded -> main.post { if (cm === m) onRemoteEnd(e) }
+                is Event.CallRinging -> main.post { if (cm === m) onPeerRinging(e) }
                 else -> {}
             }
         }
     }
 
+    /** Зб. 10, 14Б: модуль звуку WebRTC (AudioTrack і AudioRecord усередині). Після кожного дзвінка звільняється, на новий — новий. */
+    private var adm: JavaAudioDeviceModule? = null
+    /** Створення і звільнення WebRTC не йдуть одночасно (скасований дзвінок ще готується у фоні). */
+    private val rtcLock = Any()
+    private var rtcInit = false
+
     private fun ensureFactory(ctx: Context): PeerConnectionFactory {
         factory?.let { return it }
-        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
+        if (!rtcInit) { PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()); rtcInit = true }
+        // Старий EglBase звільняємо лише тут, перед новим дзвінком: екран минулого дзвінка вже закрито.
+        try { egl?.release() } catch (ex: Exception) { }
         val e = EglBase.create()
         egl = e
-        val adm = JavaAudioDeviceModule.builder(ctx.applicationContext)
+        val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
             .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
-        return PeerConnectionFactory.builder().setAudioDeviceModule(adm)
+        adm = a
+        return PeerConnectionFactory.builder().setAudioDeviceModule(a)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(e.eglBaseContext))
             .createPeerConnectionFactory().also { factory = it }
@@ -143,21 +161,36 @@ object Calls {
 
     // ------------------------------------------------------------ вихідний
 
+    /** Номер спроби: якщо людина завершила дзвінок, поки він готувався, стара спроба далі не йде (зб. 10). */
+    @Volatile private var attempt = 0
+
     fun start(ctx: Context, to: String, withVideo: Boolean) {
         if (active) return
-        reset(); peer = to; video = withVideo; outgoing = true; state = State.PREPARING; cameraOn = withVideo
+        reset(); peer = to; video = withVideo; outgoing = true; state = State.PREPARING; cameraOn = withVideo; cm = app.messenger
+        val my = ++attempt
+        fun still() = attempt == my && state == State.PREPARING
         changed(); started(ctx)
         app.bg {
             try {
-                createPc(ctx)
+                if (!still()) return@bg
+                createPc(ctx, my)
+                if (!still()) return@bg
                 pc!!.createOffer(sdpCreate { offer ->
+                    if (!still()) return@sdpCreate
                     pc?.setLocalDescription(sdpSet { gatherThen { local ->
                         app.bg {
                             try {
-                                callId = app.messenger.startCall(peer, local, video)
+                                // Перевірка перед startCall: завершили під час підготовки — нікому не дзвонимо.
+                                if (!still()) return@bg
+                                val id = msgr.startCall(peer, local, video)
+                                // І після: якщо завершили, поки запит ішов, — одразу кладемо слухавку в того, кому дзвонили.
+                                if (!still()) { msgr.endCall(to, id, "cancelled"); return@bg }
+                                callId = id
                                 state = State.RINGING_OUT; changed()
                                 // Ніхто не відповів за 45 секунд — кладемо слухавку.
                                 main.postDelayed(timeoutOut, 45_000)
+                                // Знака «дзвоню» немає 8 секунд — кажемо чесно, що телефон співрозмовника поки не відповідає.
+                                main.postDelayed(noRingSign, 8_000)
                             } catch (ex: Exception) { fail(app.getString(R.string.call_failed_send)) }
                         }
                     } }, offer)
@@ -166,12 +199,22 @@ object Calls {
         }
     }
 
+    private val noRingSign = Runnable { if (state == State.RINGING_OUT && ringStage == 0) { ringStage = 2; changed() } }
+
+    private fun onPeerRinging(e: Event.CallRinging) {
+        if (e.callId != callId || state != State.RINGING_OUT || ringStage == 1) return
+        main.removeCallbacks(noRingSign)
+        ringStage = 1; changed()
+        Tones.ringback()
+    }
+
     private val timeoutOut = Runnable { if (state == State.RINGING_OUT) finish("timeout", app.getString(R.string.call_no_answer)) }
     private val timeoutIn = Runnable { if (state == State.RINGING_IN) { CallNotifier.missed(app, name()); finish("timeout", "") } }
 
     private fun onAnswer(e: Event.CallAnswer) {
         if (e.callId != callId || state != State.RINGING_OUT) return
-        main.removeCallbacks(timeoutOut)
+        main.removeCallbacks(timeoutOut); main.removeCallbacks(noRingSign)
+        Tones.stop()
         state = State.CONNECTING; changed()
         pc?.setRemoteDescription(sdpSet {}, SessionDescription(SessionDescription.Type.ANSWER, e.sdp))
         main.postDelayed(connectTimeout, 25_000)
@@ -179,30 +222,37 @@ object Calls {
 
     // ------------------------------------------------------------ вхідний
 
-    private fun onOffer(e: Event.CallOffer) {
-        val m = app.messenger
+    private fun onOffer(e: Event.CallOffer, m: ua.lastivka.core.Messenger) {
         if (active || phoneBusy(app)) { app.bg { m.endCall(e.peer, e.callId, "busy") }; return }
+        cm = m
+        attempt++
         reset(); peer = e.peer; callId = e.callId; video = e.video; outgoing = false; remoteSdp = e.sdp; cameraOn = e.video
         state = State.RINGING_IN; changed()
+        // Зб. 10: телефон спить з вимкненим екраном — тримаємо процесор, поки дзвонить, щоб мелодія і таймер спрацювали.
+        try { app.getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lastivka:ring")?.acquire(55_000) } catch (e: Exception) { }
         main.postDelayed(timeoutIn, 50_000)
         val quiet = Notifier(app).quietNow(m)
         CallNotifier.incoming(app, quiet)
         // Програма відкрита — одразу екран дзвінка (сповіщення на весь екран Android показує лише при вимкненому екрані).
         if (app.inForeground) try { app.startActivity(Intent(app, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
         if (!quiet) startRinging()
+        // Зб. 10, 14А: знак «дзвоню» тому, хто дзвонить (навіть у «Не турбувати»: дзвінок показано, хоч і без звуку).
+        app.bg { try { m.callRinging(e.peer, e.callId) } catch (ex: Exception) { } }
     }
 
     fun accept(ctx: Context) {
         if (state != State.RINGING_IN) return
         stopRinging(); main.removeCallbacks(timeoutIn); CallNotifier.cancel(app)
         state = State.CONNECTING; changed(); started(ctx)
+        val my = attempt
         app.bg {
             try {
-                createPc(ctx)
+                if (attempt != my) return@bg
+                createPc(ctx, my)
                 pc!!.setRemoteDescription(sdpSet {
                     pc?.createAnswer(sdpCreate { answer ->
                         pc?.setLocalDescription(sdpSet { gatherThen { local ->
-                            app.bg { try { app.messenger.answerCall(peer, callId, local) } catch (ex: Exception) { fail(app.getString(R.string.call_failed_send)) } }
+                            app.bg { try { msgr.answerCall(peer, callId, local) } catch (ex: Exception) { fail(app.getString(R.string.call_failed_send)) } }
                         } }, answer)
                     }, MediaConstraints())
                 }, SessionDescription(SessionDescription.Type.OFFER, remoteSdp))
@@ -217,11 +267,12 @@ object Calls {
     fun replyWithMessage(text: String) {
         val to = peer
         reject()
-        app.bg { app.messenger.sendText(to, text) }
+        app.bg { msgr.sendText(to, text) }
     }
 
     private fun onRemoteEnd(e: Event.CallEnded) {
         if (e.callId != callId || !active) return
+        if (outgoing && state == State.RINGING_OUT && (e.reason == "busy" || e.reason == "rejected")) endTone = "busy"
         val text = when (e.reason) {
             "rejected" -> app.getString(R.string.call_rejected_by, name())
             "busy" -> app.getString(R.string.call_busy, name())
@@ -248,7 +299,9 @@ object Calls {
 
     fun flipCamera() { capturer?.switchCamera(null); frontCamera = !frontCamera; changed() }
 
-    fun name(): String = try { app.messenger.chatTitle(peer) } catch (e: Exception) { "" }
+    fun name(): String = try { msgr.chatTitle(peer) } catch (e: Exception) { "" }
+    /** Зб. 10: на який акаунт дзвінок (порожньо, якщо акаунт один). */
+    fun accountName(): String = try { if (!app.multi) "" else app.slots.firstOrNull { app.slotReady(it) && app.messengerFor(it) === msgr }?.let { app.accountName(it) } ?: "" } catch (e: Exception) { "" }
 
     // ------------------------------------------------------------ звук: динамік, навушники, Bluetooth
 
@@ -274,7 +327,8 @@ object Calls {
 
     var routeLabel = ""; private set
 
-    fun setRoute(ctx: Context, r: Route) {
+    private fun applyRoute(ctx: Context, r: Route) {
+        if (!active) return
         val am = ctx.getSystemService(AudioManager::class.java)!!
         routeLabel = r.label
         if (Build.VERSION.SDK_INT >= 31) {
@@ -312,6 +366,9 @@ object Calls {
         setRoute(ctx, if (speakerOn) r.first { it.id == -1 } else r.first { it.id == -2 })
     }
 
+    /** Вибір людини (кнопки «Динамік», «Звук через…», Ніка): після нього програма сама не перемикає. */
+    fun setRoute(ctx: Context, r: Route) { manualRoute = true; applyRoute(ctx, r) }
+
     /** Біля вуха екран гасне (лише коли звук іде в слухавку телефона, без відео). */
     private fun updateProximity(ctx: Context) {
         val want = active && !video && !speakerOn && routeLabel.let { it.isEmpty() || it == ctx.getString(R.string.call_route_phone) }
@@ -324,8 +381,9 @@ object Calls {
     // ------------------------------------------------------------ WebRTC
 
     private fun iceServers(): List<PeerConnection.IceServer> {
-        val j = app.messenger.iceServers()
+        val j = msgr.iceServers()
         turn = j.optBoolean("turn")
+        try { msgr.setSetting("turn_ok", turn) } catch (e: Exception) { }
         val list = ArrayList<PeerConnection.IceServer>()
         val arr = j.optJSONArray("ice_servers") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -341,20 +399,143 @@ object Calls {
         return list
     }
 
-    private fun createPc(ctx: Context) {
+    private fun createPc(ctx: Context, my: Int) {
+        val servers = iceServers()   // мережа — поза замком, щоб завершення дзвінка не чекало на неї
+        synchronized(rtcLock) {
+            if (attempt != my || !active) throw IllegalStateException("cancelled")
+            createPcLocked(ctx, my, servers)
+        }
+    }
+
+    private fun createPcLocked(ctx: Context, my: Int, servers: List<PeerConnection.IceServer>) {
         val f = ensureFactory(ctx)
-        val cfg = PeerConnection.RTCConfiguration(iceServers()).apply {
+        val cfg = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            // Зб. 10, пункт 7: «Приховувати мою інтернет-адресу» — лише через посередника, прямого з'єднання немає.
+            if (turn && msgr.settingBool("call_hide_ip", false)) iceTransportsType = PeerConnection.IceTransportsType.RELAY
         }
         pc = f.createPeerConnection(cfg, observer) ?: throw IllegalStateException("peer connection")
         audioSource = f.createAudioSource(MediaConstraints())
         audioTrack = f.createAudioTrack("a0", audioSource).also { pc!!.addTrack(it, listOf("s0")) }
         if (video) startCamera(ctx, f)
+        // Зб. 10, 14Б: режим звуку і вихід — лише в головному потоці і лише якщо це той самий дзвінок і він ще триває.
+        // Інакше (дзвінок уже завершили) режим застрягав би в «розмові» і звук лишався тихим.
+        main.post { if (attempt == my && active) setupAudio(ctx) }
+    }
+
+    // ------------------------------------------------------------ звук дзвінка: режим, фокус, динамік для диктора
+
+    private var focus: android.media.AudioFocusRequest? = null
+    private var prox: android.hardware.SensorEventListener? = null
+    private var near = false
+
+    private fun headsetRoute(ctx: Context): Route? = routes(ctx).firstOrNull { it.id >= 0 }
+
+    private fun setupAudio(ctx: Context) {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        app.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", true).apply()
+        try {
+            focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setOnAudioFocusChangeListener { }.build().also { am.requestAudioFocus(it) }
+        } catch (e: Exception) { }
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        manualRoute = false
+        val r = routes(ctx)
+        val head = headsetRoute(ctx)
+        // Зб. 10, 14В: навушники — туди; відео, «Починати дзвінок через динамік» або працює диктор — динамік; інакше слухавка.
+        val toSpeaker = head == null && (video || msgr.settingBool("call_start_speaker", false) || readerOn(ctx))
+        applyRoute(ctx, head ?: r.first { it.id == if (toSpeaker) -2 else -1 })
+        if (head == null && !video && toSpeaker) watchEar(ctx)
+    }
+
+    private fun readerOn(ctx: Context) = ctx.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+
+    /** Піднесли до вуха — слухавка, забрали від вуха — динамік. Лише поки людина сама нічого не вибирала. */
+    private fun watchEar(ctx: Context) {
+        val sm = ctx.getSystemService(android.hardware.SensorManager::class.java) ?: return
+        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) ?: return
+        val far = Runnable { if (active && !manualRoute && !near && headsetRoute(ctx) == null) applyRoute(ctx, routes(ctx).first { it.id == -2 }) }
+        prox = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                val n = e.values[0] < minOf(5f, sensor.maximumRange)
+                if (n == near) return
+                near = n
+                if (!active || manualRoute || headsetRoute(ctx) != null) return
+                main.removeCallbacks(far)
+                if (n) applyRoute(ctx, routes(ctx).first { it.id == -1 }) else main.postDelayed(far, 700)
+            }
+            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+        }.also { sm.registerListener(it, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL, main) }
+    }
+
+    /** Закрити з'єднання, модуль звуку WebRTC (його AudioTrack і AudioRecord) і фабрику. Наступний дзвінок створить нові. */
+    fun releaseRtc() = synchronized(rtcLock) {
+        try { pc?.close(); pc?.dispose() } catch (e: Exception) { }
+        try { audioSource?.dispose() } catch (e: Exception) { }
+        capturer = null; videoSource = null; textureHelper = null; pc = null; audioSource = null; audioTrack = null; videoTrack = null; remoteVideo = null
+        try { factory?.dispose() } catch (e: Exception) { }
+        factory = null
+        try { adm?.release() } catch (e: Exception) { }
+        adm = null
+    }
+
+    /** Звичайний режим і звичайний вихід звуку. Кличеться після кожного кінця дзвінка і після запуску, якщо програма впала під час дзвінка. */
+    fun restoreAudio(ctx: Context) {
+        prox?.let { ctx.getSystemService(android.hardware.SensorManager::class.java)?.unregisterListener(it) }; prox = null; near = false
         val am = ctx.getSystemService(AudioManager::class.java)
-        am?.mode = AudioManager.MODE_IN_COMMUNICATION
-        // Відеодзвінок — одразу на динамік; голосовий — у слухавку (біля вуха гасне екран).
-        main.post { setRoute(ctx, routes(ctx).first { it.id == if (video) -2 else -1 }) }
+        Tones.release()
+        resetAudio(am)
+        try { focus?.let { am?.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
+        focus = null
+        // Деякі телефони (за словами власника — Samsung A25) лишають режим «розмова». Через секунду перевіряємо ще раз.
+        main.postDelayed({
+            if (!active && am != null && am.mode != AudioManager.MODE_NORMAL && am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE) {
+                android.util.Log.i("LastivkaAudio", "again mode=${am.mode}")
+                resetAudio(am)
+                val pr = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
+                pr.edit().putInt("audio_again", pr.getInt("audio_again", 0) + 1).apply()
+                android.util.Log.i("LastivkaAudio", "after-again ${audioState(am)}")
+            }
+        }, 1000)
+        ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putBoolean("audio_busy", false).apply()
+        // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
+        try { android.util.Log.i("LastivkaAudio", audioState(am)) } catch (e: Exception) { }
+    }
+
+    /** Усе, що дзвінок міг змінити в звуці телефона: вихід, динамік, Bluetooth, режим. Не чіпає справжню телефонну розмову. */
+    private fun resetAudio(am: AudioManager?) {
+        am ?: return
+        try { if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() } catch (e: Exception) { }
+        @Suppress("DEPRECATION") try { am.stopBluetoothSco(); am.isBluetoothScoOn = false } catch (e: Exception) { }
+        @Suppress("DEPRECATION") try { am.isSpeakerphoneOn = false } catch (e: Exception) { }
+        try { if (am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE) am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
+    }
+
+    fun audioState(am: AudioManager?): String {
+        am ?: return "немає AudioManager"
+        @Suppress("DEPRECATION")
+        val sp = if (Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else am.isSpeakerphoneOn
+        @Suppress("DEPRECATION")
+        val sco = am.isBluetoothScoOn
+        val dev = if (Build.VERSION.SDK_INT >= 31) am.communicationDevice?.type?.toString() ?: "-" else "-"
+        return "mode=${am.mode} speaker=$sp sco=$sco device=$dev adm=${adm != null} factory=${factory != null}"
+    }
+
+    /** «Повернути звук телефона» (Налаштування → Допомога): те саме, що після дзвінка, вручну. Повертає стан після. */
+    fun restoreByHand(ctx: Context): String {
+        if (active) return ""
+        releaseRtc()
+        Tones.stop()
+        restoreAudio(ctx)
+        return audioState(ctx.getSystemService(AudioManager::class.java))
+    }
+
+    /** Програма впала під час дзвінка: після запуску повертаємо звичайний звук. */
+    fun recoverAfterCrash(ctx: Context) {
+        if (active) return
+        if (ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).getBoolean("audio_busy", false)) restoreAudio(ctx)
     }
 
     private fun startCamera(ctx: Context, f: PeerConnectionFactory) {
@@ -418,7 +599,11 @@ object Calls {
                 when (s) {
                     PeerConnection.PeerConnectionState.CONNECTED -> if (state == State.CONNECTING || state == State.CONNECTED) {
                         main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
-                        if (state != State.CONNECTED) { state = State.CONNECTED; connectedAt = SystemClock.elapsedRealtime(); app.bg { app.messenger.callConnected(callId) } }
+                        if (state != State.CONNECTED) {
+                            state = State.CONNECTED; connectedAt = SystemClock.elapsedRealtime(); app.bg { msgr.callConnected(callId) }
+                            // Зб. 10, 14А: відповіли — короткий сигнал і вібрація.
+                            if (outgoing) { Tones.answered(); try { app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(70, 120)) } catch (e: Exception) { } }
+                        }
                         changed()
                     }
                     PeerConnection.PeerConnectionState.DISCONNECTED -> main.postDelayed(disconnectTimeout, 10_000)
@@ -454,13 +639,24 @@ object Calls {
     }
 
     private fun finish(reason: String, text: String) {
+        attempt++
         val p = peer; val id = callId
-        if (id.isNotEmpty()) app.bg { app.messenger.endCall(p, id, reason) }
+        if (id.isNotEmpty()) app.bg { msgr.endCall(p, id, reason) }
         cleanup(text)
     }
 
+    /** Який сигнал грати при кінці: busy — короткі гудки; end — окремий сигнал завершення. */
+    private var endTone = ""
+
     private fun cleanup(text: String) {
         val wasActive = active
+        attempt++
+        // Сигнал у той самий вихід, куди йшла розмова: режим повертаємо після сигналу.
+        val hadAudio = state != State.RINGING_IN && state != State.IDLE && state != State.ENDED
+        val tone = if (!hadAudio) "" else endTone.ifEmpty { "end" }
+        endTone = ""
+        Tones.stop()
+        main.removeCallbacks(noRingSign)
         endText = text
         state = State.ENDED
         main.removeCallbacks(timeoutOut); main.removeCallbacks(timeoutIn); main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
@@ -470,14 +666,14 @@ object Calls {
         try { capturer?.dispose() } catch (e: Exception) { }
         try { videoSource?.dispose() } catch (e: Exception) { }
         try { textureHelper?.dispose() } catch (e: Exception) { }
-        try { pc?.close(); pc?.dispose() } catch (e: Exception) { }
-        try { audioSource?.dispose() } catch (e: Exception) { }
-        capturer = null; videoSource = null; textureHelper = null; pc = null; audioSource = null; audioTrack = null; videoTrack = null; remoteVideo = null
-        val am = app.getSystemService(AudioManager::class.java)
-        try {
-            if (Build.VERSION.SDK_INT >= 31) am?.clearCommunicationDevice() else @Suppress("DEPRECATION") { am?.stopBluetoothSco(); am?.isSpeakerphoneOn = false }
-            am?.mode = AudioManager.MODE_NORMAL
-        } catch (e: Exception) { }
+        releaseRtc()
+        val wait = when (tone) { "busy" -> Tones.busy(); "end" -> Tones.ended(); else -> 0 }
+        if (wait == 0) restoreAudio(app)
+        else {
+            val my = attempt
+            // Після сигналу — звичайний режим, якщо за цей час не почався новий дзвінок (тоді режимом керує він).
+            main.postDelayed({ if (attempt == my || !active) restoreAudio(app) }, wait + 150L)
+        }
         updateProximity(app)
         CallService.stop(app)
         if (wasActive) try { Nika.event(app, "call", false) } catch (e: Exception) { }
@@ -486,6 +682,7 @@ object Calls {
 
     private fun reset() {
         muted = false; cameraOn = true; frontCamera = true; connectedAt = 0; endText = ""; routeLabel = ""; callId = ""; remoteSdp = ""
+        ringStage = 0; manualRoute = false; endTone = ""
     }
 
     /** Лише для знімків екрана в тестах: стан без справжнього з'єднання. */
@@ -509,7 +706,11 @@ object Calls {
         val reader = app.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
         main.postDelayed({
             if (state != State.RINGING_IN) return@postDelayed
-            ring = RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+            // Зб. 10: мелодія з «Мелодії» → «Дзвінки»; «Без звуку» — лише вібрація.
+            val chosen = try { ChannelBook(app).typeSound("call") } catch (e: Exception) { "" }
+            if (chosen == "none") return@postDelayed
+            val uri = if (chosen.isEmpty()) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) else android.net.Uri.parse(chosen)
+            ring = (RingtoneManager.getRingtone(app, uri) ?: RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)))?.apply {
                 audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
                 if (Build.VERSION.SDK_INT >= 28) isLooping = true
                 if (Build.VERSION.SDK_INT >= 28 && reader) volume = 0.6f
@@ -525,13 +726,37 @@ object Calls {
     }
 }
 
+/**
+ * Зб. 10, 14А: гудки, як у телефоні (ToneGenerator). Потік «розмова», тож звук іде туди ж, куди й голос
+ * (слухавка, динамік, навушники), а гучність міняють звичайні кнопки гучності на екрані дзвінка.
+ */
+object Tones {
+    private var gen: android.media.ToneGenerator? = null
+    private fun g(): android.media.ToneGenerator? = gen ?: try { android.media.ToneGenerator(AudioManager.STREAM_VOICE_CALL, 85).also { gen = it } } catch (e: Exception) { null }
+    /** Довгі гудки, поки в співрозмовника дзвонить. */
+    fun ringback() { try { g()?.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE) } catch (e: Exception) { } }
+    /** Зайнято: короткі гудки 3 секунди. Повертає, скільки мілісекунд грає. */
+    fun busy(): Int { return try { g()?.startTone(android.media.ToneGenerator.TONE_SUP_BUSY, 3000); 3000 } catch (e: Exception) { 0 } }
+    fun answered() { try { g()?.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 250) } catch (e: Exception) { } }
+    /** Завершено: окремий сигнал (три низхідні ноти). */
+    fun ended(): Int { return try { g()?.startTone(android.media.ToneGenerator.TONE_CDMA_CALLDROP_LITE, 700); 700 } catch (e: Exception) { 0 } }
+    fun stop() { try { gen?.stopTone() } catch (e: Exception) { } }
+    /** Після дзвінка генератор гудків звільняється, щоб не тримати потік розмови. */
+    fun release() { try { gen?.stopTone(); gen?.release() } catch (e: Exception) { }; gen = null }
+}
+
 /** Сповіщення про вхідний дзвінок: на весь екран (і на екрані блокування), з кнопками «Прийняти» і «Відхилити». */
 object CallNotifier {
     const val CH_CALLS = "calls2"
     private const val ID = 77
 
+    const val CH_ONGOING = "call_ongoing"
     fun channel(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)!!
+        // Зб. 10, 14Б: помітне сповіщення «Триває дзвінок» (без звуку, але не згорнуте, як службові).
+        nm.createNotificationChannel(NotificationChannel(CH_ONGOING, ctx.getString(R.string.ch_call_ongoing), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null); enableVibration(false); lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        })
         nm.createNotificationChannel(NotificationChannel(CH_CALLS, ctx.getString(R.string.ch_calls), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null) // мелодію грає сама програма, щоб диктор встиг прочитати ім'я
             enableVibration(false)
@@ -547,6 +772,7 @@ object CallNotifier {
         val accept = PendingIntent.getActivity(ctx, 2, Intent(open).putExtra("accept", true), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val reject = PendingIntent.getBroadcast(ctx, 3, Intent(ctx, CallReceiver::class.java).setAction("reject"), PendingIntent.FLAG_IMMUTABLE)
         val title = ctx.getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, name)
+            .let { t -> Calls.accountName().let { acc -> if (acc.isEmpty()) t else ctx.getString(R.string.notif_for_account, acc) + ", " + t } }
         val b = Notification.Builder(ctx, CH_CALLS).setSmallIcon(R.drawable.ic_call)
             .setContentTitle(title).setContentText(ctx.getString(if (quiet) R.string.call_quiet_hours else R.string.call_tap_to_answer))
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setAutoCancel(false).setContentIntent(full)
@@ -576,9 +802,12 @@ class CallService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CallNotifier.channel(this)
-        val n = Notification.Builder(this, Notifier.CH_SERVICE).setSmallIcon(R.drawable.ic_call)
+        val back = PendingIntent.getActivity(this, 5, Intent(this, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, CallNotifier.CH_ONGOING).setSmallIcon(R.drawable.ic_call)
             .setContentTitle(getString(R.string.call_ongoing, Calls.name()))
-            .setContentIntent(PendingIntent.getActivity(this, 5, Intent(this, CallActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setCategory(Notification.CATEGORY_CALL).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(back)
+            .addAction(Notification.Action.Builder(null, getString(R.string.call_return), back).build())
             .addAction(Notification.Action.Builder(null, getString(R.string.call_end), PendingIntent.getBroadcast(this, 6, Intent(this, CallReceiver::class.java).setAction("end"), PendingIntent.FLAG_IMMUTABLE)).build())
             .setOngoing(true).build()
         try {
@@ -587,12 +816,20 @@ class CallService : Service() {
                 startForeground(8, n, 0x80 /* microphone */ or (if (camera) 0x40 /* camera */ else 0))
             } else startForeground(8, n)
         } catch (e: Exception) { /* телефон не дозволив — розмова йде, поки відкритий екран дзвінка */ }
+        // Дзвінок завершили ще до запуску служби: тепер, після startForeground(), можна зупинитися (зб. 10, 12А).
+        if (Fg.takeStop(CallService::class.java) || !Calls.active) { stopForeground(true); stopSelf() }
         return START_NOT_STICKY
+    }
+    override fun onDestroy() {
+        Fg.destroyed(CallService::class.java)
+        // Телефон зупинив службу під час дзвінка — завершуємо його чесно і повертаємо звичайний звук.
+        if (Calls.active) try { Calls.hangUp() } catch (e: Exception) { }
+        super.onDestroy()
     }
 
     companion object {
-        fun start(ctx: Context) { try { ctx.startForegroundService(Intent(ctx, CallService::class.java)) } catch (e: Exception) { } }
-        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, CallService::class.java)) }
+        fun start(ctx: Context) { Fg.start(ctx, CallService::class.java, Intent(ctx, CallService::class.java)) }
+        fun stop(ctx: Context) { Fg.stop(ctx, CallService::class.java) }
     }
 }
 
@@ -602,6 +839,8 @@ class CallService : Service() {
  * «Звук через…», «Завершити», для відео ще «Камера» і «Повернути камеру».
  */
 class CallActivity : BaseActivity() {
+    /** Зб. 10: коли Ластівка замкнена, відповісти й завершити можна без пароля; чати звідси не відкриваються. */
+    override val lockable = false
     private lateinit var status: TextView
     private lateinit var nameView: TextView
     private lateinit var grid: GridLayout
@@ -617,6 +856,8 @@ class CallActivity : BaseActivity() {
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Зб. 10, 14А: кнопки гучності міняють гучність розмови і гудків.
+        volumeControlStream = AudioManager.STREAM_VOICE_CALL
         val to = intent.getStringExtra("peer")
         if (to != null && !Calls.active) {
             val v = intent.getBooleanExtra("video", false)
@@ -694,19 +935,36 @@ class CallActivity : BaseActivity() {
         render()
     }
 
-    private fun cell(icon: Int, label: String, on: Boolean? = null, danger: Boolean = false, action: () -> Unit): View {
+    private class Cell(val box: LinearLayout, val label: TextView)
+    private val cells = HashMap<String, Cell>()
+    private var layoutKey = ""
+
+    private fun cell(key: String, icon: Int, danger: Boolean = false, action: () -> Unit): View {
         val white = 0xFFFFFFFF.toInt()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; minimumWidth = ui.dp(96); minimumHeight = ui.dp(96)
             isClickable = true; isFocusable = true
-            background = ui.ripple(ui.rounded(if (danger) 0xFFC62828.toInt() else if (on == true) 0xFF3D6FB6.toInt() else 0x33FFFFFF, 18), white)
-            contentDescription = label + when (on) { true -> ", " + getString(R.string.state_on); false -> ", " + getString(R.string.state_off); null -> "" }
             setOnClickListener { action() }
         }
         box.addView(android.widget.ImageView(this).apply { setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(white); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)))
-        box.addView(TextView(this).apply { text = label; setTextColor(white); textSize = 14f; gravity = Gravity.CENTER; maxLines = 2; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        val label = TextView(this).apply { setTextColor(white); textSize = 14f; gravity = Gravity.CENTER; maxLines = 2; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        box.addView(label)
         box.layoutParams = GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply { width = 0; setMargins(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6)) }
+        box.tag = danger
+        cells[key] = Cell(box, label)
         return box
+    }
+
+    /** Міняє лише напис, опис і колір кнопки — сама кнопка лишається, тож фокус диктора не губиться (зб. 10). */
+    private fun setCell(key: String, text: String, on: Boolean? = null) {
+        val c = cells[key] ?: return
+        val white = 0xFFFFFFFF.toInt()
+        val danger = c.box.tag == true
+        val desc = text + when (on) { true -> ", " + getString(R.string.state_on); false -> ", " + getString(R.string.state_off); null -> "" }
+        if (c.label.text.toString() != text) c.label.text = text
+        if (c.box.contentDescription?.toString() != desc) c.box.contentDescription = desc
+        val color = if (danger) 0xFFC62828.toInt() else if (on == true) 0xFF3D6FB6.toInt() else 0x33FFFFFF
+        if (c.box.getTag(R.id.call_cell_color) != color) { c.box.background = ui.ripple(ui.rounded(color, 18), white); c.box.setTag(R.id.call_cell_color, color) }
     }
 
     private fun render() {
@@ -715,7 +973,8 @@ class CallActivity : BaseActivity() {
         updateStatus()
         if (s == Calls.State.CONNECTED || s == Calls.State.CONNECTING) remote?.let { Calls.attachRemote(it) }
         if (s == Calls.State.ENDED || s == Calls.State.IDLE) {
-            grid.removeAllViews(); endBox.removeAllViews()
+            if (shownState == s) return
+            grid.removeAllViews(); endBox.removeAllViews(); cells.clear(); layoutKey = ""
             val text = Calls.endText.ifEmpty { getString(R.string.call_ended) }
             status.text = text; say(text)
             Calls.clearEnded()
@@ -723,23 +982,35 @@ class CallActivity : BaseActivity() {
             shownState = s
             return
         }
-        // Склад кнопок міняється лише при переході «дзвонить → розмова»; стан (увімкнено/вимкнено) — на місці.
-        // Кнопки перемальовуються на тих самих місцях і в тому самому порядку.
-        grid.removeAllViews(); endBox.removeAllViews()
+        // Склад кнопок будується лише тоді, коли міняється вид: «дзвонить» або «розмова» (з відео чи без).
+        // Далі міняється тільки стан кнопок на тих самих місцях.
+        val key = if (s == Calls.State.RINGING_IN) "in" else if (Calls.video) "talk-video" else "talk"
+        if (key != layoutKey) {
+            grid.removeAllViews(); endBox.removeAllViews(); cells.clear(); layoutKey = key
+            if (s == Calls.State.RINGING_IN) {
+                grid.addView(cell("reject", R.drawable.ic_call_end, danger = true) { Calls.reject() })
+                grid.addView(cell("reply", R.drawable.ic_chat) { replyDialog() })
+                grid.addView(cell("accept", R.drawable.ic_call) { acceptWithPermission() })
+            } else {
+                grid.addView(cell("speaker", R.drawable.ic_volume_up) { Calls.toggleSpeaker(this) })
+                grid.addView(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
+                grid.addView(cell("route", R.drawable.ic_headset) { chooseRoute() })
+                if (Calls.video) {
+                    grid.addView(cell("camera", R.drawable.ic_videocam) { Calls.toggleCamera() })
+                    grid.addView(cell("flip", R.drawable.ic_flip_camera) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
+                }
+                endBox.addView(cell("end", R.drawable.ic_call_end, danger = true) { Calls.hangUp() }.apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(96)).apply { setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0) } })
+            }
+        }
         if (s == Calls.State.RINGING_IN) {
-            grid.addView(cell(R.drawable.ic_call_end, getString(R.string.call_reject), danger = true) { Calls.reject() })
-            grid.addView(cell(R.drawable.ic_chat, getString(R.string.call_reply_message)) { replyDialog() })
-            grid.addView(cell(R.drawable.ic_call, getString(R.string.call_accept)) { acceptWithPermission() })
+            setCell("reject", getString(R.string.call_reject)); setCell("reply", getString(R.string.call_reply_message)); setCell("accept", getString(R.string.call_accept))
             if (shownState != s) say(getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, Calls.name()))
         } else {
-            grid.addView(cell(R.drawable.ic_volume_up, getString(R.string.call_speaker), Calls.speakerOn) { Calls.toggleSpeaker(this) })
-            grid.addView(cell(R.drawable.ic_mic_off, getString(R.string.call_mute), Calls.muted) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
-            grid.addView(cell(R.drawable.ic_headset, if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel)) { chooseRoute() })
-            if (Calls.video) {
-                grid.addView(cell(R.drawable.ic_videocam, getString(R.string.call_camera), Calls.cameraOn) { Calls.toggleCamera() })
-                grid.addView(cell(R.drawable.ic_flip_camera, getString(R.string.call_flip)) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
-            }
-            endBox.addView(cell(R.drawable.ic_call_end, getString(R.string.call_end), danger = true) { Calls.hangUp() }.apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(96)).apply { setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0) } })
+            setCell("speaker", getString(R.string.call_speaker), Calls.speakerOn)
+            setCell("mute", getString(R.string.call_mute), Calls.muted)
+            setCell("route", if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel))
+            if (Calls.video) { setCell("camera", getString(R.string.call_camera), Calls.cameraOn); setCell("flip", getString(R.string.call_flip)) }
+            setCell("end", getString(R.string.call_end))
         }
         if (shownState != s && s == Calls.State.CONNECTED) say(getString(R.string.call_connected))
         shownState = s
@@ -748,8 +1019,8 @@ class CallActivity : BaseActivity() {
     private fun updateStatus() {
         if (!::status.isInitialized) return
         status.text = when (Calls.state) {
-            Calls.State.PREPARING -> getString(R.string.call_preparing)
-            Calls.State.RINGING_OUT -> getString(R.string.call_ringing)
+            Calls.State.PREPARING -> getString(R.string.call_connecting)
+            Calls.State.RINGING_OUT -> getString(when (Calls.ringStage) { 1 -> R.string.call_ringing; 2 -> R.string.call_no_ring_sign; else -> R.string.call_connecting })
             Calls.State.RINGING_IN -> getString(if (Calls.video) R.string.call_incoming_video_short else R.string.call_incoming_voice_short)
             Calls.State.CONNECTING -> getString(R.string.call_connecting)
             Calls.State.CONNECTED -> formatDuration(SystemClock.elapsedRealtime() - Calls.connectedAt) + if (Calls.muted) ", " + getString(R.string.call_mic_off) else ""
@@ -777,6 +1048,14 @@ class CallActivity : BaseActivity() {
         fun formatDuration(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
         fun start(a: Activity, peer: String, video: Boolean) {
             if (Calls.active) { a.startActivity(Intent(a, CallActivity::class.java)); return }
+            // Зб. 10, пункт 7: один раз перед першим дзвінком — пояснення з кнопкою «Зрозуміло».
+            val m = (a.application as LastivkaApp).messenger
+            if (!m.settingBool("call_explained", false)) {
+                android.app.AlertDialog.Builder(a).setTitle(R.string.call_explain_title).setMessage(R.string.call_explain)
+                    .setPositiveButton(R.string.understood) { _, _ -> m.setSetting("call_explained", true); start(a, peer, video) }
+                    .setNegativeButton(R.string.cancel, null).show()
+                return
+            }
             a.startActivity(Intent(a, CallActivity::class.java).putExtra("peer", peer).putExtra("video", video))
         }
     }

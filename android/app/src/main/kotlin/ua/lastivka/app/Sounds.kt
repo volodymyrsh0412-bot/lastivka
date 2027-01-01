@@ -19,6 +19,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.view.ViewGroup
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import ua.lastivka.core.Phrase
@@ -71,7 +72,8 @@ class ChannelBook(private val ctx: Context) {
             val ch = NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH)
             val usage = if (type == "call") AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT
             val attrs = AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-            when (sound) {
+            // Зб. 10: «Звук» вимкнено — канал без звуку, навіть якщо вібрація ввімкнена.
+            when (if (!m.settingBool("notif_sound", true)) "none" else sound) {
                 "none" -> ch.setSound(null, null)
                 "" -> ch.setSound(RingtoneManager.getDefaultUri(if (type == "call") RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION), attrs)
                 else -> ch.setSound(Uri.parse(sound), attrs)
@@ -245,41 +247,79 @@ fun mutedText(ctx: Context, chat: Chat): String {
 
 /** Звуки в чаті (частина А5): кожен окремим перемикачем, гучність повзунком. Звуки свої. */
 object ChatSounds {
-    val KINDS = listOf("sent", "received", "rec_start", "rec_end", "error")
+    // Зб. 10, 13Б–Г: окремі звуки для тексту й голосового, машинка (співрозмовник друкує / коли друкую я).
+    val KINDS = listOf("sent", "voice_sent", "received", "rec_start", "rec_end", "error", "typing_peer", "typing_me")
     private var pool: SoundPool? = null
     private val ids = HashMap<String, Int>()
 
     fun label(ctx: Context, k: String) = ctx.getString(when (k) {
         "sent" -> R.string.chat_snd_sent; "received" -> R.string.chat_snd_received; "rec_start" -> R.string.chat_snd_rec_start
-        "rec_end" -> R.string.chat_snd_rec_end; else -> R.string.chat_snd_error
+        "rec_end" -> R.string.chat_snd_rec_end; "voice_sent" -> R.string.chat_snd_voice_sent
+        "typing_peer" -> R.string.chat_snd_typing_peer; "typing_me" -> R.string.chat_snd_typing_me; else -> R.string.chat_snd_error
     })
 
     private fun res(k: String) = when (k) {
         "sent" -> R.raw.snd_sent; "received" -> R.raw.snd_received; "rec_start" -> R.raw.snd_rec_start
-        "rec_end" -> R.raw.snd_rec_end; else -> R.raw.snd_error
+        "rec_end" -> R.raw.snd_rec_end; "voice_sent" -> R.raw.snd_voice_sent; "typing_peer", "typing_me" -> R.raw.snd_typing; else -> R.raw.snd_error
     }
 
     @Synchronized private fun load(ctx: Context): SoundPool {
         pool?.let { return it }
-        val p = SoundPool.Builder().setMaxStreams(3).setAudioAttributes(
+        val p = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
         for (k in KINDS) ids[k] = p.load(ctx.applicationContext, res(k), 1)
         pool = p
         return p
     }
 
-    fun enabled(ctx: Context, k: String) = ctx.app.messenger.settingBool("cs_$k", true)
+    fun enabled(ctx: Context, k: String) = ctx.app.messenger.settingBool("cs_$k", k != "typing_me")
     fun volume(ctx: Context) = (ctx.app.messenger.setting("cs_volume", "60").toIntOrNull() ?: 60).coerceIn(0, 100)
+    /** Окрема гучність машинки (від початку тихо). */
+    fun typingVolume(ctx: Context) = (ctx.app.messenger.setting("cs_typing_volume", "30").toIntOrNull() ?: 30).coerceIn(0, 100)
 
     fun play(ctx: Context, k: String) {
         try {
             if (!ctx.app.messengerReady || !enabled(ctx, k)) return
-            val v = volume(ctx) / 100f
+            val v = (if (k.startsWith("typing")) typingVolume(ctx) * volume(ctx) / 100 else volume(ctx)) / 100f
             if (v <= 0f) return
             val p = load(ctx)
-            ids[k]?.let { p.play(it, v, v, 1, 0, 1f) }
+            // Машинка трохи різна щоразу: інша висота, як у справжньої.
+            val rate = if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f
+            ids[k]?.let { p.play(it, v, v, 1, 0, rate) }
         } catch (e: Exception) { /* звук не обов'язковий */ }
     }
+
+    /** «Прослухати»: звук грає навіть тоді, коли його вимкнено; машинку — кілька ударів. */
+    fun preview(ctx: Context, k: String) {
+        try {
+            val p = load(ctx)
+            val v = (if (k.startsWith("typing")) typingVolume(ctx) * volume(ctx) / 100 else volume(ctx)).coerceAtLeast(20) / 100f
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            val times = if (k.startsWith("typing")) listOf(0L, 170L, 300L, 520L, 640L, 900L) else listOf(0L)
+            for (t in times) h.postDelayed({ ids[k]?.let { p.play(it, v, v, 1, 0, 0.9f + (Math.random() * 0.25).toFloat()) } }, t + 150)
+        } catch (e: Exception) { }
+    }
+}
+
+/**
+ * Зб. 10, 13В: друкарська машинка, поки співрозмовник друкує у відкритому чаті. Мовчить, коли я записую голосове,
+ * слухаю або говорю по дзвінку, і стихає, поки говорить диктор (будь-яка подія для диктора в чаті — пауза 1,5 с).
+ */
+object Typewriter {
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private var ctx: Context? = null
+    @Volatile var lastSpeech = 0L
+    private val tick = object : Runnable {
+        override fun run() {
+            val c = ctx ?: return
+            val quiet = VoiceRecorder.active || VoicePlayer.playing || Calls.active || System.currentTimeMillis() - lastSpeech < 1500
+            if (!quiet) ChatSounds.play(c, "typing_peer")
+            // Нерівні паузи між ударами, інколи довша — як людина друкує.
+            h.postDelayed(this, (110 + Math.random() * 170).toLong() + if (Math.random() < 0.12) 450L else 0L)
+        }
+    }
+    fun start(c: Context) { if (ctx != null) return; ctx = c.applicationContext; h.post(tick) }
+    fun stop() { ctx = null; h.removeCallbacks(tick) }
 }
 
 /**
@@ -388,14 +428,19 @@ class ChatSoundsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val body = screen(getString(R.string.chat_snd_title)) {}
-        for (k in ChatSounds.KINDS) body.addView(ui.check(ChatSounds.label(this, k), ChatSounds.enabled(this, k)) { v ->
-            m.setSetting("cs_$k", v)
-            if (v) ChatSounds.play(this, k)
-        })
+        // Зб. 10, 13Г: перемикач для кожного звуку і біля нього «Прослухати».
+        for (k in ChatSounds.KINDS) {
+            val row = ui.horizontal()
+            row.addView(ui.check(ChatSounds.label(this, k), ChatSounds.enabled(this, k)) { v -> m.setSetting("cs_$k", v) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(ui.flatButton(getString(R.string.listen)) { ChatSounds.preview(this, k) }.apply { contentDescription = getString(R.string.listen_to, ChatSounds.label(this@ChatSoundsActivity, k)) })
+            body.addView(row)
+        }
         body.addView(ui.space(8))
         body.addView(ui.slider(getString(R.string.chat_snd_volume), 100, ChatSounds.volume(this), { "$it %" }) { v ->
             m.setSetting("cs_volume", v.toString())
         })
-        body.addView(ui.flatButton(getString(R.string.example)) { ChatSounds.play(this, "received") })
+        body.addView(ui.slider(getString(R.string.chat_snd_typing_volume), 100, ChatSounds.typingVolume(this), { "$it %" }) { v ->
+            m.setSetting("cs_typing_volume", v.toString())
+        })
     }
 }

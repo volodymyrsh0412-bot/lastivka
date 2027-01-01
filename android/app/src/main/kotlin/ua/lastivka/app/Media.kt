@@ -202,8 +202,9 @@ object VoicePlayer : SensorEventListener {
     /** «Закрити»: зупинити і сховати смужку плеєра. */
     fun close() { queue = emptyList(); stop() }
 
-    fun pause() { player?.let { if (it.isPlaying) { it.pause(); ctxRef?.let { c -> savePosition(c, currentId ?: "", it.currentPosition, it.duration) } } }; ctxRef?.let { PlayerService.update(it) }; changed() }
-    fun resume() { player?.let { if (!it.isPlaying) { ctxRef?.let { c -> requestFocus(c) }; it.start() } }; ctxRef?.let { PlayerService.update(it) }; changed() }
+    // Зб. 10, 12А: коли нічого не грає, службу не чіпаємо (інакше Android кладе програму).
+    fun pause() { val p = player ?: return; if (p.isPlaying) { p.pause(); ctxRef?.let { c -> savePosition(c, currentId ?: "", p.currentPosition, p.duration) } }; if (current != null) ctxRef?.let { PlayerService.update(it) }; changed() }
+    fun resume() { val p = player ?: return; if (!p.isPlaying) { ctxRef?.let { c -> requestFocus(c) }; p.start() }; if (current != null) ctxRef?.let { PlayerService.update(it) }; changed() }
 
     fun pauseOrResume(): Boolean {
         val p = player ?: return false
@@ -347,7 +348,12 @@ class PlayerService : Service() {
 
     private fun refresh() {
         val item = VoicePlayer.current
-        if (item == null) { stopForeground(true); stopSelf(); return }
+        val stopAsked = Fg.takeStop(PlayerService::class.java)
+        if (item == null || stopAsked) {
+            // Після startForegroundService() спершу startForeground(), а вже потім зупинка (зб. 10, 12А).
+            Fg.placeholder(this, ID, Notifier.CH_PLAYER, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            stopForeground(true); stopSelf(); return
+        }
         val playing = VoicePlayer.playing
         val s = session ?: return
         s.setPlaybackState(PlaybackState.Builder()
@@ -376,6 +382,7 @@ class PlayerService : Service() {
     }
 
     override fun onDestroy() {
+        Fg.destroyed(PlayerService::class.java)
         VoicePlayer.removeListener(listener)
         session?.release(); session = null
         super.onDestroy()
@@ -390,9 +397,10 @@ class PlayerService : Service() {
         fun update(ctx: Context) {
             try {
                 val i = Intent(ctx, PlayerService::class.java)
-                if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+                if (VoicePlayer.current == null) { if (Fg.running(PlayerService::class.java)) stop(ctx); return }
+                Fg.start(ctx, PlayerService::class.java, i)
             } catch (e: Exception) { }
         }
-        fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, PlayerService::class.java)) } catch (e: Exception) { } }
+        fun stop(ctx: Context) { Fg.stop(ctx, PlayerService::class.java) }
     }
 }

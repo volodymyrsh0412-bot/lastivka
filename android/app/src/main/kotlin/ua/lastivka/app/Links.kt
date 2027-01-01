@@ -33,13 +33,48 @@ object Links {
     }
 
     /** Відкриває посилання з повідомлення: одне — одразу, кілька — дає вибрати. */
-    fun openFrom(a: BaseActivity, text: String) {
+    fun openFrom(a: BaseActivity, text: String, from: String? = null) {
         val list = find(text)
         when (list.size) {
             0 -> return
-            1 -> open(a, list[0])
-            else -> a.choose(a.getString(R.string.open_links_pick), list.map { pretty(it) }) { open(a, list[it]) }
+            1 -> openChecked(a, list[0], from)
+            else -> a.choose(a.getString(R.string.open_links_pick), list.map { pretty(it) }) { openChecked(a, list[it], from) }
         }
+    }
+
+    /**
+     * Зб. 10, пункт 9: перед відкриттям — попередження, якщо посилання від людини, якої немає в друзях,
+     * або адреса схожа на нашу, але чужа. Справжню адресу диктор читає знак за знаком.
+     */
+    fun openChecked(a: BaseActivity, u: String, from: String?) {
+        val host = Uri.parse(u).host?.lowercase() ?: ""
+        val lookalike = looksLikeOurs(host)
+        val stranger = from != null && a.m.store.contact(from)?.state != "friend"
+        if (!lookalike && !stranger) { open(a, u); return }
+        val reason = if (lookalike) a.getString(R.string.link_lookalike) else a.getString(R.string.link_stranger)
+        android.app.AlertDialog.Builder(a).setTitle(R.string.link_warn_title)
+            .setMessage(reason + "\n\n" + a.getString(R.string.link_real_address, spelled(host.ifEmpty { u })))
+            .setPositiveButton(R.string.link_open_anyway) { _, _ -> open(a, u) }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Адреса схожа на адресу Ластівки, але не вона (підміна літер, зайві знаки, інше закінчення). */
+    fun looksLikeOurs(host: String): Boolean {
+        val ours = Uri.parse(BuildInfo.SERVER).host?.lowercase() ?: return false
+        if (host.isEmpty() || host == ours || host.endsWith(".$ours")) return false
+        fun norm(s: String) = s.replace("0", "o").replace("1", "l").replace("3", "e").replace("rn", "m").replace("vv", "w").replace("-", "").replace("_", "")
+        val h = norm(host); val o = norm(ours)
+        if (h == o) return true
+        if (h.contains("lastivka") || h.contains("lastivca") || h.contains("lastlvka") || h.contains("lastiwka")) return true
+        return distance(h, o) <= 2
+    }
+
+    private fun distance(a: String, b: String): Int {
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+        return d[a.length][b.length]
     }
 
     fun pretty(u: String): String = u.removePrefix("https://").removePrefix("http://").removeSuffix("/")

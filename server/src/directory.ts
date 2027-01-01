@@ -20,6 +20,8 @@ export class Directory extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER, start INTEGER);
       CREATE TABLE IF NOT EXISTS challenges (c TEXT PRIMARY KEY, ts INTEGER);
       CREATE TABLE IF NOT EXISTS tickets (t TEXT PRIMARY KEY, data TEXT, ts INTEGER);
+      -- Зб. 10, пункт 10: один Google — до п'яти своїх акаунтів. Старі прив'язки (users.google_sub) лишаються.
+      CREATE TABLE IF NOT EXISTS google_links (sub TEXT, user TEXT, ts INTEGER, PRIMARY KEY (sub, user));
     `);
   }
 
@@ -72,9 +74,11 @@ export class Directory extends DurableObject<Env> {
       this.sql.exec("UPDATE users SET handle = ? WHERE id = ?", p.handle, id);
     }
     if (p.google_sub !== undefined) {
-      const taken = this.sql.exec("SELECT id FROM users WHERE google_sub = ?", p.google_sub).toArray();
-      if (taken.length && taken[0].id !== id) throw new HttpError(409, "google_taken");
-      this.sql.exec("UPDATE users SET google_sub = ? WHERE id = ?", p.google_sub, id);
+      const all = await this.byGoogleAll(p.google_sub);
+      if (!all.includes(id)) {
+        if (all.length >= 5) throw new HttpError(409, "google_full");
+        this.sql.exec("INSERT OR IGNORE INTO google_links (sub, user, ts) VALUES (?, ?, ?)", p.google_sub, id, now());
+      }
     }
     if (p.name !== undefined) this.sql.exec("UPDATE users SET name = ? WHERE id = ?", p.name, id);
     if (p.searchable !== undefined) this.sql.exec("UPDATE users SET searchable = ? WHERE id = ?", p.searchable ? 1 : 0, id);
@@ -86,8 +90,16 @@ export class Directory extends DurableObject<Env> {
   }
 
   async byGoogle(sub: string): Promise<string | null> {
-    const r = this.sql.exec("SELECT id FROM users WHERE google_sub = ?", sub).toArray();
-    return r.length ? (r[0].id as string) : null;
+    return (await this.byGoogleAll(sub))[0] ?? null;
+  }
+
+  /** Усі свої акаунти з цим Google (до п'яти), від найстарішого. */
+  async byGoogleAll(sub: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const r of this.sql.exec("SELECT id FROM users WHERE google_sub = ?", sub).toArray()) out.push(r.id as string);
+    for (const r of this.sql.exec("SELECT user FROM google_links WHERE sub = ? ORDER BY ts", sub).toArray()) if (!out.includes(r.user as string)) out.push(r.user as string);
+    // Видалені акаунти не показуємо.
+    return out.filter((u) => this.sql.exec("SELECT 1 FROM users WHERE id = ?", u).toArray().length > 0).slice(0, 5);
   }
 
   /** Пошук лише серед тих, хто дозволив себе знаходити. */
@@ -154,6 +166,7 @@ export class Directory extends DurableObject<Env> {
     this.sql.exec("DELETE FROM users WHERE id = ?", id);
     this.sql.exec("DELETE FROM invites WHERE inviter = ?", id);
     this.sql.exec("DELETE FROM reports WHERE reporter = ?", id);
+    this.sql.exec("DELETE FROM google_links WHERE user = ?", id);
   }
 
   // ---------- одноразові квитки після входу через Google ----------

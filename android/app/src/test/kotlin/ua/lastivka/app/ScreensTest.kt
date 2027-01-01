@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -179,6 +180,10 @@ class ScreensTest {
         // Розділ 2: екран дзвінка (без справжнього з'єднання).
         Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}40-vkhidnyi-dzvinok")
         Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}41-rozmova")
+        // Зб. 10, 14Б: вийшли з екрана дзвінка — угорі смужка «Триває дзвінок, … Повернутися».
+        run {
+            val a = open(MainActivity::class.java); waitText(a, "Триває дзвінок"); shot(a, "${p}41b-smuzhka-dzvinka")
+        }
         Calls.preview(Calls.State.RINGING_OUT, "petroooo", false, app()); shot(open(CallActivity::class.java), "${p}42-dzvoniu")
         Calls.preview(Calls.State.IDLE, "", false, app())
         // Розділи 3, 4 і екран «Про програму».
@@ -186,6 +191,9 @@ class ScreensTest {
         shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna").putExtra("show", "members")), "${p}44-hrupa-uchasnyky")
         shot(open(AboutActivity::class.java), "${p}45-pro-prohramu")
         shot(open(LicensesActivity::class.java), "${p}46-litsenzii")
+        // Зб. 10: нові екрани захисту.
+        shot(open(HackedActivity::class.java), "${p}47-mene-zlamaly")
+        shot(open(NewPasswordAfterResetActivity::class.java), "${p}48-novyi-parol-pislia-zabutoho")
     }
 
     private fun clickTab(a: MainActivity, i: Int) {
@@ -205,6 +213,60 @@ class ScreensTest {
     }
 
     /** Виправлення: вибрана мелодія одразу видна в списку видів після повернення назад (onResume). */
+    /** Зб. 10: після «Вимкнути мікрофон» кнопка та сама (фокус диктора не губиться), змінився лише її стан. */
+    @Test fun callButtonsKeptAfterMute() {
+        demoData(false)
+        Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
+        val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app(), CallActivity::class.java)).setup(); idle()
+        fun find(prefix: String): View? {
+            val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, prefix, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); return out.firstOrNull()
+        }
+        val mute = find("Вимкнути мікрофон")!!
+        assertTrue(mute.contentDescription.toString(), mute.contentDescription.toString().endsWith("вимкнено"))
+        val speaker = find("Динамік")
+        mute.performClick(); idle()
+        val after = find("Вимкнути мікрофон")!!
+        assertTrue("та сама кнопка", after === mute)
+        assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("увімкнено"))
+        assertTrue("динамік не перестворено", find("Динамік") === speaker)
+        mute.performClick(); idle()
+        Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
+    /** Зб. 10, пункт 11: два акаунти на одному телефоні — повідомлення не змішуються, сповіщення відкриває правильний. */
+    @Test fun twoAccountsSeparateAndNotificationOpensRight() {
+        demoData(false)
+        val app = app()
+        val first = app.current
+        val slot = app.addAccountSlot()!!
+        assertTrue("новий акаунт поточний", app.current == slot)
+        val m2 = app.messenger
+        m2.store.put("token", "second99.secret"); m2.store.put("user_id", "second99"); m2.store.put("name", "Друга"); m2.store.put("account", m2.crypto.newAccount().pickle)
+        m2.store.saveChat(Chat("olenaaaa", ChatKind.DIRECT, "Олена", "привіт другій", MsgKind.TEXT, System.currentTimeMillis(), 1))
+        m2.store.addMessage(Message(chatId = "olenaaaa", msgId = "s1", sender = "olenaaaa", ts = System.currentTimeMillis(), kind = MsgKind.TEXT, text = "лише для другої", status = MsgStatus.RECEIVED))
+        val m1 = app.messengerFor(first)
+        assertTrue("у першому немає чату другого", m1.store.chat("olenaaaa") == null)
+        assertTrue("у другому немає чатів першого", m2.store.chat("irynaaaa") == null)
+        assertTrue(app.multi)
+        // Сповіщення з другого акаунта: у назві — який акаунт, дотик відкриває саме його.
+        app.switchAccount(first)
+        val chat = m2.store.chat("olenaaaa")!!
+        val msg = m2.store.messages("olenaaaa").last()
+        app.notifier.message(chat, msg, "Олена", slot)
+        val nm = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        val n = nm.allNotifications.last()
+        val title = n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
+        assertTrue("у сповіщенні назва акаунта: $title", title.contains("Друга"))
+        val intent = shadowOf(n.contentIntent).savedIntent
+        assertEquals(slot, intent.getIntExtra("account", -1))
+        assertEquals("olenaaaa", intent.getStringExtra("chat"))
+        Robolectric.buildActivity(ChatActivity::class.java, intent).setup(); idle()
+        assertEquals("дотик перемкнув акаунт", slot, app.current)
+        // Повернутися й прибрати другий акаунт, щоб інші перевірки бачили один.
+        app.resetAll()
+        assertEquals(first, app.current)
+    }
+
     @Test fun soundNameShownAfterReturn() {
         demoData(false)
         val c = Robolectric.buildActivity(SoundsActivity::class.java, Intent().setClass(app(), SoundsActivity::class.java)).setup()

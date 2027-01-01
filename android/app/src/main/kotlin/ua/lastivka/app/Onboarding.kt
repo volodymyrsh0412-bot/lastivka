@@ -21,7 +21,7 @@ class WelcomeActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (app.vault.get("pickle_key") != null && m.isRegistered) {
+        if (app.messengerReady && m.isRegistered) {
             startActivity(Intent(this, MainActivity::class.java).also { it.data = intent.data })
             finish(); return
         }
@@ -41,6 +41,12 @@ class WelcomeActivity : BaseActivity() {
         box.addView(ui.space(10))
         box.addView(ui.button(getString(R.string.google_sign_in), primary = false) { GoogleAuth.start(this, "login") })
         box.addView(ui.flatButton(getString(R.string.have_account)) { startActivity(Intent(this, LoginActivity::class.java)) })
+        // Зб. 10: додаємо ще один акаунт — можна передумати й повернутися до попереднього.
+        if (app.readyMessengers().isNotEmpty()) box.addView(ui.flatButton(getString(R.string.account_add_cancel)) {
+            val back = intent.getIntExtra("adding_from", app.readyMessengers().first().first)
+            app.dropEmptySlot(back)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
         root.addView(box)
         setContentView(root)
         intent.data?.let { Invites.remember(this, it.toString()) }
@@ -95,6 +101,7 @@ class PasswordActivity : BaseActivity() {
             addView(p1); addView(ui.space(8)); addView(p2); addView(ui.showPassword(p1, p2)); addView(ui.space(8)); addView(hint)
             addView(ui.text(getString(R.string.password_hint_warn), 15, p.text2))
             addView(ui.text(getString(R.string.password_warning), 16, p.danger))
+            addView(ui.text(getString(R.string.anti_scam), 15, p.text2))
             addView(ui.space(12))
             addView(ui.button(getString(R.string.save)) {
                 val a = p1.text.toString(); val b = p2.text.toString()
@@ -102,11 +109,16 @@ class PasswordActivity : BaseActivity() {
                     a.length < 8 -> { p1.error = getString(R.string.password_short); say(getString(R.string.password_short)) }
                     a != b -> { p2.error = getString(R.string.password_mismatch); say(getString(R.string.password_mismatch)) }
                     hint.text.toString().isNotEmpty() && a.contains(hint.text.toString(), true) -> say(getString(R.string.password_hint_contains))
+                    m.hasMasterPassword && oldPw == null && !first -> task({ m.tfaState() }, { st ->
+                        if (!st.optBoolean("on")) { oldPw = Triple("", null, null); performSaveClick() }
+                        else askOld { old -> secondConfirm(this@PasswordActivity, st) { t, c -> oldPw = Triple(old, t, c); performSaveClick() } }
+                    }, { e -> showError(e) })
                     else -> {
+                        if (oldPw?.first == "") oldPw = null
                         @Suppress("DEPRECATION")
                         val pd = ProgressDialog.show(this@PasswordActivity, null, getString(R.string.saving), true)
                         val hadPassword = m.hasMasterPassword
-                        task({ m.setMasterPassword(a, hint.text.toString()); m.rememberPasswordCheck(a) }, {
+                        task({ savePassword(a, hint.text.toString()) }, {
                             pd.dismiss(); toast(getString(R.string.password_saved))
                             // Після зміни пароля пояснюємо про старі копії й пропонуємо нову.
                             if (hadPassword && !first) android.app.AlertDialog.Builder(this@PasswordActivity).setTitle(R.string.password_changed_title)
@@ -114,12 +126,31 @@ class PasswordActivity : BaseActivity() {
                                 .setPositiveButton(R.string.backup_now_short) { _, _ -> startActivity(Intent(this@PasswordActivity, BackupActivity::class.java)); finish() }
                                 .setNegativeButton(R.string.later) { _, _ -> finish() }.setCancelable(false).show()
                             else next(first)
-                        }, { pd.dismiss(); showError(it) })
+                        }, { pd.dismiss(); oldPw = null; showError(it) })
                     }
                 }
-            })
+            }.also { saveBtn = it })
             if (first) addView(ui.flatButton(getString(R.string.later)) { next(true) })
         }
+    }
+
+    /** Зб. 10: з двофакторним входом зміна пароля — старий пароль і друге підтвердження (Google або код із пошти). */
+    private fun savePassword(a: String, hint: String) {
+        val old = oldPw
+        if (old == null) m.setMasterPassword(a, hint) else m.setMasterPassword(a, hint, old.first, old.second, old.third)
+        m.rememberPasswordCheck(a)
+        PasswordGuard.remember(this, a)
+    }
+    private var oldPw: Triple<String, String?, String?>? = null
+    private var saveBtn: android.view.View? = null
+    private fun performSaveClick() { saveBtn?.performClick() }
+    private fun askOld(done: (String) -> Unit) {
+        val box = ui.vertical(20)
+        val e = ui.password(getString(R.string.password_old_field)).apply { contentDescription = getString(R.string.password_old_field) }
+        box.addView(e); box.addView(ui.showPassword(e))
+        android.app.AlertDialog.Builder(this).setTitle(R.string.password_old_field).setView(box)
+            .setPositiveButton(R.string.continue_) { _, _ -> if (e.text.isNotEmpty()) done(e.text.toString()) }.setNegativeButton(R.string.cancel, null).show()
+        e.requestFocus()
     }
 
     private fun next(first: Boolean) {
@@ -154,17 +185,31 @@ class LoginActivity : BaseActivity() {
             addView(pass)
             addView(ui.showPassword(pass))
             addView(ui.text(getString(R.string.login_warning), 15, p.text2))
+            addView(ui.text(getString(R.string.anti_scam), 15, p.danger))
             addView(ui.space(12))
             addView(ui.button(getString(R.string.sign_in)) {
                 hideKeyboard(pass)
                 @Suppress("DEPRECATION")
                 val pd = ProgressDialog.show(this@LoginActivity, null, getString(R.string.signing_in), true)
                 val pw = pass.text.toString()
-                task({ m.login(if (googleTicket == null) handle.text.toString().trim().lowercase().removePrefix("@") else null, googleTicket, pw, android.os.Build.MODEL ?: "Телефон") }, {
+                task({ m.login(if (googleTicket == null) handle.text.toString().trim().lowercase().removePrefix("@") else null, googleTicket, pw, android.os.Build.MODEL ?: "Телефон", intent.getStringExtra("google_user")) }, {
                     pd.dismiss()
-                    startActivity(Intent(this@LoginActivity, RestoreActivity::class.java).putExtra("password", pw))
+                    PasswordGuard.remember(this@LoginActivity, pw)
+                    // Зб. 10: з двофакторним входом новий телефон спершу чекає підтвердження.
+                    if (m.loginWaiting) startActivity(Intent(this@LoginActivity, WaitLoginActivity::class.java).putExtra("password", pw))
+                    else startActivity(Intent(this@LoginActivity, RestoreActivity::class.java).putExtra("password", pw).putExtra("show_devices", true))
                     finishAffinity()
                 }, { pd.dismiss(); showError(it) })
+            })
+            // Зб. 10, пункт 8: «Забув пароль» — через Google або код із пошти і «Так, це я» на старому телефоні.
+            if (googleTicket == null) addView(ui.flatButton(getString(R.string.forgot_password)) {
+                val h = handle.text.toString().trim().lowercase().removePrefix("@")
+                if (h.isEmpty()) { handle.error = getString(R.string.forgot_need_handle); say(getString(R.string.forgot_need_handle)); return@flatButton }
+                confirm(getString(R.string.forgot_password), getString(R.string.forgot_explain), getString(R.string.continue_)) {
+                    task({ m.resetStart(h, android.os.Build.MODEL ?: "Телефон") }, {
+                        startActivity(Intent(this@LoginActivity, WaitLoginActivity::class.java)); finishAffinity()
+                    }, { e -> if (e is ua.lastivka.core.net.ApiException && e.code == "no_second_factor") info(getString(R.string.forgot_password), getString(R.string.forgot_no_factor)) else showError(e) })
+                }
             })
         }
     }
@@ -233,7 +278,12 @@ class RestoreActivity : BaseActivity() {
         }, { pd.dismiss(); toast(getString(R.string.restored)); goMain() }, { pd.dismiss(); info(getString(R.string.error_title), it.message ?: errorText(it)) })
     }
 
-    private fun goMain() { app.connect(); startActivity(Intent(this, MainActivity::class.java)); finish() }
+    private fun goMain() {
+        app.connect(); startActivity(Intent(this, MainActivity::class.java))
+        // Зб. 10: після входу одразу «Мої пристрої».
+        if (intent.getBooleanExtra("show_devices", false)) startActivity(Intent(this, DevicesActivity::class.java).putExtra("after_login", true))
+        finish()
+    }
 }
 
 /** Запрошення: посилання з повідомлення або скопійоване перед встановленням. */
@@ -312,12 +362,26 @@ class GoogleReturnActivity : BaseActivity() {
             GoogleAuth.saveTokens(this, r)
             when (purpose) {
                 "login" -> if (r.optString("existing_user").let { it.isNotEmpty() && it != "null" }) {
+                    // Зб. 10: один Google — кілька своїх акаунтів: питаємо, до якого входити.
+                    val users = r.optJSONArray("existing_users")
+                    if (users != null && users.length() > 1) {
+                        val list = (0 until users.length()).map { users.getJSONObject(it) }
+                        choose(getString(R.string.google_which_account), list.map { it.optString("name").ifEmpty { it.optString("id") } }) { i ->
+                            m.store.put("pending_google_user", list[i].getString("id"))
+                            startActivity(Intent(this, LoginActivity::class.java).putExtra("google_ticket", r.getString("login_ticket")).putExtra("google_user", list[i].getString("id")))
+                            finish()
+                        }
+                        return@task
+                    }
                     m.store.put("pending_google_user", r.getString("existing_user"))
                     startActivity(Intent(this, LoginActivity::class.java).putExtra("google_ticket", r.getString("login_ticket")))
                 } else {
                     startActivity(Intent(this, NameActivity::class.java).putExtra("google_link", r.getString("link_ticket")))
                 }
                 "link" -> task({ GoogleAuth.link(this, r.getString("link_ticket")) }, { toast(getString(R.string.google_linked)) })
+                // Зб. 10: друге підтвердження і підтвердження входу на новому телефоні через Google.
+                "second" -> SecondTicket.deliver(r.getString("link_ticket"))
+                "wait_login" -> { WaitGoogle.pending = r.getString("link_ticket"); startActivity(Intent(this, WaitLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
                 "drive_restore" -> startActivity(Intent(this, RestoreActivity::class.java).putExtra("drive_ready", true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 else -> toast(getString(R.string.google_linked))
             }

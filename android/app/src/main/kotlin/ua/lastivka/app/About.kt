@@ -18,6 +18,10 @@ class AboutActivity : BaseActivity() {
             addView(ui.space(12))
             addView(ui.text(getString(R.string.about_short), 16, p.text2))
             addView(ui.space(12))
+            // Зб. 10, пункт 7: пояснення про дзвінки.
+            addView(ui.text(getString(R.string.call_explain_title), 20).apply { if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
+            addView(ui.text(getString(R.string.call_explain), 16))
+            addView(ui.space(12))
             addView(ui.button(getString(R.string.licenses_button)) { startActivity(Intent(this@AboutActivity, LicensesActivity::class.java)) })
         }
     }

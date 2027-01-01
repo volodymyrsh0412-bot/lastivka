@@ -39,10 +39,11 @@ object SettingsMenu {
         R.string.help_title to HelpSettingsActivity::class.java,
         R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
-        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.voice_send_now to 4, R.string.raise_to_record to 4,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
+        R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
     )
 
@@ -173,7 +174,26 @@ class SettingsActivity : BaseActivity() {
 
     // 2. Сповіщення
     private fun notifications() {
-        check("notif_sound", true, R.string.notif_sound)
+        // Зб. 10: стан сповіщень одразу видно — дозволені, є зв'язок, чи знято обмеження батареї, чи не заважає щось звуку.
+        val allowed = Diagnostics.notificationsAllowed(this)
+        val online = m.online
+        val battery = Diagnostics.batteryUnrestricted(this)
+        body.addView(ui.text(getString(R.string.diag_title), 18).apply { setPadding(0, 0, 0, ui.dp(4)) })
+        body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
+        body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
+        body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val full = Diagnostics.fullScreenAllowed(this)
+            body.addView(ui.row(getString(R.string.diag_fullscreen), getString(if (full) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openFullScreenSettings(this) })
+        }
+        val problems = Diagnostics.soundProblems(this)
+        body.addView(ui.text(if (problems.isEmpty()) getString(R.string.diag_sound_ok) else getString(R.string.diag_sound_problems, problems.joinToString("\n• ", "• ")), 15, if (problems.isEmpty()) p.text2 else p.danger))
+        body.addView(ui.button(getString(R.string.notif_test)) {
+            toast(getString(R.string.notif_test_wait)); say(getString(R.string.notif_test_wait))
+            app.main.postDelayed({ app.notifier.test() }, 10_000)
+        })
+        body.addView(ui.space(12))
+        check("notif_sound", true, R.string.notif_sound) { ChannelBook(this).rebuildAll(); build() }
         check("notif_vibrate", true, R.string.notif_vibrate) { ChannelBook(this).rebuildAll() }
         body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
         body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
@@ -192,7 +212,7 @@ class SettingsActivity : BaseActivity() {
             })
         }
         body.addView(ui.space(12))
-        check("always_connected", false, R.string.always_connected) { ConnectionService.update(this) }
+        check("always_connected", false, R.string.always_connected) { on -> ConnectionService.update(this); if (on) Diagnostics.askBattery(this); build() }
         body.addView(ui.text(getString(R.string.always_connected_explain), 15, p.text2))
         body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
             startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
@@ -206,7 +226,14 @@ class SettingsActivity : BaseActivity() {
         radio(R.string.who_can_add_group, "who_can_add_group", "friends", listOf("friends" to R.string.add_group_friends, "nobody" to R.string.add_group_nobody), server = true)
         radio(R.string.who_can_call, "who_can_call", "friends", listOf("friends" to R.string.call_friends, "nobody" to R.string.call_nobody), server = true)
         body.addView(ui.text(getString(R.string.calls_setting_note), 14, p.text2))
+        // Зб. 10, пункт 7: лише через посередника — показуємо, тільки коли посередник налаштований на сервері.
+        if (m.settingBool("turn_ok", false)) {
+            check("call_hide_ip", false, R.string.call_hide_ip)
+            body.addView(ui.text(getString(R.string.call_hide_ip_note), 14, p.text2))
+        }
         check("read_receipts", true, R.string.read_receipts)
+        // Зб. 10, 13В: «друкує» бачать лише в відкритому чаті; знак не зберігається на сервері.
+        check("show_typing", true, R.string.show_typing)
         check("allow_forward", true, R.string.allow_forward)
         body.addView(ui.text(getString(R.string.allow_forward_note), 14, p.text2))
         body.addView(ui.check(getString(R.string.searchable), m.serverSettings().optBoolean("searchable")) { v -> task({ m.updateProfile(JSONObject().put("searchable", v)) }, {}) })
@@ -260,8 +287,11 @@ class SettingsActivity : BaseActivity() {
         check("music_autoplay", true, R.string.music_autoplay)
         check("video_autoplay", false, R.string.video_autoplay)
         check("voice_earpiece", true, R.string.voice_earpiece)
-        check("voice_send_now", false, R.string.voice_send_now)
+        // Зб. 10, 14В: коли працює диктор, дзвінок і так починається через динамік; цей перемикач — для всіх дзвінків.
+        check("call_start_speaker", false, R.string.call_start_speaker)
         check("raise_to_record", false, R.string.raise_to_record)
+        // Зб. 10, 13А: від початку запис без слів — лише щиглик і вібрація.
+        check("voice_words", false, R.string.voice_words)
         body.addView(ui.text(getString(R.string.raise_to_record_explain), 15, p.text2))
         body.addView(ui.text(getString(R.string.voice_size_info), 15, p.text2))
     }
@@ -275,6 +305,10 @@ class SettingsActivity : BaseActivity() {
         })
         body.addView(ui.row(getString(R.string.master_password), getString(if (m.hasMasterPassword) R.string.password_is_set else R.string.password_not_set)) { startActivity(Intent(this, PasswordActivity::class.java)) })
         body.addView(ui.row(getString(R.string.my_devices), getString(R.string.my_devices_sub)) { startActivity(Intent(this, DevicesActivity::class.java)) })
+        // Зб. 10, пункти 8, 9 і 10.
+        body.addView(ui.row(getString(R.string.accounts_title), getString(R.string.accounts_sub, app.readyMessengers().size)) { startActivity(Intent(this, AccountsActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.tfa_title), getString(R.string.tfa_row_sub)) { startActivity(Intent(this, TfaActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.hacked_title), getString(R.string.hacked_sub)) { startActivity(Intent(this, HackedActivity::class.java)) })
         body.addView(ui.space(24))
         body.addView(ui.button(getString(R.string.delete_account), danger = true) {
             confirm(getString(R.string.delete_account), getString(R.string.delete_account_warning), getString(R.string.delete_forever)) {
@@ -301,6 +335,16 @@ class SettingsActivity : BaseActivity() {
     // 10. Допомога
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
+        body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
+        // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.
+        body.addView(ui.row(getString(R.string.restore_sound), getString(R.string.restore_sound_sub)) {
+            if (Calls.active) { info(getString(R.string.restore_sound), getString(R.string.restore_sound_in_call)); return@row }
+            Calls.restoreByHand(this)
+            body.postDelayed({
+                val am = getSystemService(android.media.AudioManager::class.java)
+                info(getString(R.string.restore_sound), getString(if (am?.mode == android.media.AudioManager.MODE_NORMAL) R.string.restore_sound_done else R.string.restore_sound_still))
+            }, 1300)
+        })
         body.addView(ui.row(getString(R.string.write_us), getString(R.string.write_us_sub)) {
             val text = getString(R.string.about_build, BuildInfo.BUILD) + "\nAndroid ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}"
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))
@@ -394,15 +438,33 @@ class DevicesActivity : BaseActivity() {
             body.addView(ui.space(12))
         }
         val list = r.optJSONArray("devices") ?: return
+        if (intent.getBooleanExtra("after_login", false)) body.addView(ui.text(getString(R.string.devices_after_login), 16))
         body.addView(ui.title(getString(R.string.devices_list), 20))
+        val df = android.text.format.DateFormat.getDateFormat(this); val tf = android.text.format.DateFormat.getTimeFormat(this)
+        fun whenText(t: Long) = if (t <= 0) "—" else df.format(java.util.Date(t)) + " " + tf.format(java.util.Date(t))
         for (i in 0 until list.length()) {
             val d = list.getJSONObject(i)
             val current = d.optString("device_id") == r.optString("current")
-            val parts = mutableListOf(d.optString("name"), if (d.optString("role") == "active") getString(R.string.device_active) else getString(R.string.device_old))
+            // Зб. 10: назва, коли додано, коли був у мережі, який цей.
+            val parts = mutableListOf(d.optString("name"), when (d.optString("role")) { "active" -> getString(R.string.device_active); "wait" -> getString(R.string.device_waiting); else -> getString(R.string.device_old) })
             if (d.optLong("pending_since") > 0) parts.add(getString(R.string.device_unconfirmed))
             if (current) parts.add(getString(R.string.this_device))
-            body.addView(ui.text(parts.joinToString(", "), 17))
+            parts.add(getString(R.string.device_added, whenText(d.optLong("created"))))
+            parts.add(getString(R.string.device_last, whenText(d.optLong("last"))))
+            body.addView(ui.text(parts.joinToString(", "), 17).apply { isFocusable = true })
         }
+        body.addView(ui.space(12))
+        if (list.length() > 1) body.addView(ui.button(getString(R.string.logout_others)) {
+            confirm(getString(R.string.logout_others), getString(R.string.logout_others_q), getString(R.string.logout_others)) {
+                task({ m.logoutOthers() }, { toast(getString(R.string.logout_others_done)); load() })
+            }
+        })
+        body.addView(ui.space(8))
+        body.addView(ui.button(getString(R.string.logout_here), danger = true) {
+            confirm(getString(R.string.logout_here), getString(R.string.logout_here_q), getString(R.string.logout_here)) {
+                task({ try { m.logoutHere() } catch (e: Exception) { }; app.resetAll() }, { startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)) })
+            }
+        })
     }
 }
 

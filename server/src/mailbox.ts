@@ -23,7 +23,7 @@ export interface StoredMessage extends Incoming {
 const MAX_QUEUE = 5000;
 const MESSAGE_TTL = 30 * DAY;
 /** Версія бази. Оновлення сервера лише додає стовпці й таблиці, нічого не стирає. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 /** Скільки старий телефон може відповісти «Це ви?», рахуючи від входу на новому. */
 const ALERT_KEEP = 7 * DAY;
 /** Скільки новий телефон не може змінювати акаунт, якщо старий не відповів. */
@@ -70,6 +70,8 @@ export class Mailbox extends DurableObject<Env> {
     add("pending_since", "INTEGER DEFAULT 0");
     add("ip", "TEXT DEFAULT ''");
     add("google", "INTEGER DEFAULT 0");
+    // Зб. 10, пункт 8: як підтверджено вхід (phone, google, email, time, reset0, reset1).
+    add("conf", "TEXT DEFAULT ''");
     // Старі телефони, що вже чекали відповіді, рахують 7 днів від оновлення.
     this.sql.exec("UPDATE devices SET alert_since = ? WHERE role = 'alert' AND alert_since = 0", now());
     // Старий незавершений вхід стає окремим непідтвердженим пристроєм.
@@ -154,11 +156,16 @@ export class Mailbox extends DurableObject<Env> {
    */
   async auth(tokenHash: string, limit?: RateLimit): Promise<DeviceAuth | null> {
     if (!this.exists()) return null;
-    const rows = this.sql.exec("SELECT token_hash, role, device_id, trusted, pending_since, last FROM devices").toArray();
+    const rows = this.sql.exec("SELECT token_hash, role, device_id, trusted, pending_since, last, conf FROM devices").toArray();
     for (const r of rows) {
       if (timingSafeEqual(r.token_hash as string, tokenHash)) {
         let trusted = !!r.trusted;
         let pending = (r.pending_since as number) || 0;
+        // Зб. 10: вхід чекає другого підтвердження. За добу без відповіді старих телефонів відкривається сам.
+        if (r.role === "wait") {
+          if (pending && pending + CONFIRM_WAIT <= now()) { this.confirmDevice(r.device_id as string, r.conf === "reset1" ? "reset" : "time"); return this.auth(tokenHash, limit); }
+          return { role: "wait", deviceId: r.device_id as string, trusted: false, restrictedUntil: pending ? pending + CONFIRM_WAIT : 0 };
+        }
         // Старий телефон не відповів за добу (наприклад, загубився): новий стає звичайним.
         if (pending && pending + CONFIRM_WAIT <= now()) {
           this.sql.exec("UPDATE devices SET trusted = 1, trusted_at = ?, pending_since = 0 WHERE token_hash = ?", now(), tokenHash);
@@ -292,6 +299,21 @@ export class Mailbox extends DurableObject<Env> {
     }
     this.sql.exec("DELETE FROM login_fails WHERE k = ?", pairKey);
     const t = now();
+    if (this.get("tfa") === "1") {
+      if (viaGoogle) {
+        // Пароль і Google разом — це вже два підтвердження.
+        this.sql.exec("INSERT INTO devices (token_hash, device_id, name, role, created, last, trusted, trusted_at, alert_since, pending_since, ip, google, conf) VALUES (?, ?, ?, 'wait', ?, ?, 0, 0, 0, ?, ?, 1, '')",
+          tokenHash, deviceId, deviceName, t, t, t, ipKey);
+        this.confirmDevice(deviceId, "google");
+        return { profile: await this.profile(this.get("id")), old_devices: [], restricted_until: 0, tfa: false };
+      }
+      // Двофакторний вхід: поки не підтверджено, новий телефон нічого не отримує; старі працюють далі.
+      this.sql.exec("INSERT INTO devices (token_hash, device_id, name, role, created, last, trusted, trusted_at, alert_since, pending_since, ip, google, conf) VALUES (?, ?, ?, 'wait', ?, ?, 0, 0, 0, ?, ?, 0, '')",
+        tokenHash, deviceId, deviceName, t, t, t, ipKey);
+      this.alertTrusted(deviceId, deviceName, t, false);
+      await this.pushWake("login");
+      return { profile: null, old_devices: [], restricted_until: t + CONFIRM_WAIT, tfa: true };
+    }
     // Старі робочі пристрої стають «лише для відповіді». 7 днів рахуються від цього моменту.
     const old = this.sql.exec("SELECT device_id FROM devices WHERE role = 'active'").toArray();
     this.sql.exec("UPDATE devices SET role = 'alert', alert_since = ? WHERE role = 'active'", t);
@@ -316,7 +338,7 @@ export class Mailbox extends DurableObject<Env> {
 
   private pendingFor(trustedAt: number, onlyActive: boolean, target?: string) {
     return this.sql.exec(
-      `SELECT device_id, name, pending_since, google, ip, role FROM devices WHERE pending_since > ? ${onlyActive ? "AND role = 'active'" : ""} ${target ? "AND device_id = ?" : ""} ORDER BY pending_since DESC`,
+      `SELECT device_id, name, pending_since, google, ip, role, conf FROM devices WHERE pending_since > ? ${onlyActive ? "AND role IN ('active', 'wait')" : ""} ${target ? "AND device_id = ?" : ""} ORDER BY pending_since DESC`,
       ...(target ? [trustedAt, target] : [trustedAt])).toArray();
   }
 
@@ -337,7 +359,10 @@ export class Mailbox extends DurableObject<Env> {
     if (allow) {
       const p = this.pendingFor(me.trusted_at, true, target || undefined);
       if (!p.length) return { ok: true };
-      for (const d of p) this.sql.exec("UPDATE devices SET trusted = 1, trusted_at = ?, pending_since = 0 WHERE device_id = ?", now(), d.device_id);
+      for (const d of p) {
+        if (d.role === "wait") this.confirmDevice(d.device_id as string, d.conf === "reset1" ? "reset" : "phone");
+        else this.sql.exec("UPDATE devices SET trusted = 1, trusted_at = ?, pending_since = 0 WHERE device_id = ?", now(), d.device_id);
+      }
       // Один робочий телефон: старі вимикаються, разом із непідтвердженими старшими входами.
       this.sql.exec("DELETE FROM devices WHERE role = 'alert' OR device_id = ?", fromDevice);
       this.closeSockets((tags) => tags.includes("alert") || tags.includes("d:" + fromDevice));
@@ -345,6 +370,8 @@ export class Mailbox extends DurableObject<Env> {
     }
     const p = this.pendingFor(me.trusted_at, false, target || undefined);
     if (!p.length) return { ok: true };
+    // Зб. 10: телефон, доданий менш ніж 7 днів тому, не може відхилити вхід власника через Google чи пошту.
+    if (this.young(fromDevice) && p.some((d) => d.google || d.conf === "email" || d.conf === "reset1")) throw new HttpError(403, "too_new");
     const blocked: string[] = [];
     for (const d of p) {
       this.sql.exec("DELETE FROM devices WHERE device_id = ?", d.device_id);
@@ -355,6 +382,137 @@ export class Mailbox extends DurableObject<Env> {
     this.closeSockets((tags) => blocked.some((b) => tags.includes("d:" + b)));
     this.sql.exec("UPDATE devices SET role = 'active', alert_since = 0 WHERE device_id = ?", fromDevice);
     return { ok: true, blocked: blocked[0], blocked_all: blocked };
+  }
+
+  // ---------- зб. 10, пункт 8: двофакторний вхід ----------
+
+  private alertTrusted(deviceId: string, name: string, t: number, google: boolean) {
+    for (const ws of this.ctx.getWebSockets("trusted")) {
+      try { ws.send(JSON.stringify({ t: "login_alert", device_id: deviceId, name, ts: t, google })); } catch { /* закритий */ }
+    }
+  }
+
+  /** Вхід підтверджено: новий телефон стає робочим, старі — «лише для відповіді» й перестають отримувати повідомлення. */
+  private confirmDevice(deviceId: string, method: string) {
+    const t = now();
+    const others = this.sql.exec("SELECT device_id FROM devices WHERE role = 'active' AND device_id != ?", deviceId).toArray().map((r) => r.device_id as string);
+    this.sql.exec("UPDATE devices SET role = 'alert', alert_since = ? WHERE role = 'active' AND device_id != ?", t, deviceId);
+    this.sql.exec("DELETE FROM devices WHERE role = 'alert' AND alert_since > 0 AND alert_since < ?", t - ALERT_KEEP);
+    this.sql.exec("UPDATE devices SET role = 'active', trusted = 1, trusted_at = ?, pending_since = 0, conf = ?, google = CASE WHEN ? = 'google' THEN 1 ELSE google END WHERE device_id = ?",
+      t, method, method, deviceId);
+    if (method === "reset") this.set("must_set_password", deviceId);
+    this.closeSockets((tags) => others.some((o) => tags.includes("d:" + o)));
+  }
+
+  /** Пристрій доданий менш ніж 7 днів тому (перший телефон акаунта — ні). */
+  young(deviceId: string): boolean {
+    const r = this.sql.exec("SELECT created FROM devices WHERE device_id = ?", deviceId).toArray();
+    if (!r.length) return true;
+    const created = r[0].created as number;
+    const account = Number(this.get("created") ?? 0);
+    return created > now() - 7 * DAY && created - account > HOUR;
+  }
+
+  async tfaState(deviceId: string) {
+    return {
+      on: this.get("tfa") === "1",
+      has_password: this.get("login_verifier") !== null,
+      google: this.get("google_sub") !== null,
+      email: this.get("email_hmac") !== null,
+      young: this.young(deviceId),
+      must_set_password: this.get("must_set_password") === deviceId,
+    };
+  }
+
+  checkVerifier(verifier: unknown): boolean {
+    const stored = this.get("login_verifier");
+    return !!stored && typeof verifier === "string" && timingSafeEqual(stored, verifier);
+  }
+
+  async setTfa(on: boolean) { this.set("tfa", on ? "1" : null); }
+  async setEmailHmac(h: string | null) { this.set("email_hmac", h); }
+  async emailMatches(h: string) { const s = this.get("email_hmac"); return !!s && timingSafeEqual(s, h); }
+  async googleSub() { return this.get("google_sub"); }
+  async passwordSet(deviceId: string) { if (this.get("must_set_password") === deviceId) this.set("must_set_password", null); }
+
+  /**
+   * Код із 6 цифр: діє 10 хвилин, 5 спроб. Не більше 5 листів на годину для акаунта.
+   * purpose: set (нова пошта), login (вхід на новому телефоні), second (друге підтвердження), reset (забув пароль).
+   * Повертає код, якщо лист треба надіслати; null — ліміт листів.
+   */
+  /** Лише для перевірок на комп'ютері (TEST_HOOKS): останній код, бо справжній лист не йде. */
+  async testCode() { return this.env.TEST_HOOKS === "1" ? this.get("test_code") : null; }
+
+  async codeStart(purpose: string, hmac: string, deviceId: string): Promise<string | null> {
+    if (!this.exists()) return null;
+    if (!this.hit({ key: "email_send", n: 5, windowMs: HOUR })) return null;
+    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    const salt = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + code)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    this.set("email_code", JSON.stringify({ purpose, hmac, device: deviceId, salt, h, exp: now() + 10 * 60_000, tries: 0 }));
+    if (this.env.TEST_HOOKS === "1") this.set("test_code", code); // лише для перевірок на комп'ютері
+    return code;
+  }
+
+  /** Перевіряє код. Повертає відбиток пошти, до якої він ішов, або null. */
+  async codeCheck(purpose: string, code: string, deviceId: string): Promise<string | null> {
+    const raw = this.get("email_code");
+    if (!raw) return null;
+    const c = JSON.parse(raw) as { purpose: string; hmac: string; device: string; salt: string; h: string; exp: number; tries: number };
+    if (c.purpose !== purpose || c.device !== deviceId || c.exp < now() || c.tries >= 5) { if (c.exp < now() || c.tries >= 5) this.set("email_code", null); return null; }
+    const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(c.salt + String(code).trim())))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (!timingSafeEqual(h, c.h)) { c.tries++; this.set("email_code", c.tries >= 5 ? null : JSON.stringify(c)); return null; }
+    this.set("email_code", null);
+    return c.hmac;
+  }
+
+  /** Вхід на новому телефоні підтверджено через Google чи пошту. Для «Забув пароль» — лише перший крок. */
+  async factorDone(deviceId: string, method: "google" | "email") {
+    const r = this.sql.exec("SELECT role, conf FROM devices WHERE device_id = ?", deviceId).toArray();
+    if (!r.length || r[0].role !== "wait") return { ok: true, confirmed: true };
+    if (r[0].conf === "reset0") {
+      // Забув пароль: тепер старі телефони мають 24 години, щоб підтвердити або відхилити.
+      const t = now();
+      this.sql.exec("UPDATE devices SET conf = 'reset1', pending_since = ?, google = ? WHERE device_id = ?", t, method === "google" ? 1 : 0, deviceId);
+      const name = this.sql.exec("SELECT name FROM devices WHERE device_id = ?", deviceId).one().name as string;
+      this.alertTrusted(deviceId, name, t, method === "google");
+      await this.pushWake("login");
+      return { ok: true, confirmed: false, restricted_until: t + CONFIRM_WAIT };
+    }
+    this.confirmDevice(deviceId, method);
+    return { ok: true, confirmed: true };
+  }
+
+  /** «Забув пароль»: новий телефон без пароля. Потрібні Google чи пошта, а потім «Так, це я» або 24 години. */
+  async resetStart(tokenHash: string, deviceId: string, deviceName: string, ipKey: string) {
+    if (!this.exists()) throw new HttpError(404, "no_user");
+    if (this.get("google_sub") === null && this.get("email_hmac") === null) throw new HttpError(403, "no_second_factor");
+    const t = now();
+    this.sql.exec("INSERT INTO devices (token_hash, device_id, name, role, created, last, trusted, trusted_at, alert_since, pending_since, ip, google, conf) VALUES (?, ?, ?, 'wait', ?, ?, 0, 0, 0, 0, ?, 0, 'reset0')",
+      tokenHash, deviceId, deviceName, t, t, ipKey);
+    // Незавершені спроби старші за добу прибираємо.
+    this.sql.exec("DELETE FROM devices WHERE role = 'wait' AND conf = 'reset0' AND created < ?", t - DAY);
+    return { ok: true };
+  }
+
+  async waitInfo(deviceId: string) {
+    const r = this.sql.exec("SELECT role, conf, pending_since FROM devices WHERE device_id = ?", deviceId).toArray();
+    if (!r.length) return { role: "gone" };
+    return { role: r[0].role, conf: r[0].conf, restricted_until: (r[0].pending_since as number) ? (r[0].pending_since as number) + CONFIRM_WAIT : 0,
+      google: this.get("google_sub") !== null, email: this.get("email_hmac") !== null };
+  }
+
+  /** «Вийти на цьому пристрої» або «Вийти на всіх інших». */
+  async logout(deviceId: string, allOthers: boolean) {
+    if (allOthers) {
+      const others = this.sql.exec("SELECT device_id FROM devices WHERE device_id != ?", deviceId).toArray().map((r) => r.device_id as string);
+      this.sql.exec("DELETE FROM devices WHERE device_id != ?", deviceId);
+      this.closeSockets((tags) => others.some((o) => tags.includes("d:" + o)));
+      return { ok: true, removed: others.length };
+    }
+    this.sql.exec("DELETE FROM devices WHERE device_id = ?", deviceId);
+    this.closeSockets((tags) => tags.includes("d:" + deviceId));
+    return { ok: true, removed: 1 };
   }
 
   /** Довірений телефон дозволяє вхід: знімає всі блокування й сповільнення. */
@@ -371,7 +529,7 @@ export class Mailbox extends DurableObject<Env> {
 
   async devices() {
     if (this.fresh) return [];
-    return this.sql.exec("SELECT device_id, name, role, created, last, trusted, pending_since FROM devices ORDER BY created").toArray();
+    return this.sql.exec("SELECT device_id, name, role, created, last, trusted, pending_since, conf FROM devices ORDER BY created").toArray();
   }
 
   async loginLocked() {
@@ -385,7 +543,8 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   /** Лише для автоматичних перевірок (TEST_HOOKS): зсунути час пристроїв у минуле. */
-  async testShift(ms: number) {
+  async testShift(ms: number, account = false) {
+    if (account) this.set("created", String(Number(this.get("created") ?? now()) - ms));
     this.sql.exec("UPDATE devices SET created = created - ?, alert_since = CASE WHEN alert_since > 0 THEN alert_since - ? ELSE 0 END, pending_since = CASE WHEN pending_since > 0 THEN pending_since - ? ELSE 0 END, trusted_at = CASE WHEN trusted_at > 0 THEN trusted_at - ? ELSE 0 END", ms, ms, ms, ms);
     return { ok: true };
   }
@@ -474,6 +633,25 @@ export class Mailbox extends DurableObject<Env> {
     return { stored: true };
   }
 
+  /**
+   * 5.2 (зб. 10): чи вміє програма цього користувача забирати дописи каналу з сервера.
+   * Нова програма шле caps ["posts"]; стара — нічого. Якщо за 30 днів заходила стара програма,
+   * їй і далі надсилається повний допис, щоб вона нічого не пропустила.
+   */
+  async noteCaps(caps: string[]) {
+    if (this.fresh) return;
+    if (caps.includes("posts")) { if (this.get("cap_posts") === null) this.set("cap_posts", String(now())); }
+    else if (Number(this.get("old_client") ?? 0) < now() - 3600_000) this.set("old_client", String(now()));
+  }
+
+  /** Короткий знак «новий допис» замість повного. false — треба надіслати повний (стара програма). */
+  async deliverPost(m: Incoming): Promise<boolean> {
+    if (!this.exists()) return true;
+    if (this.get("cap_posts") === null || Number(this.get("old_client") ?? 0) > now() - 30 * 24 * 3600_000) return false;
+    await this.deliver({ ...m, type: 11, body: JSON.stringify({ post: m.id }) });
+    return true;
+  }
+
   async inbox(limit = 100) {
     if (this.fresh) return [];
     const rows = this.sql.exec("SELECT seq, id, sender, type, body, grp, ts FROM messages ORDER BY seq LIMIT ?", Math.min(limit, 200)).toArray();
@@ -538,7 +716,38 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, msg: string | ArrayBuffer) {
-    if (msg === "ping") ws.send("pong");
+    if (msg === "ping") { ws.send("pong"); return; }
+    // Зб. 10, пункт 13В: знак «друкує». Іде лише через відкрите з'єднання, зашифрований, на сервері не зберігається.
+    if (typeof msg !== "string" || msg.length > 4096 || !msg.startsWith("{")) return;
+    let o: { t?: string; to?: string; group?: string; type?: number; body?: string };
+    try { o = JSON.parse(msg); } catch { return; }
+    if (o.t !== "typing" || !this.ctx.getTags(ws).includes("active")) return;
+    const att = (ws.deserializeAttachment() as { ty?: number } | null) ?? {};
+    if (now() - (att.ty ?? 0) < 1000) return; // не частіше ніж раз на секунду з одного з'єднання (програма сама — раз на 4 с)
+    att.ty = now(); ws.serializeAttachment(att);
+    const me = this.get("id"); if (!me) return;
+    const body = String(o.body ?? "").slice(0, 2048); const type = Number(o.type) || 0;
+    const ns = <T extends Rpc.DurableObjectBranded | undefined>(n: DurableObjectNamespace<T & Rpc.DurableObjectBranded>) =>
+      this.env.JURISDICTION ? n.jurisdiction(this.env.JURISDICTION as DurableObjectJurisdiction) : n;
+    const box = (u: string) => ns(this.env.MAILBOX).get(ns(this.env.MAILBOX).idFromName(u));
+    try {
+      if (typeof o.group === "string" && o.group) {
+        const g = ns(this.env.GROUP).get(ns(this.env.GROUP).idFromName(o.group));
+        if (!(await g.isMember(me))) return;
+        const ids = (await g.memberIds()).filter((u) => u !== me).slice(0, 200);
+        await Promise.all(ids.map((u) => box(u).typing(me, o.group!, type, body)));
+      } else if (typeof o.to === "string" && this.contactState(o.to) === "friend") {
+        await box(o.to).typing(me, "", type, body);
+      }
+    } catch { /* знак необов'язковий */ }
+  }
+
+  /** Передати знак «друкує» на відкриті з'єднання. Нічого не записується. */
+  async typing(from: string, group: string, type: number, body: string) {
+    if (!this.exists()) return;
+    if (!group && this.contactState(from) !== "friend") return;
+    const s = JSON.stringify({ t: "typing", from, group, type, body });
+    for (const ws of this.ctx.getWebSockets("active")) { try { ws.send(s); } catch { /* закритий */ } }
   }
 
   async webSocketClose(ws: WebSocket) {

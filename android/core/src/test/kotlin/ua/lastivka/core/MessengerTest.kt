@@ -336,6 +336,10 @@ class MessengerTest {
         val id = a.startCall(b.userId, "v=0 offer", video = false); b.sync()
         val offer = events.filterIsInstance<Event.CallOffer>().single { it.callId == id }
         assertEquals("v=0 offer", offer.sdp)
+        // Зб. 10, 14А: знак «дзвоню» доходить до того, хто дзвонить, і не лишає слідів у чаті.
+        b.callRinging(a.userId, id); a.sync()
+        assertTrue(events.filterIsInstance<Event.CallRinging>().any { it.callId == id && it.peer == b.userId })
+        assertTrue(a.messages(b.userId).none { it.text.contains("call_ringing") })
         b.answerCall(a.userId, id, "v=0 answer"); a.sync()
         assertEquals("v=0 answer", events.filterIsInstance<Event.CallAnswer>().single { it.callId == id }.sdp)
         a.callConnected(id); b.callConnected(id)
@@ -426,6 +430,230 @@ class MessengerTest {
         val post = a.sendText(g.id, "Новина")
         b.markPostsSeen(g.id, listOf(post.msgId)); b.markPostsSeen(g.id, listOf(post.msgId)); a.markPostsSeen(g.id, listOf(post.msgId))
         assertEquals(2, a.viewCounts(g.id, listOf(post.msgId))[post.msgId])
+    }
+
+    /** 6.2 (зб. 10): окремі права адміністратора і обмеження окремого учасника. */
+    @Test fun adminRightsAndMemberLimits() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val g = a.createGroup("Правила", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        a.groupSetRole(g.id, b.userId, true); b.refreshGroup(g.id)
+        // Новий адміністратор має всі права, як раніше.
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        // Власник забирає право блокувати і вилучати.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject().put("members", false)); b.refreshGroup(g.id)
+        assertFalse(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "info"))
+        assertFailsWith<Exception> { b.groupBan(g.id, c.userId, true) }
+        assertFailsWith<Exception> { b.groupRemove(g.id, c.userId) }
+        b.groupUpdate(g.id, org.json.JSONObject().put("about", "можна"))   // назва й опис — можна
+        // Лише власник міняє права.
+        assertFailsWith<Exception> { b.groupSetRights(g.id, b.userId, org.json.JSONObject()) }
+        // Обмеження учасника: Вірко не може надсилати голосові, текст — може.
+        a.groupSetMemberPerms(g.id, c.userId, org.json.JSONObject().put("m_voice", false)); c.refreshGroup(g.id)
+        val gc = c.store.group(g.id)!!
+        assertFalse(gc.memberMay(c.userId, "voice")); assertTrue(gc.memberMay(c.userId, "text"))
+        // Адміністратор без права «учасники» не може обмежувати учасників.
+        assertFailsWith<Exception> { b.groupSetMemberPerms(g.id, c.userId, org.json.JSONObject()) }
+        // Права повернули — знову можна.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject()); b.refreshGroup(g.id)
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        // Зняли адміністратора — його права забуто.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject().put("pin", false)); a.groupSetRole(g.id, b.userId, false); a.groupSetRole(g.id, b.userId, true); b.refreshGroup(g.id)
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "pin"))
+    }
+
+    /** 5.2, 5.3 (зб. 10): допис каналу лежить на сервері один раз; новий підписник бачить старі дописи. */
+    @Test fun channelPostsStoredOnceAndHistory() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val ch = a.createGroup("Новини двору", listOf(b.userId), channel = true)
+        b.sync(); b.refreshGroup(ch.id)
+        a.sendText(ch.id, "перший допис"); a.flushOutbox()
+        a.sendText(ch.id, "другий допис"); a.flushOutbox()
+        b.sync()
+        assertEquals(listOf("перший допис", "другий допис"), b.messages(ch.id).filter { it.kind == MsgKind.TEXT && !it.outgoing }.map { it.text })
+        // Повторне забирання не дублює.
+        b.fetchPosts(ch.id); b.sync()
+        assertEquals(2, b.messages(ch.id).count { it.kind == MsgKind.TEXT && !it.outgoing })
+        // Новий підписник приходить пізніше і бачить обидва старі дописи.
+        a.groupAdd(ch.id, listOf(c.userId))
+        var t = 0
+        while (c.messages(ch.id).count { it.kind == MsgKind.TEXT && !it.outgoing } < 2 && t < 10) { c.sync(); a.sync(); a.flushOutbox(); t++ }
+        assertEquals(listOf("перший допис", "другий допис"), c.messages(ch.id).filter { it.kind == MsgKind.TEXT && !it.outgoing }.map { it.text })
+        // І новий допис теж отримує.
+        a.sendText(ch.id, "третій"); a.flushOutbox(); c.sync(); b.sync()
+        assertTrue(c.messages(ch.id).any { it.text == "третій" }); assertTrue(b.messages(ch.id).any { it.text == "третій" })
+    }
+
+    private fun testTicket(m: Messenger, sub: String): String = m.api.post("/v1/test/ticket", org.json.JSONObject().put("sub", sub)).getString("ticket")
+    private fun shift(m: Messenger, ms: Long, account: Boolean = false) { m.api.post("/v1/test/shift", org.json.JSONObject().put("ms", ms).put("account", account)) }
+
+    /** Зб. 10, пункт 11: вкрадений пароль без другого підтвердження; забутий пароль через Google; шахрай не виганяє власника. */
+    @Test fun twoFactorScammerAndGoogle() {
+        val a = phone("Власник"); val f = phone("Друг"); friends(a, f)
+        val sub = "google-" + System.nanoTime()
+        a.setMasterPassword("пароль власника 1", "")
+        a.api.post("/v1/google/link", org.json.JSONObject().put("ticket", testTicket(a, sub)))
+        a.setTfa(true, "пароль власника 1")
+        shift(a, 2L * 24 * 3600_000, account = true)   // акаунту й першому телефону вже два дні
+        val handle = a.store.get("handle")!!
+        // Шахрай знає пароль, але без другого підтвердження не читає й не пише.
+        val s = phone()
+        s.login(handle, null, "пароль власника 1", "Шахрай")
+        assertTrue(s.loginWaiting)
+        f.sendText(a.userId, "таємне"); f.flushOutbox()
+        assertFailsWith<ApiException> { s.sync() }
+        assertFailsWith<ApiException> { s.sendText(f.userId, "дай гроші"); s.flushOutbox(); s.api.post("/v1/send", org.json.JSONObject().put("to", f.userId).put("id", "x1").put("type", 0).put("body", "x")) }
+        a.sync(); assertTrue(a.messages(f.userId).any { it.text == "таємне" })
+        // Ніхто не відповів добу — вхід шахрая відкрився сам; шахрай молодий телефон і не може міняти захист.
+        shift(a, 25L * 3600_000)
+        assertEquals("active", s.loginStatus().getString("role"))
+        assertFailsWith<ApiException> { s.setMasterPassword("новий від шахрая", "", "пароль власника 1") }
+        assertFailsWith<ApiException> { s.setTfa(false, "пароль власника 1") }
+        assertFailsWith<ApiException> { s.logoutOthers() }
+        // Власник заходить через Google і пароль — одразу робочий; шахрай не може відхилити цей вхід.
+        val o = phone()
+        o.store.put("pending_google_user", a.userId)
+        o.login(null, testTicket(o, sub), "пароль власника 1", "Власник знову")
+        assertFalse(o.loginWaiting)
+        o.sync()
+        val oid = o.store.get("device_id")!!
+        // Шахрай тисне «Ні, це не я» на вході власника — власник лишається в акаунті.
+        try { s.answerLogin(false, oid) } catch (e: ApiException) { }
+        o.sync()
+        assertTrue(o.devices().getJSONArray("devices").let { d -> (0 until d.length()).any { d.getJSONObject(it).getString("device_id") == oid && d.getJSONObject(it).getString("role") == "active" } })
+        assertFailsWith<ApiException> { s.sync() }   // старий телефон шахрая більше нічого не отримує
+        // Забутий пароль через Google: Google, потім «Так, це я» на телефоні власника, новий пароль.
+        val r = phone()
+        r.resetStart(handle, "Після забутого")
+        assertFailsWith<ApiException> { r.loginGoogle(testTicket(r, "чужий-google")) }
+        val g = r.loginGoogle(testTicket(r, sub))
+        assertFalse(g.getBoolean("confirmed"))
+        val pend = o.devices().getJSONObject("pending")
+        assertEquals(r.store.get("device_id"), pend.getString("device_id"))
+        o.answerLogin(true, pend.getString("device_id"))
+        assertEquals("active", r.loginStatus().getString("role"))
+        r.setMasterPassword("зовсім новий пароль", "")
+        r.sync()
+    }
+
+    /** Зб. 10, пункт 11: код із пошти — 5 спроб, потім код не діє; ліміт листів. */
+    @Test fun emailCodeLimits() {
+        val a = phone("Поштар")
+        a.setMasterPassword("пароль поштаря 1", "")
+        a.emailStart("p@example.invalid", "пароль поштаря 1")
+        val code = a.testCode()
+        repeat(5) { assertFailsWith<ApiException> { a.emailVerify(if (code == "111111") "222222" else "111111") } }
+        assertFailsWith<ApiException> { a.emailVerify(code) }   // після 5 помилок навіть правильний не діє
+        // Не більше 5 листів на годину: 1 уже був, ще 4 можна, шостий — ні.
+        repeat(4) { a.emailStart("p@example.invalid", "пароль поштаря 1") }
+        assertFailsWith<ApiException> { a.emailStart("p@example.invalid", "пароль поштаря 1") }
+    }
+
+    /** Зб. 10, пункт 8: двофакторний вхід через пошту, очікування нового телефона, «Так, це я», «Забув пароль». */
+    @Test fun twoFactorLogin() {
+        val a = phone("Аня"); val f = phone("Друг"); friends(a, f)
+        a.setMasterPassword("довгий пароль 123", "")
+        // Без другого способу ввімкнути не можна.
+        assertFailsWith<ApiException> { a.setTfa(true, "довгий пароль 123") }
+        a.emailStart("anya@example.invalid", "довгий пароль 123")
+        assertFailsWith<ApiException> { a.emailVerify("000000") }
+        a.emailVerify(a.testCode())
+        assertFailsWith<ApiException> { a.setTfa(true, "неправильний") }
+        a.setTfa(true, "довгий пароль 123")
+        assertTrue(a.tfaState().getBoolean("on"))
+        val handle = a.store.get("handle")!!
+        // Новий телефон: пароль правильний, але вхід чекає підтвердження.
+        val n = phone()
+        n.login(handle, null, "довгий пароль 123", "Новий")
+        assertTrue(n.loginWaiting)
+        assertFailsWith<ApiException> { n.sync() }
+        assertFailsWith<ApiException> { n.refreshContacts() }
+        // Старий телефон працює далі й бачить попередження.
+        f.sendText(a.userId, "ще тут"); f.flushOutbox(); a.sync()
+        assertTrue(a.messages(f.userId).any { it.text == "ще тут" })
+        assertTrue(a.devices().optJSONObject("pending") != null)
+        // Чужа пошта — відповідь та сама, коду немає.
+        n.loginEmailStart("chuzha@example.invalid")
+        // Своя пошта: код, вхід підтверджено.
+        n.loginEmailStart("anya@example.invalid")
+        assertTrue(n.loginEmailVerify(n.testCode()).getBoolean("confirmed"))
+        assertFalse(n.loginWaiting)
+        n.sync()
+        // Старий телефон більше не отримує повідомлень.
+        assertFailsWith<ApiException> { a.sync() }
+        // Вимкнути — лише з другим підтвердженням.
+        assertFailsWith<ApiException> { n.setTfa(false, "довгий пароль 123") }
+        n.emailStart("anya@example.invalid", purpose = "second")
+        n.setTfa(false, "довгий пароль 123", code = n.testCode())
+        assertFalse(n.tfaState().getBoolean("on"))
+        n.setTfa(true, "довгий пароль 123")
+        // «Забув пароль»: пошта, потім «Так, це я» на телефоні, потім новий пароль.
+        val r = phone()
+        r.resetStart(handle, "Після забутого пароля")
+        assertTrue(r.loginWaiting); assertTrue(r.mustSetPassword)
+        r.loginEmailStart("anya@example.invalid")
+        val res = r.loginEmailVerify(r.testCode())
+        assertFalse(res.getBoolean("confirmed"))
+        assertTrue(res.getLong("restricted_until") > System.currentTimeMillis())
+        val pend = n.devices().getJSONObject("pending")
+        n.answerLogin(true, pend.getString("device_id"))
+        assertEquals("active", r.loginStatus().getString("role"))
+        r.setMasterPassword("новий пароль 456", "")
+        assertTrue(r.tfaState().getBoolean("has_password"))
+        assertFalse(r.tfaState().getBoolean("must_set_password"))
+    }
+
+    /** Зб. 10, пункт 13В: знак «друкує» — через відкрите з'єднання, зашифрований, у групі теж; вимкнений — не йде. */
+    @Test fun typingIndicator() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        a.sendText(b.userId, "привіт"); a.flushOutbox(); b.sync(); b.sendText(a.userId, "і тобі"); b.flushOutbox(); a.sync()
+        val got = java.util.concurrent.CopyOnWriteArrayList<Event.Typing>()
+        b.addListener { if (it is Event.Typing) got.add(it) }
+        c.addListener { if (it is Event.Typing) got.add(it) }
+        a.connect {}; b.connect {}; c.connect {}
+        var t = 0; while (!(a.online && b.online && c.online) && t < 100) { Thread.sleep(100); t++ }
+        a.sendTyping(b.userId, "t")
+        t = 0; while (got.none { it.chatId == a.userId && it.state == "t" } && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.chatId == a.userId && it.user == a.userId && it.state == "t" }, "Богдан бачить, що Аня друкує")
+        // Повтор швидше ніж за 4 секунди не йде.
+        val before = got.size; a.sendTyping(b.userId, "t"); Thread.sleep(800); assertEquals(before, got.size)
+        // Перестала — знак «перестав» іде одразу.
+        a.sendTyping(b.userId, ""); t = 0; while (got.none { it.state.isEmpty() } && t < 60) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.state.isEmpty() })
+        // Група: Вірко бачить «Аня записує голосове».
+        val g = a.createGroup("Друкарі", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        a.sendText(g.id, "перше"); a.flushOutbox(); b.sync(); c.sync()
+        Thread.sleep(1200)
+        a.sendTyping(g.id, "v")
+        t = 0; while (got.none { it.chatId == g.id && it.state == "v" } && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(got.any { it.chatId == g.id && it.user == a.userId && it.state == "v" }, "у групі видно, хто записує")
+        // «Показувати, що я друкую» вимкнено — нічого не йде.
+        a.setSetting("show_typing", false); got.clear(); Thread.sleep(1200)
+        a.sendTyping(b.userId, "t"); Thread.sleep(1500)
+        assertTrue(got.isEmpty())
+        a.disconnect(); b.disconnect(); c.disconnect()
+    }
+
+    /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
+    @Test fun reconnectsAfterDropAndSyncs() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val woke = java.util.concurrent.atomic.AtomicInteger()
+        b.connect { woke.incrementAndGet(); try { b.sync() } catch (e: Exception) { } }
+        var t = 0; while (!b.online && t < 100) { Thread.sleep(100); t++ }
+        assertTrue(b.online, "перше підключення")
+        val before = woke.get()
+        b.dropSocketForTest()
+        t = 0; while (b.online && t < 50) { Thread.sleep(100); t++ }
+        a.sendText(b.userId, "поки не було зв'язку")
+        // Пауза 2 секунди, потім нове підключення і sync().
+        t = 0; while (b.messages(a.userId).none { it.text == "поки не було зв'язку" } && t < 150) { Thread.sleep(100); t++ }
+        assertTrue(b.messages(a.userId).any { it.text == "поки не було зв'язку" }, "повідомлення після перепідключення")
+        assertTrue(woke.get() > before); assertTrue(b.socketOpen)
+        // Зміна мережі: одразу нове з'єднання.
+        b.reconnectNow()
+        t = 0; while (!b.socketOpen && t < 50) { Thread.sleep(100); t++ }
+        assertTrue(b.socketOpen)
+        b.disconnect(); Thread.sleep(3000); assertFalse(b.socketOpen, "після disconnect не підключається знову")
     }
 
     @Test fun newPhoneWithPasswordAndBackup() {

@@ -38,9 +38,15 @@ class MainActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (app.vault.get("pickle_key") == null || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        if (!app.messengerReady || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        // Зб. 10: вхід ще чекає підтвердження — спершу екран очікування.
+        if (m.loginWaiting) { startActivity(Intent(this, WaitLoginActivity::class.java)); finish(); return }
         try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
         val root = ui.vertical()
+        // Зб. 10, пункт 10: кнопка з іменем поточного акаунта — дотик відкриває вибір.
+        accountButton = ui.flatButton("", 0xFFFFFFFF.toInt()) { Accounts.choose(this) }.apply { setBackgroundColor(p.blueDark) }
+        root.addView(accountButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        updateAccountButton()
         root.addView(tabBar())
         status = ui.text("", 15, p.onYellow).apply {
             setBackgroundColor(p.yellow); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)); visibility = View.GONE
@@ -65,10 +71,10 @@ class MainActivity : BaseActivity() {
      * Тому один раз після входу питаємо. «Так» вмикає «Завжди на зв'язку», «Пізніше» — нічого не змінює.
      */
     private fun askInstantOnce() {
-        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) return
+        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) { offerTfaOnce(this); return }
         m.setSetting("instant_asked", true)
         android.app.AlertDialog.Builder(this).setTitle(R.string.instant_title).setMessage(R.string.instant_text)
-            .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this) }
+            .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this); Diagnostics.askBattery(this) }
             .setNegativeButton(R.string.later, null).show()
     }
 
@@ -100,6 +106,7 @@ class MainActivity : BaseActivity() {
         super.onStart()
         m.addListener(listener)
         refresh()
+        updateAccountButton()
         // Повернулися з налаштувань або дзвінка: вкладка одразу показує нові значення (ім'я, журнал дзвінків).
         if (started && (tab == 3 || tab == 1)) showTab(tab)
         started = true
@@ -110,7 +117,7 @@ class MainActivity : BaseActivity() {
 
     private fun onEvent(e: Event) {
         when (e) {
-            is Event.ChatsChanged, is Event.MessagesChanged, is Event.GroupChanged -> chatAdapter?.reload()
+            is Event.ChatsChanged, is Event.MessagesChanged, is Event.GroupChanged -> { chatAdapter?.reload(); updateAccountButton() }
             is Event.ContactsChanged -> { friendsView?.reload(); chatAdapter?.reload() }
             is Event.Connection -> updateStatus()
             is Event.CallsChanged -> callsList?.let { fillCalls(it) }
@@ -131,6 +138,14 @@ class MainActivity : BaseActivity() {
     }
 
     private fun refresh() { chatAdapter?.reload(); friendsView?.reload(); updateStatus() }
+
+    private var accountButton: android.view.View? = null
+    private fun updateAccountButton() {
+        val b = accountButton as? android.widget.TextView ?: return
+        val name = app.accountName(app.current)
+        b.text = getString(R.string.account_button, name)
+        b.contentDescription = Accounts.label(this, app.current)
+    }
 
     private fun tabBar(): LinearLayout {
         val bar = ui.horizontal().apply { setBackgroundColor(p.blueDark); setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(2)) }
