@@ -55,6 +55,12 @@ fun main(args: Array<String>) {
     softUntil("s_voice", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing } }?.let { mark("got-voice.ok") }
     // Зб. 10: другий спосіб запису (утримання) — друге голосове.
     softUntil("s_voice", 300) { p.sync(); if (p.messages(phone).count { it.kind == MsgKind.VOICE && !it.outgoing } >= 2) true else null }?.let { mark("got-voice2.ok") }
+    // Зб. 10, 13Д: два голосові підряд (подвійний дотик). Записуємо тривалість кожного, щоб побачити, чи не обрізано початок.
+    softUntil("s_voice2", 300) { p.sync(); if (p.messages(phone).count { it.kind == MsgKind.VOICE && !it.outgoing } >= 4) true else null }?.let {
+        val d = p.messages(phone).filter { it.kind == MsgKind.VOICE && !it.outgoing }.map { it.media?.duration ?: 0 }
+        File(dir, "voice-durations.txt").writeText(d.joinToString(" "))
+        mark("got-voice4.ok")
+    }
 
     // Програма закрита: повідомлення має прийти сповіщенням.
     if (softUntil("s_closed", 400) { if (File(dir, "closed.ok").exists()) true else null } != null) {
