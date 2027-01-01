@@ -241,6 +241,20 @@ class ScreensTest {
         Calls.preview(Calls.State.IDLE, "", false, app())
     }
 
+    /** Зб. 11, пункт 6: англійська мова — вибір у налаштуваннях, написи англійською, потім назад українська. */
+    @Test fun englishLanguage() {
+        demoData(false)
+        try {
+            Lang.set(app(), Lang.EN)
+            val a = open(MainActivity::class.java)
+            waitText(a, "Chats"); shot(a, "svitla-50-english-chats")
+            val st = open(SettingsActivity::class.java)
+            waitText(st, "My profile"); shot(st, "svitla-51-english-settings")
+        } finally { Lang.set(app(), Lang.UK) }
+        val b = open(MainActivity::class.java)
+        waitText(b, "Чати")
+    }
+
     /** Зб. 11, пункт 8: другий виклик, утримання, перемикання, завершення кожної, відхилення, «сам поклав слухавку». */
     @Test fun secondCallAndHold() {
         demoData(false)

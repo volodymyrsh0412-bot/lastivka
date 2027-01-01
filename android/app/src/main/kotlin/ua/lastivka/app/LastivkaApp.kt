@@ -28,6 +28,9 @@ class LastivkaApp : Application() {
     lateinit var lock: AppLock
     lateinit var notifier: Notifier
 
+    // Зб. 11: вибрана мова і для написів самої програми (сповіщення, служби).
+    override fun attachBaseContext(base: Context) { super.attachBaseContext(Lang.wrap(base)) }
+
     override fun onCreate() {
         super.onCreate()
         if (CrashReport.isReportProcess()) return

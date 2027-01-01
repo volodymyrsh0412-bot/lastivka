@@ -28,6 +28,8 @@ abstract class BaseActivity : Activity() {
     open val needsAccount = true
     open val lockable = true
 
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(Lang.wrap(newBase)) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val theme = if (app.messengerReady) m.setting("theme", "system") else "system"
         val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }

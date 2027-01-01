@@ -30,6 +30,9 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="lang_en">English</string>
+    <string name="lang_system">Як у телефоні</string>
+    <string name="lang_changed">Мова зміниться, коли екран відкриється знову.</string>
     <string name="call_switch">Перемкнути</string>
     <string name="call_second_ringing">Дзвонить %1$s</string>
     <string name="call_second_sub">Другий виклик під час розмови</string>

@@ -335,8 +335,15 @@ class SettingsActivity : BaseActivity() {
 
     // 9. Мова
     private fun language() {
-        body.addView(RadioGroup(this).apply { addView(RadioButton(context).apply { text = getString(R.string.lang_uk); isChecked = true; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48) }) })
-        body.addView(ui.text(getString(R.string.lang_more_later), 15, p.text2))
+        // Зб. 11, пункт 6: українська, English або як у телефоні.
+        val now = Lang.code(this)
+        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.EN to R.string.lang_en, Lang.SYSTEM to R.string.lang_system)
+        body.addView(RadioGroup(this).apply {
+            for ((c, label) in opts) addView(RadioButton(context).apply {
+                text = getString(label); isChecked = c == now; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48)
+                setOnClickListener { if (c != Lang.code(this@SettingsActivity)) { Lang.set(this@SettingsActivity, c); toast(getString(R.string.lang_changed)); recreate() } }
+            })
+        })
     }
 
     // 10. Допомога
