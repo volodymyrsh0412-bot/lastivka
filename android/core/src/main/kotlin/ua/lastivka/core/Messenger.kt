@@ -22,6 +22,9 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Події для екранів і сповіщень. */
+/** 12: що можна отримати від людини з кімнати, яка не друг (звичайні листи, позначки, зміни, реакції, «друкує»). */
+internal val ROOM_DIRECT_KINDS = setOf("text", "voice", "photo", "file", "video", "edit", "delete", "react", "receipt", "ping", "typing")
+
 sealed class Event {
     object ChatsChanged : Event()
     object ContactsChanged : Event()
@@ -53,6 +56,19 @@ sealed class Event {
     object CallsChanged : Event()
     /** 11.6: повідомлення видалили в обох — воно зникає без напису. wasUnread — його ще не прочитали (прибрати сповіщення). */
     data class Deleted(val chatId: String, val msgId: String, val wasUnread: Boolean) : Event()
+    // 12: кімнати «Вітальні»
+    object RoomsChanged : Event()
+    data class RoomChanged(val room: String) : Event()
+    /** Сигнал з'єднання від людини з кімнати (уже розшифрований і перевірений: вона прийнята в цю кімнату). */
+    data class RoomSignal(val room: String, val from: String, val data: JSONObject) : Event()
+    data class RoomRequest(val room: String, val user: String, val nick: String, val name: String, val roomName: String) : Event()
+    data class RoomAdded(val room: String, val name: String) : Event()
+    data class RoomRemoved(val room: String) : Event()
+    data class RoomDeleted(val room: String, val name: String) : Event()
+    /** event: enter, leave, gone (зник без «вийшов»). */
+    data class RoomPresence(val room: String, val user: String, val nick: String, val event: String) : Event()
+    data class RoomCall(val room: String, val name: String, val nick: String) : Event()
+    data class RoomBoard(val room: String, val text: String) : Event()
 }
 
 /**
@@ -80,6 +96,22 @@ class Messenger(
     fun addListener(l: (Event) -> Unit) { listeners.add(l) }
     fun removeListener(l: (Event) -> Unit) { listeners.remove(l) }
     private fun emit(e: Event) { for (l in listeners) try { l(e) } catch (x: Exception) { /* екран закрито */ } }
+
+    /** 12: кімнати «Вітальні». */
+    val rooms = Rooms(this)
+    internal fun emitRoom(e: Event) = emit(e)
+    internal fun payload(kind: String) = basePayload(kind, newMsgId(), System.currentTimeMillis())
+    internal fun encryptForPeer(peer: String, plaintext: String) = synchronized(lock) { encryptFor(peer, plaintext) }
+
+    /** Чат з людиною з кімнати. Назва — її псевдонім; отримувач першого повідомлення бачить, з якої воно кімнати. */
+    internal fun ensureRoomDirectChat(peer: String, nick: String, roomName: String, incomingFirst: Boolean): Chat {
+        val existed = store.chat(peer)
+        val c = existed ?: Chat(peer, ChatKind.DIRECT, store.contact(peer)?.name?.takeIf { store.contact(peer)?.state == "friend" } ?: nick)
+        if (existed == null) store.saveChat(c)
+        if (incomingFirst) addSystemMessage(peer, w("room_dm_from", "room" to roomName))
+        emit(Event.ChatsChanged)
+        return c
+    }
 
     // ---------------------------------------------------------------- акаунт
 
@@ -402,7 +434,7 @@ class Messenger(
      */
     @Volatile var savedTitle: String = ""
 
-    fun chatList(): List<Chat> = store.chats().onEach { if (it.id == ChatKind.SAVED_ID && savedTitle.isNotEmpty()) it.title = savedTitle }
+    fun chatList(): List<Chat> = store.chats().filter { it.kind != Rooms.KIND_ROOM }.onEach { if (it.id == ChatKind.SAVED_ID && savedTitle.isNotEmpty()) it.title = savedTitle }
         .sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.lastTs })
 
     /**
@@ -422,6 +454,10 @@ class Messenger(
         store.chat(chatId)?.title?.takeIf { it.isNotEmpty() }?.let { return it }
         return store.contact(chatId)?.name ?: store.group(chatId)?.name ?: ""
     }
+
+    /** 12: у чаті кімнати «Вітальні» люди бачать лише псевдоніми (навіть друзів). */
+    fun senderName(chatId: String, user: String): String =
+        if (user != userId && rooms.isRoom(chatId)) rooms.room(chatId)?.nickOf(user)?.takeIf { it.isNotEmpty() } ?: w("unknown") else nameOf(user)
 
     fun nameOf(user: String): String = when (user) {
         userId -> myName
@@ -592,6 +628,7 @@ class Messenger(
         media.onDrive = false
         store.updateMessage(m)
         emit(Event.MessagesChanged(m.chatId))
+        try { onMediaSaved?.invoke(out.length()) } catch (e: Exception) { }
         return out
     }
 
@@ -657,6 +694,7 @@ class Messenger(
         media.onDrive = false
         store.updateMessage(m)
         emit(Event.MessagesChanged(m.chatId))
+        try { onMediaSaved?.invoke(out.length()) } catch (e: Exception) { }
         return out
     }
 
@@ -724,6 +762,13 @@ class Messenger(
                         val chan = store.group(o.group)?.channel == true && !payload.optBoolean("comment")
                         api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")).put("store", chan))
                         JSONObject().put("stored", true)
+                    } else if (store.contact(o.to)?.state != "friend" && store.get("dmroom_${o.to}") != null) {
+                        // 12: людина з кімнати, не друг. Сервер пропустить, лише поки ми обоє прийняті в цю кімнату.
+                        try {
+                            api.post("/v1/rooms/${store.get("dmroom_${o.to}")}/olm", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
+                        } catch (e: ApiException) {
+                            if (e.code == "not_member" || e.code == "no_room") { store.put("dmroom_${o.to}", null); JSONObject().put("stored", false).put("reason", "room_gone") } else throw e
+                        }
                     } else {
                         api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
                             .getJSONArray("results").getJSONObject(0)
@@ -737,6 +782,7 @@ class Messenger(
                         if (!res.optBoolean("stored") && res.optString("reason") == "not_allowed") {
                             addSystemMessage(chatId, w("not_sent_friends"))
                         }
+                        if (!res.optBoolean("stored") && res.optString("reason") == "room_gone") addSystemMessage(chatId, w("room_dm_gone"))
                         emit(Event.MessagesChanged(chatId))
                     }
                 } catch (e: ApiException) {
@@ -786,7 +832,7 @@ class Messenger(
     }
 
     fun deleteForBoth(m: Message) {
-        if (!m.outgoing) return deleteForMe(m)
+        if (!m.outgoing && rooms.room(m.chatId)?.owner != userId) return deleteForMe(m)
         // 11.6: зникає без напису; текст і файл стираються, у тому числі завантажений файл у мене.
         markDeleted(m)
         sendToChat(m.chatId, basePayload("delete", newMsgId(), System.currentTimeMillis()).put("target", m.msgId))
@@ -1378,6 +1424,13 @@ class Messenger(
                     return
                 }
                 val p = JSONObject(plaintext)
+                // 12: через кімнату — сигнали з'єднання й повідомлення людині з кімнати (сервер перевірив, що обоє в кімнаті).
+                if (viaGroup.isNotEmpty() && p.optString("k") != "room_key" && rooms.isRoom(viaGroup)) {
+                    if (store.contact(sender)?.state == "blocked") return
+                    if (p.optString("k") in ROOM_DIRECT_KINDS) { if (!rooms.onOlm(viaGroup, sender, p, raw.optLong("ts"))) handlePayload(sender, p, null, raw.optLong("ts")) }
+                    else if (p.optString("k") == "rsig") rooms.onOlm(viaGroup, sender, p, raw.optLong("ts"))
+                    return
+                }
                 // Через групу дозволено лише ключі групи.
                 if (viaGroup.isNotEmpty() && p.optString("k") != "room_key") return
                 handlePayload(sender, p, null, raw.optLong("ts"))
@@ -1499,7 +1552,7 @@ class Messenger(
                 val target = p.getString("target")
                 val m = store.message(chatId, target)
                 if (m == null) store.put(tombKey(chatId, target), sender)  // «видалити» прийшло раніше за саме повідомлення
-                else if (m.sender == sender) markDeleted(m)
+                else if (m.sender == sender || (group != null && rooms.room(group)?.owner == sender)) markDeleted(m)  // 12: адміністратор кімнати видаляє будь-яке
             }
             "react" -> store.message(chatId, p.getString("target"))?.let {
                 val e = p.optString("emoji")
@@ -1589,8 +1642,14 @@ class Messenger(
             MsgKind.VIDEO -> settingBool("auto_video", false)
             else -> false
         }
-        if (want && (m.media?.size ?: 0) < 30L * 1024 * 1024) try { downloadMedia(m) } catch (e: Exception) { /* кнопка «Завантажити» */ }
+        // Доповнення 1 до 12: межа місця на телефоні (одна на всі акаунти) — вирішує програма. Межу досягнуто — лишається кнопка «Завантажити».
+        if (want && (m.media?.size ?: 0) < 30L * 1024 * 1024 && mayAutoDownload?.invoke(m) != false) try { downloadMedia(m) } catch (e: Exception) { /* кнопка «Завантажити» */ }
     }
+
+    /** Доповнення 1 до 12: чи можна завантажити файл самостійно (межа місця). null — можна. */
+    @Volatile var mayAutoDownload: ((Message) -> Boolean)? = null
+    /** Доповнення 1 до 12: файл збережено на телефоні (скільки байтів) — програма рахує зайняте місце. */
+    @Volatile var onMediaSaved: ((Long) -> Unit)? = null
 
     private fun handleSystem(e: JSONObject, ts: Long) {
         when (e.optString("kind")) {
@@ -1621,6 +1680,7 @@ class Messenger(
             }
             "keys_changed" -> try { fetchProfile(e.getString("user")); emit(Event.ContactsChanged) } catch (x: IOException) { }
             "group" -> onGroupInfo(e.getString("group"), e.optJSONObject("info"), e, ts)
+            else -> if (e.optString("kind").startsWith("room_")) rooms.onSystem(e)
         }
     }
 

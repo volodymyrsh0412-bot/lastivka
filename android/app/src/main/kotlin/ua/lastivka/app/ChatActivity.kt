@@ -239,7 +239,7 @@ class ChatActivity : BaseActivity() {
         val tv = typingView ?: return
         if (typists.isEmpty()) { tv.visibility = View.GONE; Typewriter.stop(); return }
         val voice = typists.values.all { it.first == "v" }
-        val names = typists.keys.map { m.nameOf(it) }
+        val names = typists.keys.map { m.senderName(chatId, it) }
         tv.text = when {
             !isGroup -> getString(if (voice) R.string.typing_voice else R.string.typing)
             names.size == 1 -> getString(if (voice) R.string.typing_voice_who else R.string.typing_who, names[0])
@@ -383,6 +383,7 @@ class ChatActivity : BaseActivity() {
     private fun openGroup(show: String) = startActivity(Intent(this, GroupActivity::class.java).putExtra("group", chatId).putExtra("show", show))
 
     private fun openInfo() {
+        if (m.rooms.isRoom(chatId)) { startActivity(Intent(this, RoomActivity::class.java).putExtra("room", chatId)); return }
         if (isGroup) startActivity(Intent(this, GroupActivity::class.java).putExtra("group", chatId))
         else startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId))
     }
@@ -393,6 +394,12 @@ class ChatActivity : BaseActivity() {
      */
     private fun moreMenu() {
         val chat = m.store.chat(chatId) ?: return
+        // 12: чат кімнати «Вітальні» — без тем, учасників і налаштувань групи: усе це на екрані кімнати.
+        if (m.rooms.isRoom(chatId)) {
+            val ri = listOf(getString(R.string.search_in_chat) to { searchInChat() }, getString(R.string.room_open) to { openInfo() })
+            choose(getString(R.string.more), ri.map { it.first }) { ri[it].second() }
+            return
+        }
         val g = m.store.group(chatId)
         val admin = g?.isAdmin(m.userId) == true
         val items = mutableListOf<Pair<String, () -> Unit>>()
@@ -417,7 +424,7 @@ class ChatActivity : BaseActivity() {
         // 6.4: де мене згадали або відповіли мені.
         if (isGroup) { val ment = m.mentionsOfMe(chatId); items.add(getString(R.string.mentions_row, ment.size) to {
             if (ment.isEmpty()) info(getString(R.string.mentions_row, 0), getString(R.string.mentions_none))
-            else choose(getString(R.string.mentions_row, ment.size), ment.map { "${m.nameOf(it.sender)}: ${m.previewText(it).take(80)}" }) { i ->
+            else choose(getString(R.string.mentions_row, ment.size), ment.map { "${m.senderName(it.chatId, it.sender)}: ${m.previewText(it).take(80)}" }) { i ->
                 val msg = ment[i]
                 if (msg.commentOf.isNotEmpty()) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", chatId).putExtra("comments_of", msg.commentOf))
                 else { if (currentTopic != null && msg.topic != currentTopic) { currentTopic = null; reload(); updateSubtitle() }; focusMessage(msg.msgId) }
@@ -672,7 +679,7 @@ class ChatActivity : BaseActivity() {
                     else System.currentTimeMillis() - searchDays * 86_400_000L
                 val found = m.search(chatId, e.text.toString(), searchWho, from).filter { g -> m.store.group(chatId)?.channel != true || g.commentOf.isEmpty() }
                 if (found.isEmpty()) { say(getString(R.string.nothing_found)); info(getString(R.string.search_in_chat), getString(R.string.nothing_found)); return@setPositiveButton }
-                choose(getString(R.string.found_n, found.size), found.reversed().map { "${if (it.outgoing) getString(R.string.you) else m.nameOf(it.sender)}, ${android.text.format.DateUtils.formatDateTime(this, it.ts, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)}: ${m.previewText(it).take(80)}" }) { i ->
+                choose(getString(R.string.found_n, found.size), found.reversed().map { "${if (it.outgoing) getString(R.string.you) else m.senderName(it.chatId, it.sender)}, ${android.text.format.DateUtils.formatDateTime(this, it.ts, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)}: ${m.previewText(it).take(80)}" }) { i ->
                     val msg = found.reversed()[i]
                     // Знайдене в іншій темі: показуємо всі повідомлення, щоб воно було в стрічці.
                     if (currentTopic != null && msg.topic != currentTopic) { currentTopic = null; reload(); updateSubtitle() }
@@ -1196,11 +1203,11 @@ class ChatActivity : BaseActivity() {
     private fun setReply(msg: Message) {
         replyTo = msg; editing = null
         replyBar.removeAllViews()
-        replyBar.addView(ui.text(getString(R.string.replying_to, m.nameOf(msg.sender), m.previewText(msg).take(60)), 15, p.text2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        replyBar.addView(ui.text(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), m.previewText(msg).take(60)), 15, p.text2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         replyBar.addView(ui.icon(R.drawable.ic_close, getString(R.string.cancel_reply), p.text) { clearReply() })
         replyBar.visibility = View.VISIBLE
         input.requestFocus()
-        announce(getString(R.string.replying_to, m.nameOf(msg.sender), m.previewText(msg).take(60)))
+        announce(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), m.previewText(msg).take(60)))
     }
 
     private fun startEdit(msg: Message) {
@@ -1236,7 +1243,7 @@ class ChatActivity : BaseActivity() {
     private val readStyle by lazy { ua.lastivka.core.TimeStyle.decode(m.setting("mfs", "")) }
 
     fun describe(msg: Message): String {
-        val who = if (msg.outgoing) getString(R.string.you) else if (msg.kind == MsgKind.SYSTEM) "" else m.nameOf(msg.sender)
+        val who = if (msg.outgoing) getString(R.string.you) else if (msg.kind == MsgKind.SYSTEM) "" else m.senderName(msg.chatId, msg.sender)
         val textParts = mutableListOf<String>()
         if (msg.forwarded) textParts.add(getString(R.string.forwarded_mark))
         if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { textParts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
@@ -1253,7 +1260,7 @@ class ChatActivity : BaseActivity() {
         })
         if (msg.edited) parts.add(getString(R.string.edited))
         m.store.group(chatId)?.takeIf { it.channel && msg.commentOf.isEmpty() && msg.kind != MsgKind.SYSTEM }?.let { ch ->
-            if (ch.perm("sign", false)) parts.add(getString(R.string.post_signed, if (msg.outgoing) m.myName else m.nameOf(msg.sender)))
+            if (ch.perm("sign", false)) parts.add(getString(R.string.post_signed, if (msg.outgoing) m.myName else m.senderName(msg.chatId, msg.sender)))
             if (ch.perm("views")) viewCounts[msg.msgId]?.let { parts.add(getString(R.string.post_views, it)) }
         }
         // 4.2: «Коментарі, 12, нових 3» прямо в рядку допису (у групі — «Відповіді в гілці»).
@@ -1321,11 +1328,11 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
             background = ui.rounded(if (msg.outgoing) p.bubbleMe else p.bubbleThem, 16)
             setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(6))
         }
-        if (!msg.outgoing && a.intent.let { m.store.group(msg.chatId) != null }) bubble.addView(TextView(a).apply { text = m.nameOf(msg.sender); setTextColor(p.blue); textSize = 14f; setTypeface(null, Typeface.BOLD) })
+        if (!msg.outgoing && a.intent.let { m.store.group(msg.chatId) != null }) bubble.addView(TextView(a).apply { text = m.senderName(msg.chatId, msg.sender); setTextColor(p.blue); textSize = 14f; setTypeface(null, Typeface.BOLD) })
         if (msg.forwarded) bubble.addView(ui.text(a.getString(R.string.forwarded_mark), 13, p.text2))
         // 11.6: відповідь на видалене — звичайне повідомлення, без цитати.
         if (msg.replyTo.isNotEmpty()) m.store.message(msg.chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { r ->
-            bubble.addView(ui.text("${m.nameOf(r.sender)}: ${m.previewText(r).take(60)}", 13, p.text2).apply { background = ui.rounded(p.surface, 8); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)) })
+            bubble.addView(ui.text("${m.senderName(r.chatId, r.sender)}: ${m.previewText(r).take(60)}", 13, p.text2).apply { background = ui.rounded(p.surface, 8); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)) })
         }
         when {
             msg.deleted -> bubble.addView(ui.text(a.getString(R.string.message_deleted), ts.toInt(), p.text2).apply { setTypeface(null, Typeface.ITALIC) })

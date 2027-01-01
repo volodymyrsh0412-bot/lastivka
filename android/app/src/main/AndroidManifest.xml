@@ -41,6 +41,7 @@
 
     <application
         android:usesCleartextTraffic="${CLEARTEXT}"
+        android:networkSecurityConfig="@xml/network_security"
         android:name=".LastivkaApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -61,6 +62,7 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="lastivka" android:host="invite"/>
                 <data android:scheme="lastivka" android:host="group"/>
+                <data android:scheme="lastivka" android:host="room"/>
             </intent-filter>
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
@@ -68,6 +70,7 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="${SERVER_HOST}" android:path="/i"/>
                 <data android:scheme="https" android:host="${SERVER_HOST}" android:path="/g"/>
+                <data android:scheme="https" android:host="${SERVER_HOST}" android:path="/k"/>
             </intent-filter>
         </activity>
         <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="false"/>
@@ -132,6 +135,15 @@
         <activity android:name=".HelpSettingsActivity" android:exported="false"/>
         <receiver android:name=".ScheduleReceiver" android:exported="false"/>
         <!--FCM_RECEIVER-->
+
+        <!-- 12: «Вітальня» -->
+        <activity android:name=".RoomActivity" android:exported="false" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".RoomSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".JoinRoomActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".CallLogActivity" android:exported="false"/>
+        <activity android:name=".FreeSpaceActivity" android:exported="false"/>
+        <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback"/>
+        <receiver android:name=".RoomReceiver" android:exported="false"/>
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>
     </application>

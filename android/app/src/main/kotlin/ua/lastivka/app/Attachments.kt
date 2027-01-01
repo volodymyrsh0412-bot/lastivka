@@ -89,7 +89,9 @@ object Attachments {
     }
 
     /** Відкрити вкладення іншою програмою (переглядач фото, документів). */
-    fun open(a: BaseActivity, msg: Message) {
+    fun open(a: BaseActivity, msg: Message) = PhoneSpace.askManual(a, msg) { openNow(a, msg) }
+
+    private fun openNow(a: BaseActivity, msg: Message) {
         a.task({ a.m.downloadMedia(msg) }, { f ->
             try {
                 a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(FilesProvider.uri(a, f), msg.media?.mime ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))

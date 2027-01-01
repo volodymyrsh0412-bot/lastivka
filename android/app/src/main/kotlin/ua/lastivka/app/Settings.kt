@@ -41,10 +41,12 @@ object SettingsMenu {
         R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
         R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.call_start_speaker to 4, R.string.call_waiting_setting to 4, R.string.raise_to_record to 4, R.string.voice_words to 4, R.string.show_typing to 2,
         R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
+        R.string.space_phone to 5, R.string.space_drive to 5, R.string.space_search_words to 5, R.string.space_free to FreeSpaceActivity::class.java,
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
         R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
+        R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
@@ -68,11 +70,12 @@ object SettingsMenu {
         col.addView(sectionBox)
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(e: android.text.Editable) {
-                val q = e.toString().trim().lowercase()
+                // Апостроф будь-який: «пам'ять», «пам’ять», «памʼять».
+                val q = e.toString().trim().lowercase().replace('\'', '’').replace('ʼ', '’')
                 results.removeAllViews()
                 if (q.length < 2) { sectionBox.visibility = View.VISIBLE; return }
                 sectionBox.visibility = View.GONE
-                val found = index.map { a.getString(it.first) to it.second }.filter { it.first.lowercase().contains(q) }.distinctBy { it.first }
+                val found = index.map { a.getString(it.first) to it.second }.filter { it.first.lowercase().replace('\'', '’').replace('ʼ', '’').contains(q) }.distinctBy { it.first }
                 if (found.isEmpty()) results.addView(a.ui.text(a.getString(R.string.settings_search_none), 16, a.p.text2).apply { setPadding(a.ui.dp(16), a.ui.dp(8), a.ui.dp(16), a.ui.dp(8)) })
                 for ((label, target) in found) { results.addView(a.ui.row(label, "") { open(a, target) }); results.addView(a.ui.divider()) }
                 a.say(if (found.isEmpty()) a.getString(R.string.settings_search_none) else a.getString(R.string.settings_found, found.size))
@@ -87,6 +90,9 @@ object SettingsMenu {
             })
             sectionBox.addView(a.ui.divider())
         }
+        // 12: журнал дзвінків переїхав сюди з колишньої вкладки «Дзвінки».
+        sectionBox.addView(a.ui.row(a.getString(R.string.call_log_title), a.getString(R.string.call_log_sub), R.drawable.ic_call) { a.startActivity(Intent(a, CallLogActivity::class.java)) })
+        sectionBox.addView(a.ui.divider())
         // «Про програму» — останній рядок налаштувань: автор, авторське право, ліцензії бібліотек.
         sectionBox.addView(a.ui.row(a.getString(R.string.about), a.getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_info) { a.startActivity(Intent(a, AboutActivity::class.java)) })
         return a.ui.scroll(col)
@@ -380,6 +386,7 @@ class SettingsActivity : BaseActivity() {
     // 10. Допомога
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
+        body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
         // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.
         body.addView(ui.row(getString(R.string.restore_sound), getString(R.string.restore_sound_sub)) {

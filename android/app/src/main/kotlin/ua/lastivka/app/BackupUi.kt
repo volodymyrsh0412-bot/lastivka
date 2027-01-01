@@ -30,9 +30,9 @@ class BackupActivity : BaseActivity() {
     private fun build() {
         body.removeAllViews()
         val sizes = Backup.sizes(m)
-        fun sz(b: Long) = Attachments.size(this, b)
         fun check(key: String, def: Boolean, label: String) = body.addView(ui.check(label, m.settingBool(key, def)) { m.setSetting(key, it); build() })
 
+        spaceSliders()
         body.addView(ui.row(getString(R.string.storage_title), getString(R.string.storage_sub)) { startActivity(Intent(this, StorageActivity::class.java)) })
         body.addView(ui.divider())
         // 7.1 Копія на Google Диску
@@ -49,14 +49,6 @@ class BackupActivity : BaseActivity() {
             check("bk_video", false, label(R.string.bk_video, sizes.video, "bk_video", false))
             radio(R.string.bk_how_often, "bk_freq", "weekly", listOf("daily" to R.string.daily, "weekly" to R.string.weekly, "monthly" to R.string.monthly, "manual" to R.string.manual_only))
             radio(R.string.bk_network, "bk_net", "wifi", listOf("wifi" to R.string.wifi_only, "any" to R.string.wifi_and_mobile))
-            val freeText = ui.text(getString(R.string.drive_checking), 15, p.text2)
-            body.addView(freeText)
-            task({ Drive(m.api.http) { GoogleAuth.accessToken(this) }.quota() }, { q ->
-                val freeGb = (q.free / 1_000_000_000L).toInt().coerceAtMost(200)
-                freeText.text = getString(R.string.drive_free, sz(q.free))
-                val cur = m.setting("bk_space_gb", "5").toInt().coerceAtMost(maxOf(freeGb, 1))
-                body.addView(ui.slider(getString(R.string.drive_space), maxOf(freeGb, 1), cur, { getString(R.string.gb, it) }) { m.setSetting("bk_space_gb", it.toString()) }, body.indexOfChild(freeText) + 1)
-            }, { freeText.text = getString(R.string.drive_unknown) })
             body.addView(ui.button(getString(R.string.backup_now)) { askPasswordThen { pw -> runBackup(pw) } })
             val last = m.store.get("bk_last")?.let { JSONObject(it) }
             body.addView(ui.text(if (last == null) getString(R.string.backup_never) else getString(R.string.backup_last, DateUtils.getRelativeTimeSpanString(last.getLong("ts")), sz(last.getLong("size"))), 15, p.text2))
@@ -70,18 +62,69 @@ class BackupActivity : BaseActivity() {
         check("auto_file", false, getString(R.string.bk_files))
         check("auto_video", false, getString(R.string.bk_video))
         body.addView(ui.text(getString(R.string.auto_download_note), 14, p.text2))
-        val stat = StatFs(filesDir.absolutePath)
-        val freeGb = (stat.availableBytes / 1_000_000_000L).toInt().coerceIn(1, 200)
-        body.addView(ui.slider(getString(R.string.phone_space), freeGb, m.setting("phone_space_gb", "5").toInt().coerceAtMost(freeGb), { getString(R.string.gb, it) }) { m.setSetting("phone_space_gb", it.toString()) })
-        val used = File(filesDir, "lastivka/media").walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        body.addView(ui.text(getString(R.string.phone_used, sz(used)), 15, p.text2))
-        body.addView(ui.button(getString(R.string.free_space), primary = false) { freeSpace() })
 
         // 7.6 Хто не хоче Google
         body.addView(ui.title(getString(R.string.file_backup), 20))
         body.addView(ui.text(getString(R.string.file_backup_explain), 15, p.text2))
         body.addView(ui.button(getString(R.string.save_backup_file), primary = false) { askPasswordThen { pw -> saveFile(pw) } })
     }
+
+    /**
+     * Доповнення 1 до 12: на самому початку два повзунки поруч — «На телефоні» і «На Google Диску», у гігабайтах,
+     * біля кожного — скільки зайнято і скільки вільно. «На Google Диску» видно завжди; без Google він неактивний.
+     */
+    private val spaceCheck = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun spaceSliders() {
+        body.addView(ui.title(getString(R.string.space_title), 20))
+        val row = ui.horizontal().apply { gravity = android.view.Gravity.TOP }
+        // Телефон
+        val phoneBox = ui.vertical()
+        val phoneInfo = ui.text(getString(R.string.space_counting), 14, p.text2)
+        val stat = StatFs(filesDir.absolutePath)
+        val limitGb = PhoneSpace.limitGb(this)
+        val phoneSlider = ui.slider(getString(R.string.space_phone), maxOf(limitGb, 1), limitGb, { getString(R.string.gb, it) }) { gb ->
+            PhoneSpace.setLimitGb(this, gb)
+            spaceCheck.removeCallbacksAndMessages(null)
+            // Межу поставили меншою за зайняте: нічого не видаляється, лише питаємо.
+            spaceCheck.postDelayed({
+                task({ PhoneSpace.used(this) }, { used -> if (used > PhoneSpace.limit(this)) confirm(getString(R.string.space_phone), getString(R.string.space_less_than_used), getString(R.string.space_free)) { startActivity(Intent(this, FreeSpaceActivity::class.java)) } })
+            }, 1500)
+        }
+        phoneBox.addView(phoneSlider); phoneBox.addView(phoneInfo)
+        task({ PhoneSpace.recount(this) }, { used ->
+            val maxGb = ((used + stat.availableBytes) / 1_000_000_000L).toInt().coerceIn(maxOf(limitGb, 1), 500)
+            (phoneSlider.getChildAt(1) as android.widget.SeekBar).max = maxGb
+            phoneInfo.text = getString(R.string.space_used_free, sz(used), sz(stat.availableBytes))
+        })
+        // Google Диск
+        val driveBox = ui.vertical()
+        val connected = GoogleAuth.connected(this)
+        val driveCur = m.setting("bk_space_gb", "5").toInt()
+        val driveSlider = ui.slider(getString(R.string.space_drive), maxOf(driveCur, 1), driveCur, { getString(R.string.gb, it) }) { m.setSetting("bk_space_gb", it.toString()) }
+        val driveSeek = driveSlider.getChildAt(1) as android.widget.SeekBar
+        val driveInfo = ui.text("", 14, p.text2)
+        driveBox.addView(driveSlider); driveBox.addView(driveInfo)
+        if (!connected) {
+            driveSeek.isEnabled = false; driveSlider.alpha = 0.6f
+            driveSeek.stateDescriptionCompat(getString(R.string.space_need_google))
+            driveSeek.contentDescription = getString(R.string.space_drive) + ". " + getString(R.string.space_need_google)
+            driveInfo.text = getString(R.string.space_need_google)
+            driveBox.addView(ui.button(getString(R.string.google_connect), primary = false) { GoogleAuth.start(this, "link") })
+        } else {
+            driveInfo.text = getString(R.string.drive_checking)
+            task({ Drive(m.api.http) { GoogleAuth.accessToken(this) }.quota() }, { q ->
+                driveSeek.max = (minOf(q.free, 2000L * 1_000_000_000L) / 1_000_000_000L).toInt().coerceIn(maxOf(driveCur, 1), 2000)
+                driveInfo.text = getString(R.string.space_used_free, sz(q.usage), if (q.limit <= 0) getString(R.string.space_unlimited) else sz(q.free))
+            }, { driveInfo.text = getString(R.string.drive_unknown) })
+        }
+        val lp = { android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(ui.dp(4), 0, ui.dp(4), 0) } }
+        row.addView(phoneBox, lp()); row.addView(driveBox, lp())
+        body.addView(row)
+        body.addView(ui.button(getString(R.string.space_free), primary = false) { startActivity(Intent(this, FreeSpaceActivity::class.java)) })
+        body.addView(ui.divider())
+    }
+
+    private fun sz(b: Long) = Attachments.size(this, b)
 
     private fun radio(title: Int, key: String, def: String, options: List<Pair<String, Int>>) {
         body.addView(ui.text(getString(title), 18))
@@ -126,20 +169,6 @@ class BackupActivity : BaseActivity() {
             contentResolver.openOutputStream(uri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
             tmp.delete()
         }, { pd.dismiss(); toast(getString(R.string.backup_file_saved)) }, { pd.dismiss(); showError(it) })
-    }
-
-    /** Прибрати з телефона старі великі файли, які вже є на Диску. Те, чого на Диску немає, не видаляється. */
-    private fun freeSpace() {
-        val map = m.store.get("drive_media")?.let { JSONObject(it) } ?: JSONObject()
-        val candidates = m.store.allMessages().filter { it.media?.local?.isNotEmpty() == true && map.has(it.msgId) && File(it.media!!.local).exists() }
-            .sortedBy { it.ts }
-        val bytes = candidates.sumOf { File(it.media!!.local).length() }
-        if (candidates.isEmpty()) { info(getString(R.string.free_space), getString(R.string.nothing_to_free)); return }
-        confirm(getString(R.string.free_space), getString(R.string.free_space_q, candidates.size, Attachments.size(this, bytes)), getString(R.string.free)) {
-            for (x in candidates) { File(x.media!!.local).delete(); x.media!!.local = ""; x.media!!.onDrive = true; m.store.updateMessage(x) }
-            toast(getString(R.string.freed, Attachments.size(this, bytes)))
-            build()
-        }
     }
 }
 

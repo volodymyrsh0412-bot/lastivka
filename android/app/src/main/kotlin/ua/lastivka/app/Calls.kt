@@ -183,6 +183,9 @@ object Calls {
     private val rtcLock = Any()
     private var rtcInit = false
 
+    /** 12: одна фабрика WebRTC на дзвінки й кімнату «Вітальні». */
+    fun sharedFactory(ctx: Context): PeerConnectionFactory = synchronized(rtcLock) { if (!::app.isInitialized) app = ctx.applicationContext as LastivkaApp; ensureFactory(ctx) }
+
     private fun ensureFactory(ctx: Context): PeerConnectionFactory {
         factory?.let { return it }
         if (!rtcInit) { PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()); rtcInit = true }
@@ -190,7 +193,10 @@ object Calls {
         val e = EglBase.create()
         egl = e
         val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
-            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
+            .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true)
+            // 12: «Мікрофон від голосу» в кімнаті — рівень звуку з мікрофона (лише число гучності, нікуди не йде).
+            .setSamplesReadyCallback { s -> RoomVoice.onSamples(s.data) }
+            .createAudioDeviceModule()
         adm = a
         return PeerConnectionFactory.builder().setAudioDeviceModule(a)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
@@ -587,6 +593,8 @@ object Calls {
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             }
             leg.pc = f.createPeerConnection(cfg, observer(leg)) ?: throw IllegalStateException("peer connection")
+            // 12: кімната «Вітальні» могла зупинити запис (мікрофон у ній вимкнено) — для дзвінка запис завжди увімкнено.
+            leg.pc?.setAudioRecording(true); RoomVoice.onCallStarting()
             leg.audioSource = f.createAudioSource(MediaConstraints())
             leg.audioTrack = f.createAudioTrack("a0", leg.audioSource).also { leg.pc!!.addTrack(it, listOf("s0")) }
             if (leg.video && cameraLeg == null && other == null) startCamera(ctx, f, leg)
@@ -862,7 +870,7 @@ object Calls {
 
     /** Закрити модуль звуку WebRTC (його AudioTrack і AudioRecord) і фабрику. Наступний дзвінок створить нові. */
     fun releaseRtc() = synchronized(rtcLock) {
-        if (cur != null || other != null) return@synchronized
+        if (cur != null || other != null || RoomVoice.active) return@synchronized
         stopCamera()
         try { factory?.dispose() } catch (e: Exception) { }
         factory = null

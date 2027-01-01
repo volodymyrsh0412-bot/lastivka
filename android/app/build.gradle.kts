@@ -208,8 +208,29 @@ val manifestFile by tasks.registering {
     }
 }
 
+/**
+ * 12: правила мережі. Незашифрований зв'язок заборонено (крім збірки для перевірки з сервером на комп'ютері);
+ * дозволено лише 127.0.0.1 — це посередник радіо «Вітальні» на самому телефоні (станції на http).
+ */
+val netsecRes by tasks.registering(Exec::class) {
+    val dir = work.map { it.dir("netsec/xml") }
+    val out = work.map { it.file("netsec.zip") }
+    inputs.property("server", serverUrl); outputs.file(out)
+    doFirst {
+        val d = dir.get().asFile; d.mkdirs()
+        val clear = if (testServer.isNotEmpty()) "true" else "false"
+        File(d, "network_security.xml").writeText("""<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="$clear"><trust-anchors><certificates src="system"/></trust-anchors></base-config>
+    <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config>
+</network-security-config>
+""")
+    }
+    commandLine(tool("aapt2", "aapt2"), "compile", "--dir", work.get().dir("netsec").asFile.absolutePath, "-o", out.get().asFile.absolutePath)
+}
+
 val linkRes by tasks.registering(Exec::class) {
-    dependsOn(compileRes, manifestFile)
+    dependsOn(compileRes, manifestFile, netsecRes)
     val manifest = work.get().file("AndroidManifest.xml").asFile
     val resZip = work.map { it.file("res.zip") }
     val baseApk = work.map { it.file("base.apk") }
@@ -221,7 +242,7 @@ val linkRes by tasks.registering(Exec::class) {
         "--min-sdk-version", "26", "--target-sdk-version", "35",
         "--version-code", buildNumber.toString(), "--version-name", buildNumber.toString(),
         "--auto-add-overlay", "--no-version-vectors",
-        "-o", baseApk.get().asFile.absolutePath, "--java", rDir.get().asFile.absolutePath, resZip.get().asFile.absolutePath)
+        "-o", baseApk.get().asFile.absolutePath, "--java", rDir.get().asFile.absolutePath, resZip.get().asFile.absolutePath, work.get().file("netsec.zip").asFile.absolutePath)
 }
 
 sourceSets["main"].java.srcDir(gen.map { it.dir("r") })

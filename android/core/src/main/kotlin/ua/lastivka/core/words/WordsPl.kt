@@ -27,6 +27,8 @@ object WordsPl : WordTable {
         "key_changed" to "Klucz bezpieczeństwa użytkownika {name} się zmienił. Możliwe, że aplikacja została zainstalowana ponownie albo to nowy telefon. Sprawdź kod bezpieczeństwa.",
         "unknown" to "Nieznana osoba",
         "not_sent_friends" to "Nie wysłano: ta osoba przyjmuje wiadomości tylko od znajomych.",
+        "room_dm_from" to "Wiadomość od osoby z pokoju „{room}”.",
+        "room_dm_gone" to "Nie wysłano: nie jesteście już w jednym pokoju.",
         "ttl_off" to "wyłączone", "ttl_month" to "1 miesiąc",
         "ttl_weeks.one" to "{n} tydzień", "ttl_weeks.few" to "{n} tygodnie", "ttl_weeks.many" to "{n} tygodni",
         "ttl_days.one" to "{n} dzień", "ttl_days.few" to "{n} dni", "ttl_days.many" to "{n} dni",

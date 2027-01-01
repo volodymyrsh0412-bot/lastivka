@@ -288,11 +288,12 @@ class RestoreActivity : BaseActivity() {
 
 /** Запрошення: посилання з повідомлення або скопійоване перед встановленням. */
 object Invites {
-    private val re = Regex("""(?:/(i|g)/?#|lastivka://(invite|group)#)([A-Za-z0-9_-]{16,64})""")
+    // 12: /k# і lastivka://room# — запрошення в кімнату «Вітальні».
+    private val re = Regex("""(?:/(i|g|k)/?#|lastivka://(invite|group|room)#)([A-Za-z0-9_-]{16,64})""")
 
     fun parse(text: String): Pair<String, String>? {
         val mt = re.find(text) ?: return null
-        val kind = if (mt.groupValues[1] == "g" || mt.groupValues[2] == "group") "group" else "friend"
+        val kind = when { mt.groupValues[1] == "g" || mt.groupValues[2] == "group" -> "group"; mt.groupValues[1] == "k" || mt.groupValues[2] == "room" -> "room"; else -> "friend" }
         return kind to mt.groupValues[3]
     }
 
@@ -312,7 +313,10 @@ object Invites {
 
 /** Вхід через Google. Таємний ключ проєкту Google лежить лише на сервері. */
 object GoogleAuth {
-    fun start(a: android.app.Activity, purpose: String) {
+    fun start(a: android.app.Activity, purpose: String) = GoogleCheck.thenOpen(a) { open(a, purpose) }
+
+    /** Доповнення 1 до 12: браузер відкривається лише тоді, коли на сервері є ключ Google. */
+    private fun open(a: android.app.Activity, purpose: String) {
         val state = Crypto.b64url(Crypto.random(12))
         a.getSharedPreferences("google", 0).edit().putString("state", state).putString("purpose", purpose).apply()
         try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${BuildInfo.SERVER}/v1/google/start?state=$state"))) }

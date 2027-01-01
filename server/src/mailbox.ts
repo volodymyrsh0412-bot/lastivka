@@ -206,6 +206,34 @@ export class Mailbox extends DurableObject<Env> {
     };
   }
 
+  // ---------- 12: кімнати «Вітальні», у які людину прийняли ----------
+
+  /** Ім'я й ім'я користувача для адміністратора кімнати (лише index.ts, лише для прийнятих і тих, хто просить дозволу). */
+  async roomIdentity(): Promise<{ name: string; handle: string | null }> {
+    return { name: this.get("name") ?? "", handle: this.exists() ? this.get("handle") : null };
+  }
+
+  async rooms(): Promise<string[]> {
+    if (!this.exists()) return [];
+    try { return JSON.parse(this.get("rooms") ?? "[]") as string[]; } catch { return []; }
+  }
+
+  async roomAdd(id: string) {
+    if (!this.exists()) return;
+    const l = await this.rooms();
+    if (!l.includes(id)) { l.push(id); this.set("rooms", JSON.stringify(l.slice(-200))); }
+  }
+
+  async roomDrop(id: string) {
+    if (!this.exists()) return;
+    this.set("rooms", JSON.stringify((await this.rooms()).filter((x) => x !== id)));
+    if (this.get("own_room") === id) this.set("own_room", null);
+  }
+
+  /** Своя кімната (обмеження «одна своя» — у index.ts, MAX_OWN_ROOMS). */
+  async ownRooms(): Promise<string[]> { const r = this.get("own_room"); return r ? [r] : []; }
+  async setOwnRoom(id: string | null) { this.set("own_room", id); }
+
   async settings() {
     return {
       who_can_write: this.get("who_can_write"),

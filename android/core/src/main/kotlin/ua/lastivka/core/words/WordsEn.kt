@@ -17,6 +17,8 @@ object WordsEn : WordTable {
         "key_changed" to "The safety key has changed. {name} may have reinstalled the app or has a new phone. Check the safety code.",
         "unknown" to "Unknown",
         "not_sent_friends" to "Not sent: this person accepts messages only from friends.",
+        "room_dm_from" to "Message from a person in the room “{room}”.",
+        "room_dm_gone" to "Not sent: you are no longer in the same room.",
         "ttl_off" to "off", "ttl_month" to "1 month", "ttl_weeks.other" to "{n} wk.", "ttl_days.other" to "{n} days", "ttl_hours.other" to "{n} h.", "ttl_min.other" to "{n} min.",
         "ttl_line_off" to "{who} turned off auto-delete.", "ttl_line_on" to "{who} turned on auto-delete: new messages disappear after {ttl}.",
         "ttl_me_off" to "You turned off auto-delete.", "ttl_me_on" to "You turned on auto-delete: new messages disappear after {ttl}.",
