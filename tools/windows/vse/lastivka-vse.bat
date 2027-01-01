@@ -98,6 +98,22 @@ if errorlevel 1 goto :secret_failed
 rem Якщо код уже був на GitHub без ключа, потрібна нова збірка, підписана справжнім ключем.
 if "%NEWREPO%"=="0" set "FORCE=1"
 :secrets_done
+rem Firebase: якщо в папці google вже лежить файл для програми, кладемо його до викладання коду, щоб не збирати двічі.
+set "GSERV="
+for %%f in ("%HERE%google\google-services*.json") do set "GSERV=%%f"
+if not defined GSERV goto :gserv_done
+findstr /c:"ua.lastivka.app" "%GSERV%" >nul 2>nul
+if errorlevel 1 goto :gserv_wrong
+gh secret set LASTIVKA_GOOGLE_SERVICES -R %REPO% < "%GSERV%" >>"%LOG%" 2>&1
+if errorlevel 1 goto :gserv_bad
+echo Сповіщення Google: файл програми покладено в секрети GitHub.
+goto :gserv_done
+:gserv_wrong
+echo Увага: файл google-services.json не для Ластівки. Збираю без сповіщень Google.
+goto :gserv_done
+:gserv_bad
+echo Увага: не вдалося покласти google-services.json. Збираю без сповіщень Google.
+:gserv_done
 echo Викладаю код...
 call :push || goto :fail
 
@@ -129,6 +145,17 @@ type "%OUT%" >>"%LOG%"
 set "URL="
 for /f "usebackq delims=" %%u in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" url "%OUT%"`) do set "URL=%%u"
 if not defined URL goto :no_url
+rem Firebase: ключ сервера з папки google. Значення не показується і не пишеться в журнал.
+set "FBKEY="
+for %%f in ("%HERE%google\*firebase-adminsdk*.json") do set "FBKEY=%%f"
+if not defined FBKEY goto :fbkey_done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" compact "%FBKEY%" | call npx wrangler secret put FCM_SERVICE_ACCOUNT >>"%LOG%" 2>&1
+if errorlevel 1 goto :fbkey_bad
+echo Сповіщення Google: ключ покладено на сервер.
+goto :fbkey_done
+:fbkey_bad
+echo Увага: не вдалося покласти ключ Firebase на сервер. Решта працює.
+:fbkey_done
 >"%HERE%adresa-servera.txt" echo %URL%
 cd /d "%HERE%"
 for /f "usebackq delims=" %%c in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" setaddr "%KOD%\adresa-servera.txt" "%URL%"`) do set "CH=%%c"
@@ -139,46 +166,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" alive "%URL%" >nul 2
 if errorlevel 1 (set "ALIVE=0") else (set "ALIVE=1")
 
 rem ---------- 5. Збірка програми на GitHub ----------
-echo Крок 5 з 6. Збираю програму на GitHub і перевіряю її на двох віртуальних телефонах.
-echo Зазвичай це 40-60 хвилин: збирання близько 20, потім перевірка до 45. Точний час буде видно наприкінці.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" stamp "%STAN%\pochatok-zbirky.txt" >nul 2>nul
+echo Крок 5 з 6. Збираю програму на GitHub. Зазвичай програма готова за 20-30 хвилин.
 set "SHA="
 for /f "usebackq delims=" %%s in (`git -C "%KOD%" rev-parse HEAD`) do set "SHA=%%s"
 if "%FORCE%"=="1" goto :need_build
 if exist "%STAN%\gotovo-%SHA%.txt" goto :already_built
 :need_build
-set "RUN="
-for /f "usebackq delims=" %%r in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" findrun %REPO% %SHA% %FORCE%`) do set "RUN=%%r"
-if not defined RUN goto :no_run
-gh run watch %RUN% -R %REPO% --exit-status --interval 30
-set "BUILDERR=%errorlevel%"
-set "MIN="
-for /f "usebackq delims=" %%m in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" since "%STAN%\pochatok-zbirky.txt"`) do set "MIN=%%m"
-if defined MIN echo Збирання і перевірка на GitHub тривали %MIN% хв.
-if defined MIN >>"%STAN%\chas-zbirok.txt" echo %DATE% %TIME%: %MIN% хв.
-if not "%BUILDERR%"=="0" goto :build_failed
-
-rem ---------- 6. APK ----------
-echo Крок 6 з 6. Завантажую програму...
-if exist "%STAN%\apk" rmdir /s /q "%STAN%\apk"
-gh run download %RUN% -R %REPO% -D "%STAN%\apk" >>"%LOG%" 2>&1
-if errorlevel 1 goto :download_failed
-set "APK="
-rem Лише програма для людей. Збірку для перевірки (lastivka-perevirka.apk) не копіюємо.
-for /r "%STAN%\apk" %%f in (lastivka-*.apk) do (
-  echo %%~nxf | findstr /i "perevirka" >nul || (
-    copy /y "%%f" "%HERE%" >nul
-    set "APK=%%~nxf"
-  )
-)
-if not defined APK goto :download_failed
->"%STAN%\gotovo-%SHA%.txt" echo %APK%
-rem Звіти перевірки на віртуальних телефонах (Android 8 і Android 14).
+if exist "%HERE%pomylka-zbirky.txt" del /q "%HERE%pomylka-zbirky.txt" >nul 2>nul
+del /q "%HERE%perevirka-telefona-zvit-*.txt" >nul 2>nul
+rem Пошук збірки, чекання і завантаження — у pomichnyk.ps1: gh там нічого не питає.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PSH%" zbirka "%REPO%" "%SHA%" "%FORCE%" "%HERE%." "%STAN%"
+set "ZRC=%errorlevel%"
+if "%ZRC%"=="1" goto :no_run
+if "%ZRC%"=="2" goto :build_failed
+if "%ZRC%"=="3" goto :download_failed
+if not "%ZRC%"=="0" goto :build_slow
+set /p APK=<"%STAN%\gotovo-%SHA%.txt"
 set "EMU="
-for /r "%STAN%\apk" %%f in (zvit-api*.txt) do if exist "%%f" (
-  copy /y "%%f" "%HERE%perevirka-telefona-%%~nf.txt" >nul
-  set "EMU=1"
-)
+if exist "%HERE%perevirka-telefona-zvit-*.txt" set "EMU=1"
 goto :done
 
 :already_built
@@ -264,8 +269,10 @@ goto :fail
 echo На GitHub не почалася збірка програми. Відкрийте репозиторій, розділ Actions, і перевірте, чи вони увімкнені.
 goto :fail
 :build_failed
-gh run view %RUN% -R %REPO% --log-failed >"%HERE%pomylka-zbirky.txt" 2>&1
 echo Збірка програми на GitHub не вдалася. Що саме не так, записано у файл pomylka-zbirky.txt.
+goto :fail
+:build_slow
+echo GitHub збирає задовго. Збірка там триває далі. Запустіть цей файл ще раз трохи згодом, він продовжить.
 goto :fail
 :download_failed
 echo Збірка вдалася, але не вдалося завантажити програму. Запустіть файл ще раз.
