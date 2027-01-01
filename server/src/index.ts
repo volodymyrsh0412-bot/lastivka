@@ -575,11 +575,33 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/ban" && m === "POST") {
       const user = String(b.user ?? "");
       const on = b.on !== false;
-      await g.ban(me, user, on);
+      await g.ban(me, user, on, Math.max(0, Math.min(24 * 365, Number(b.hours) || 0)));
       await groupEvent(env, gid, { event: on ? "banned" : "unbanned", by: me, user }, on ? [user] : []);
       return json({ info: await g.info() });
     }
     if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
+    if (action === "/links" && m === "GET") {
+      const list = await g.links(me);
+      const out = [];
+      for (const l of list) { const i = await dir(env).inviteUses(l.hash); out.push({ hash: l.hash, name: l.name, expires: l.expires, max: l.max, by: l.by, uses: i?.uses ?? 0, valid: i?.valid ?? false }); }
+      return json({ links: out });
+    }
+    if (action === "/links" && m === "POST") {
+      if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
+      const days = Math.max(1, Math.min(365, Number(b.days) || 7));
+      const max = Math.max(1, Math.min(100000, Number(b.max) || 100000));
+      await g.addLink(me, b.hash, cleanName(String(b.name ?? ""), 40) || "Посилання", Date.now() + days * 86400_000, max);
+      await dir(env).addInvite(b.hash, me, "group", gid, days, max);
+      return json({ ok: true });
+    }
+    if (action === "/unlink" && m === "POST") {
+      const hash = String(b.hash ?? "");
+      await g.removeLink(me, hash);
+      await dir(env).removeInviteAny(hash);
+      return json({ ok: true });
+    }
+    if (action === "/seen" && m === "POST") { await g.seen(me, Array.isArray(b.posts) ? b.posts.map(String) : []); return json({ ok: true }); }
+    if (action === "/views" && m === "POST") return json({ views: await g.viewCounts(me, Array.isArray(b.posts) ? b.posts.map(String) : []) });
     if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
       const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string } = {};

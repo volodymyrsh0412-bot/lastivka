@@ -1343,6 +1343,12 @@ class Messenger(
                 if (!g.isAdmin(sender) && !g.perm("m_topics", false) && !(g.membersAdd && !g.perms.has("m_topics"))) return
                 saveTopic(group, p.getString("tid"), p.optString("title").take(60))
             }
+            "purge" -> if (group != null) {
+                val g = store.group(group) ?: return
+                val target = p.optString("user")
+                if (!g.isAdmin(sender) || target == userId || (g.isAdmin(target) && g.role(sender) != "owner")) return
+                applyPurge(group, target)
+            }
             "cmt_off" -> if (group != null) {
                 val g = store.group(group) ?: return
                 if (!g.isAdmin(sender)) return
@@ -1519,7 +1525,48 @@ class Messenger(
 
     fun groupRequests(id: String): List<JSONObject> = api.get("/v1/groups/$id/requests").getJSONArray("requests").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     fun groupAnswer(id: String, user: String, ok: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/answer", JSONObject().put("user", user).put("ok", ok)).getJSONObject("info"), null)
-    fun groupBan(id: String, user: String, on: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on)).getJSONObject("info"), null)
+    /** Заборона (6.5): hours = 0 — назавжди, інакше на стільки годин. */
+    fun groupBan(id: String, user: String, on: Boolean, hours: Int = 0) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on).put("hours", hours)).getJSONObject("info"), null)
+
+    /** 6.5: видалити в усіх усі повідомлення учасника в групі (лише адміністратор). */
+    fun purgeMember(groupId: String, user: String) {
+        val g = store.group(groupId) ?: throw IllegalStateException("no_group")
+        if (!g.isAdmin(userId) || g.isAdmin(user) && g.role(userId) != "owner") throw IllegalStateException("not_admin")
+        applyPurge(groupId, user)
+        sendToChat(groupId, basePayload("purge", newMsgId(), System.currentTimeMillis()).put("user", user))
+    }
+
+    private fun applyPurge(groupId: String, user: String) {
+        for (msg in messages(groupId).filter { it.sender == user && !it.outgoing }) store.deleteMessage(msg)
+        refreshChatPreview(groupId)
+        emit(Event.MessagesChanged(groupId)); emit(Event.ChatsChanged)
+    }
+
+    /** 6.3: кілька посилань-запрошень з назвою, строком і кількістю входів. Код лишається лише на цьому телефоні. */
+    fun groupAddLink(id: String, name: String, days: Int, max: Int): String {
+        val code = Crypto.b64url(Crypto.random(18))
+        val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
+        api.post("/v1/groups/$id/links", JSONObject().put("hash", hash).put("name", name).put("days", days).put("max", max))
+        store.put("linkcode_$hash", code)
+        return "${inviteBase.trimEnd('/')}/g#$code"
+    }
+    fun groupLinks(id: String): List<JSONObject> = api.get("/v1/groups/$id/links").getJSONArray("links").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun groupLinkUrl(hash: String): String? = store.get("linkcode_$hash")?.let { "${inviteBase.trimEnd('/')}/g#$it" }
+    fun groupRemoveLink(id: String, hash: String) { api.post("/v1/groups/$id/unlink", JSONObject().put("hash", hash)); store.put("linkcode_$hash", null) }
+
+    /** 5.1: перегляди дописів каналу. */
+    fun markPostsSeen(id: String, posts: List<String>) { if (posts.isNotEmpty()) try { api.post("/v1/groups/$id/seen", JSONObject().put("posts", JSONArray(posts))) } catch (e: Exception) { } }
+    fun viewCounts(id: String, posts: List<String>): Map<String, Int> = try {
+        val o = api.post("/v1/groups/$id/views", JSONObject().put("posts", JSONArray(posts))).getJSONObject("views")
+        o.keys().asSequence().associateWith { o.getInt(it) }
+    } catch (e: Exception) { emptyMap() }
+
+    /** 6.4: де мене згадали (@ім'я) або відповіли на моє повідомлення — по всіх групах, найновіші спершу. */
+    fun mentionsOfMe(groupId: String? = null): List<Message> {
+        val groups = if (groupId != null) listOf(groupId) else store.groups().map { it.id }
+        return groups.flatMap { gid -> messages(gid).filter { m -> !m.outgoing && !m.deleted && (mentionsMe(m.text) || (m.replyTo.isNotEmpty() && store.message(gid, m.replyTo)?.outgoing == true)) } }
+            .sortedByDescending { it.ts }
+    }
     fun groupBans(id: String): List<JSONObject> = api.get("/v1/groups/$id/bans").getJSONArray("bans").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     fun groupLog(id: String): List<JSONObject> = api.get("/v1/groups/$id/log").getJSONArray("log").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 

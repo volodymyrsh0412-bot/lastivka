@@ -130,6 +130,7 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.row(getString(R.string.group_rename), "") { rename(g.name, g.about) })
             body.addView(ui.check(getString(R.string.only_admins_write_option), g.onlyAdminsWrite) { v -> task({ m.groupUpdate(gid, JSONObject().put("only_admins_write", v)) }, { build() }) })
             body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) }.also { anchors["invite"] = it })
+            body.addView(ui.row(getString(R.string.links_more), getString(R.string.links_more_sub)) { extraLinks() })
             body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
             // Порядок у групі (Є)
             val slowText = when { g.slow <= 0 -> getString(R.string.slow_off); g.slow < 60 -> getString(R.string.slow_sec, g.slow); else -> getString(R.string.slow_min, g.slow / 60) }
@@ -164,7 +165,12 @@ class GroupActivity : BaseActivity() {
                         confirm(getString(R.string.remove_from_group), getString(R.string.remove_from_group_q, mem.name), getString(R.string.remove)) { task({ m.groupRemove(gid, mem.id) }, { build() }) }
                     })
                     acts.add(getString(R.string.ban_member) to {
-                        confirm(getString(R.string.ban_member), getString(R.string.ban_member_q, mem.name), getString(R.string.ban_member)) { task({ m.groupBan(gid, mem.id, true) }, { build() }) }
+                        // 6.5: заборона на годину, добу, тиждень або назавжди.
+                        val opts = listOf(1 to R.string.ban_hour, 24 to R.string.ban_day, 168 to R.string.ban_week, 0 to R.string.ban_forever)
+                        choose(getString(R.string.ban_member_q, mem.name), opts.map { getString(it.second) }) { i -> task({ m.groupBan(gid, mem.id, true, opts[i].first) }, { build() }) }
+                    })
+                    acts.add(getString(R.string.purge_member) to {
+                        confirm(getString(R.string.purge_member), getString(R.string.purge_member_q, mem.name), getString(R.string.delete)) { task({ m.purgeMember(gid, mem.id) }, { toast(getString(R.string.purge_done)) }) }
                     })
                 }
                 choose(mem.name, acts.map { it.first }) { acts[it].second() }
@@ -207,10 +213,44 @@ class GroupActivity : BaseActivity() {
         perm("c_files", true, R.string.perm_c_files); perm("c_links", true, R.string.perm_c_links); perm("c_react", true, R.string.perm_c_react)
         if (g.channel) {
             body.addView(ui.text(getString(R.string.perm_channel_title), 18).apply { setPadding(0, ui.dp(12), 0, ui.dp(4)) })
-            perm("views", true, R.string.perm_views); perm("sign", false, R.string.perm_sign); perm("history", true, R.string.perm_history)
-            body.addView(ui.text(getString(R.string.perm_history_note), 14, p.text2))
+            perm("views", true, R.string.perm_views); perm("sign", false, R.string.perm_sign)
         }
         body.addView(ui.text(getString(R.string.perm_note), 14, p.text2))
+    }
+
+    /** 6.3: кілька посилань зі строком і кількістю входів. */
+    private fun extraLinks() {
+        task({ m.groupLinks(gid) }, { list ->
+            val labels = list.map { l ->
+                val left = (l.optLong("expires") - System.currentTimeMillis()) / 86_400_000L
+                val state = if (l.optBoolean("valid")) getString(R.string.link_days_left, maxOf(0L, left)) else getString(R.string.link_expired)
+                getString(R.string.link_row, l.optString("name"), l.optInt("uses"), l.optInt("max"), state)
+            } + getString(R.string.link_new)
+            choose(getString(R.string.links_more), labels) { i ->
+                if (i == list.size) newLink()
+                else {
+                    val l = list[i]; val url = m.groupLinkUrl(l.getString("hash"))
+                    val acts = mutableListOf<Pair<String, () -> Unit>>()
+                    if (url != null) { acts.add(getString(R.string.copy) to { copy(url) }); acts.add(getString(R.string.share) to { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), getString(R.string.share))) }) }
+                    acts.add(getString(R.string.link_revoke) to { task({ m.groupRemoveLink(gid, l.getString("hash")) }, { toast(getString(R.string.link_revoked)) }) })
+                    choose(l.optString("name"), acts.map { it.first }) { acts[it].second() }
+                }
+            }
+        })
+    }
+
+    private fun newLink() {
+        askLine(getString(R.string.link_new), getString(R.string.link_name), getString(R.string.next)) { name ->
+            val days = listOf(1, 7, 30, 365)
+            choose(getString(R.string.link_days), days.map { resources.getQuantityString(R.plurals.days_n, it, it) }) { d ->
+                val maxes = listOf(1, 10, 100, 100000)
+                choose(getString(R.string.link_max), maxes.map { if (it >= 100000) getString(R.string.link_unlimited) else it.toString() }) { x ->
+                    task({ m.groupAddLink(gid, name.ifBlank { getString(R.string.link_default_name) }, days[d], maxes[x]) }, { url ->
+                        copy(url); info(getString(R.string.link_new), getString(R.string.link_created, url))
+                    })
+                }
+            }
+        }
     }
 
     private fun requests() {

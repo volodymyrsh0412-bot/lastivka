@@ -22,6 +22,7 @@ export class Group extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS requests (user TEXT PRIMARY KEY, name TEXT, ts INTEGER);
       CREATE TABLE IF NOT EXISTS sent (user TEXT PRIMARY KEY, last INTEGER, win INTEGER, n INTEGER);
       CREATE TABLE IF NOT EXISTS log (ts INTEGER, by TEXT, action TEXT, target TEXT);
+      CREATE TABLE IF NOT EXISTS views (post TEXT, user TEXT, PRIMARY KEY (post, user));
     `);
   }
 
@@ -128,6 +129,9 @@ export class Group extends DurableObject<Env> {
   }
 
   async isBanned(user: string) {
+    // Тимчасова заборона (6.5): минув строк — заборона знімається сама.
+    const until = Number(this.get("ban_until_" + user) ?? 0);
+    if (until > 0 && until < now()) { this.sql.exec("DELETE FROM bans WHERE user = ?", user); this.set("ban_until_" + user, null); return false; }
     return this.sql.exec("SELECT 1 FROM bans WHERE user = ?", user).toArray().length > 0;
   }
 
@@ -158,8 +162,9 @@ export class Group extends DurableObject<Env> {
     return ok;
   }
 
-  async ban(by: string, user: string, on: boolean) {
+  async ban(by: string, user: string, on: boolean, hours = 0) {
     this.requireAdmin(by);
+    this.set("ban_until_" + user, on && hours > 0 ? String(now() + hours * 3600_000) : null);
     if (on) {
       if (this.role(user) === "owner") throw new HttpError(403, "owner");
       if (this.role(user) === "admin" && this.role(by) !== "owner") throw new HttpError(403, "not_owner");
@@ -173,7 +178,44 @@ export class Group extends DurableObject<Env> {
 
   async banList(by: string) {
     this.requireAdmin(by);
-    return this.sql.exec("SELECT user, by, ts FROM bans ORDER BY ts DESC").toArray();
+    const list = this.sql.exec("SELECT user, by, ts FROM bans ORDER BY ts DESC").toArray();
+    return list.map((b) => ({ ...b, until: Number(this.get("ban_until_" + String(b.user)) ?? 0) }));
+  }
+
+  /** Кілька посилань-запрошень (6.3): назва, строк, скільки разів. Самі коди лише в того, хто створив. */
+  async addLink(by: string, hash: string, name: string, expires: number, max: number) {
+    this.requireAdmin(by);
+    const list = JSON.parse(this.get("links") ?? "[]") as { hash: string; name: string; expires: number; max: number; by: string }[];
+    if (list.length >= 30) throw new HttpError(429, "too_many_links");
+    list.push({ hash, name: name.slice(0, 40), expires, max, by });
+    this.set("links", JSON.stringify(list));
+    this.log(by, "link_added", name.slice(0, 40));
+  }
+
+  async links(by: string) {
+    this.requireAdmin(by);
+    const list = JSON.parse(this.get("links") ?? "[]") as { hash: string; name: string; expires: number; max: number; by: string }[];
+    return list.filter((l) => l.expires > now() - 7 * 24 * 3600_000);
+  }
+
+  async removeLink(by: string, hash: string) {
+    this.requireAdmin(by);
+    const list = JSON.parse(this.get("links") ?? "[]") as { hash: string }[];
+    this.set("links", JSON.stringify(list.filter((l) => l.hash !== hash)));
+    this.log(by, "link_removed", "");
+  }
+
+  /** Перегляди дописів каналу (5.1): кожен учасник рахується один раз. Сервер знає лише номер допису. */
+  async seen(user: string, posts: string[]) {
+    if (!this.role(user)) return;
+    for (const p of posts.slice(0, 100)) if (/^[A-Za-z0-9_-]{4,64}$/.test(p)) this.sql.exec("INSERT OR IGNORE INTO views VALUES (?, ?)", p, user);
+  }
+
+  async viewCounts(user: string, posts: string[]) {
+    if (!this.role(user)) return {};
+    const out: Record<string, number> = {};
+    for (const p of posts.slice(0, 200)) out[p] = this.sql.exec("SELECT COUNT(*) AS n FROM views WHERE post = ?", p).one().n as number;
+    return out;
   }
 
   async adminLog(by: string) {

@@ -64,6 +64,8 @@ class ChatActivity : BaseActivity() {
     /** Вибрана тема групи (Д): null — усі повідомлення, "" — «Загальна». */
     private var currentTopic: String? = null
     private var commentsOf: String? = null
+    private val seenSent = HashSet<String>()
+    private var viewCounts: Map<String, Int> = emptyMap()
     private lateinit var pinnedBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -241,6 +243,15 @@ class ChatActivity : BaseActivity() {
             t == null || msg.kind == MsgKind.SYSTEM || msg.topic == t
         }
         adapter.notifyDataSetChanged()
+        // 5.1: канал — рахуємо перегляди (кожен учасник один раз) і показуємо їх, якщо адміністратор увімкнув.
+        if (g0?.channel == true && commentsOf == null) {
+            val posts = adapter.items.filter { it.commentOf.isEmpty() && it.kind != MsgKind.SYSTEM }.map { it.msgId }
+            val fresh = posts.filter { seenSent.add(it) }
+            bg {
+                m.markPostsSeen(chatId, fresh)
+                if (g0.perm("views")) { val v = m.viewCounts(chatId, posts.takeLast(100)); runOnUiThread { viewCounts = v; adapter.notifyDataSetChanged() } }
+            }
+        }
         if (firstLoad) {
             firstLoad = false
             val first = m.firstUnread(chatId)
@@ -336,6 +347,15 @@ class ChatActivity : BaseActivity() {
             items.add(0, (if (n > 0) getString(R.string.topics_with_new, n) else getString(R.string.topics_title)) to { startActivity(Intent(this, TopicsActivity::class.java).putExtra("group", chatId)) })
         }
         if (isGroup) items.add(getString(R.string.extra_members_n, g?.members?.size ?: 0) to { openGroup("members") })
+        // 6.4: де мене згадали або відповіли мені.
+        if (isGroup) { val ment = m.mentionsOfMe(chatId); items.add(getString(R.string.mentions_row, ment.size) to {
+            if (ment.isEmpty()) info(getString(R.string.mentions_row, 0), getString(R.string.mentions_none))
+            else choose(getString(R.string.mentions_row, ment.size), ment.map { "${m.nameOf(it.sender)}: ${m.previewText(it).take(80)}" }) { i ->
+                val msg = ment[i]
+                if (msg.commentOf.isNotEmpty()) startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", chatId).putExtra("comments_of", msg.commentOf))
+                else { if (currentTopic != null && msg.topic != currentTopic) { currentTopic = null; reload(); updateSubtitle() }; focusMessage(msg.msgId) }
+            }
+        }) }
         items.add(getString(R.string.extra_media) to { mediaBrowser() })
         items.add(getString(R.string.pinned_list) to { showPinned() })
         val planned = m.scheduled(chatId)
@@ -995,6 +1015,11 @@ class ChatActivity : BaseActivity() {
             if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
                 a.add(getString(R.string.forward) to { forward(msg) })
                 a.add(getString(R.string.share) to { Share.open(this, msg) })
+                // 5.4: поділитися дописом каналу — текст і посилання-запрошення на канал (якщо є).
+                if (gg?.channel == true && msg.commentOf.isEmpty()) a.add(getString(R.string.share_post) to {
+                    val link = gg.inviteCode.takeIf { it.isNotEmpty() }?.let { "\n\n" + getString(R.string.app_name) + ": " + m.inviteBase.trimEnd('/') + "/g#" + it } ?: ""
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, gg.name + ": " + m.previewText(msg) + link), getString(R.string.share_post)))
+                })
             }
             val pinned = m.store.chat(chatId)?.pinList?.contains(msg.msgId) == true
             a.add(getString(if (pinned) R.string.unpin_msg else R.string.pin_msg) to {
@@ -1080,6 +1105,10 @@ class ChatActivity : BaseActivity() {
             else -> msg.text
         })
         if (msg.edited) parts.add(getString(R.string.edited))
+        m.store.group(chatId)?.takeIf { it.channel && msg.commentOf.isEmpty() && msg.kind != MsgKind.SYSTEM }?.let { ch ->
+            if (ch.perm("sign", false)) parts.add(getString(R.string.post_signed, if (msg.outgoing) m.myName else m.nameOf(msg.sender)))
+            if (ch.perm("views")) viewCounts[msg.msgId]?.let { parts.add(getString(R.string.post_views, it)) }
+        }
         // 4.2: «Коментарі, 12, нових 3» прямо в рядку допису (у групі — «Відповіді в гілці»).
         val gd = m.store.group(chatId)
         if (gd != null && msg.commentOf.isEmpty() && commentsOf == null) m.comments(chatId, msg.msgId).size.takeIf { it > 0 }?.let { n ->

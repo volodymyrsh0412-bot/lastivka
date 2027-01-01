@@ -399,6 +399,35 @@ class MessengerTest {
         assertEquals(0, b.search(g.id, "Привіт", fromTs = System.currentTimeMillis() + 60_000).size)
     }
 
+    /** 5.1, 6.3, 6.4, 6.5: перегляди, кілька посилань, згадки, заборона на час і видалення повідомлень учасника. */
+    @Test fun moderationLinksViews() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val g = a.createGroup("Двір", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        // Кілька посилань зі строком і кількістю.
+        val url = a.groupAddLink(g.id, "Для сусідів", 7, 10)
+        assertTrue(url.contains("/g#"))
+        val links = a.groupLinks(g.id)
+        assertEquals(1, links.size); assertEquals("Для сусідів", links[0].getString("name")); assertEquals(10, links[0].getInt("max"))
+        assertNotNull(a.groupLinkUrl(links[0].getString("hash")))
+        a.groupRemoveLink(g.id, links[0].getString("hash"))
+        assertEquals(0, a.groupLinks(g.id).size)
+        // Згадка і відповідь мені.
+        b.sendText(g.id, "@Аня глянь"); c.sendText(g.id, "просто так"); a.sync()
+        assertEquals(1, a.mentionsOfMe(g.id).size)
+        // Видалити всі повідомлення учасника — в усіх.
+        a.purgeMember(g.id, c.userId); b.sync()
+        assertTrue(a.messages(g.id).none { it.sender == c.userId })
+        assertTrue(b.messages(g.id).none { it.sender == c.userId })
+        // Заборона на годину: у списку заборон зі строком.
+        a.groupBan(g.id, c.userId, true, 1)
+        val ban = a.groupBans(g.id).first { it.getString("user") == c.userId }
+        assertTrue(ban.getLong("until") > System.currentTimeMillis())
+        // Перегляди: кожен учасник рахується один раз.
+        val post = a.sendText(g.id, "Новина")
+        b.markPostsSeen(g.id, listOf(post.msgId)); b.markPostsSeen(g.id, listOf(post.msgId)); a.markPostsSeen(g.id, listOf(post.msgId))
+        assertEquals(2, a.viewCounts(g.id, listOf(post.msgId))[post.msgId])
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)
