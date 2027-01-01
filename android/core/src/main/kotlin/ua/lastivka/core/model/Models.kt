@@ -82,6 +82,9 @@ object MsgKind {
     const val VIDEO = "video"
     const val SYSTEM = "system"
     const val UNDECRYPTABLE = "bad"
+    const val POLL = "poll"
+    const val CONTACT = "contact"
+    const val LOCATION = "location"
 }
 
 object MsgStatus {
@@ -142,17 +145,19 @@ data class Message(
     var expireAt: Long = 0,
     /** Надіслано без звуку: у друга сповіщення прийде тихо. */
     var silent: Boolean = false,
+    /** Опитування, контакт або місце: їхні дані. */
+    var extra: JSONObject = JSONObject(),
 ) {
     fun toJson(): JSONObject = JSONObject().put("chat", chatId).put("mid", msgId).put("sender", sender).put("ts", ts).put("kind", kind)
         .put("text", text).put("status", status).put("out", outgoing).put("media", media?.toJson()).put("reply", replyTo)
         .put("fwd", forwarded).put("edited", edited).put("deleted", deleted).put("react", reactions).put("read", readAt)
-        .put("exp", expireAt).put("sil", silent)
+        .put("exp", expireAt).put("sil", silent).put("x", extra)
 
     companion object {
         fun fromJson(id: Long, o: JSONObject) = Message(id, o.getString("chat"), o.getString("mid"), o.getString("sender"), o.getLong("ts"),
             o.getString("kind"), o.optString("text"), o.optInt("status"), o.optBoolean("out"), Media.fromJson(o.optJSONObject("media")),
             o.optString("reply"), o.optBoolean("fwd"), o.optBoolean("edited"), o.optBoolean("deleted"),
-            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"), o.optLong("exp"), o.optBoolean("sil"))
+            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"), o.optLong("exp"), o.optBoolean("sil"), o.optJSONObject("x") ?: JSONObject())
     }
 }
 

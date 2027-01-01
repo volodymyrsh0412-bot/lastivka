@@ -559,6 +559,11 @@ class ChatActivity : BaseActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == 1 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startRecording()
         else if (requestCode == 1) info(getString(R.string.voice_message), getString(R.string.mic_permission))
+        if (requestCode == Extras.REQ_LOCATION) {
+            val chat = pendingLocationChat; pendingLocationChat = null
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED } && chat != null) Extras.findAndSend(this, chat)
+            else info(getString(R.string.attach_location), getString(R.string.location_denied))
+        }
     }
 
     fun playVoice(msg: Message, earpiece: Boolean = false) {
@@ -585,8 +590,14 @@ class ChatActivity : BaseActivity() {
     private fun attach() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite()) return
-        choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file), getString(R.string.quick_replies))) { i ->
-            if (i == 2) { quickReply(); return@choose }
+        val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location))
+        choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
+            when (i) {
+                2 -> { quickReply(); return@choose }
+                3 -> { Extras.newPoll(this, chatId); return@choose }
+                4 -> { Extras.pickContact(this); return@choose }
+                5 -> { Extras.sendLocation(this, chatId); return@choose }
+            }
             val type = if (i == 0) "image/*" else "*/*"
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), if (i == 0) 10 else 11)
         }
@@ -596,6 +607,7 @@ class ChatActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
+        if (requestCode == Extras.REQ_CONTACT) { Extras.onContactPicked(this, chatId, uri); return }
         Attachments.send(this, chatId, uri, photo = requestCode == 10)
     }
 
@@ -606,7 +618,21 @@ class ChatActivity : BaseActivity() {
         if (msg.kind == MsgKind.SYSTEM) return a
         if (msg.status == MsgStatus.FAILED && msg.outgoing) a.add(getString(R.string.retry) to { bg { m.retry(msg) } })
         if (!msg.deleted) {
-            if (Links.find(msg.text).isNotEmpty()) {
+            when (msg.kind) {
+                MsgKind.POLL -> {
+                    a.add(getString(R.string.poll_vote) to { Extras.vote(this, msg) })
+                    if (m.myVote(msg).isNotEmpty()) a.add(getString(R.string.poll_unvote) to { bg { m.vote(msg, emptyList()) } })
+                }
+                MsgKind.CONTACT -> {
+                    a.add(getString(R.string.contact_call) to { Extras.callContact(this, msg) })
+                    a.add(getString(R.string.contact_save) to { Extras.saveContact(this, msg) })
+                }
+                MsgKind.LOCATION -> a.add(getString(R.string.location_open) to {
+                    val lat = msg.extra.optDouble("lat"); val lon = msg.extra.optDouble("lon")
+                    try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lon?q=$lat,$lon"))) } catch (e: Exception) { Links.open(this, m.mapLink(lat, lon)) }
+                })
+            }
+            if (msg.kind == MsgKind.TEXT && Links.find(msg.text).isNotEmpty()) {
                 a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text) })
                 a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
             }
@@ -693,6 +719,9 @@ class ChatActivity : BaseActivity() {
             msg.deleted -> getString(R.string.message_deleted)
             msg.kind == MsgKind.VOICE -> getString(R.string.voice_desc, (msg.media?.duration ?: 0) / 1000) + if (VoicePlayer.currentId == msg.msgId) ", " + getString(R.string.playing) else ""
             msg.kind == MsgKind.PHOTO -> getString(R.string.kind_photo) + if (msg.text.isNotEmpty()) ", " + msg.text else ""
+            msg.kind == MsgKind.POLL -> Extras.pollText(this, msg)
+            msg.kind == MsgKind.CONTACT -> getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p"))
+            msg.kind == MsgKind.LOCATION -> getString(R.string.location_desc) + ", ± ${msg.extra.optDouble("acc", 0.0).toInt()} м"
             msg.kind == MsgKind.FILE -> getString(R.string.file_desc, msg.media?.name ?: "", Attachments.size(this, msg.media?.size ?: 0)) + if (msg.media?.local.isNullOrEmpty()) ", " + getString(R.string.not_downloaded) else ""
             else -> msg.text
         })
@@ -773,7 +802,12 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
                 addView(ImageView(a).apply { setImageResource(R.drawable.ic_insert_drive_file); imageTintList = ColorStateList.valueOf(p.blue); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)))
                 addView(ui.text("${msg.media?.name}\n${Attachments.size(a, msg.media?.size ?: 0)}" + if (msg.media?.local.isNullOrEmpty()) " · " + a.getString(R.string.download) else "", ts.toInt() - 2))
             })
-            else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f) })
+            msg.kind == MsgKind.POLL || msg.kind == MsgKind.CONTACT || msg.kind == MsgKind.LOCATION -> bubble.addView(TextView(a).apply {
+                text = when (msg.kind) { MsgKind.POLL -> Extras.pollText(a, msg).replace("; ", "\n"); MsgKind.CONTACT -> a.getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p")); else -> a.getString(R.string.location_desc) }
+                this.textSize = ts; setTextColor(p.text) })
+            else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
+                // Посилання видно (підкреслені), але відкриваються через меню повідомлення — так зручно і з диктором.
+                if (Links.find(msg.text).isNotEmpty()) { android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS); movementMethod = null; isClickable = false; isFocusable = false; isLongClickable = false } })
         }
         if (msg.reactions.length() > 0) bubble.addView(ui.text(msg.reactions.keys().asSequence().map { msg.reactions.getString(it) }.groupBy { it }.map { "${it.key} ${it.value.size}" }.joinToString("  "), 14))
         val meta = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.ts)) + (if (msg.edited) " · " + a.getString(R.string.edited) else "") + if (msg.outgoing) " " + when (msg.status) {

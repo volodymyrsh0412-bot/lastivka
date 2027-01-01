@@ -23,6 +23,8 @@ abstract class BaseActivity : Activity() {
     lateinit var ui: Ui
     val p: Palette get() = ui.p
     val m: Messenger get() = app.messenger
+    /** Чат, куди надіслати місце, коли людина дасть дозвіл. */
+    var pendingLocationChat: String? = null
     open val needsAccount = true
     open val lockable = true
 

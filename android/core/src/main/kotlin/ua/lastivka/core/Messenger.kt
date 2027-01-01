@@ -364,6 +364,9 @@ class Messenger(
         m.kind == MsgKind.VIDEO -> "відео"
         m.kind == MsgKind.FILE -> "файл ${m.media?.name ?: ""}".trim()
         m.kind == MsgKind.UNDECRYPTABLE -> "не вдалося розшифрувати"
+        m.kind == MsgKind.POLL -> "опитування: ${m.text}"
+        m.kind == MsgKind.LOCATION -> "місце на мапі"
+        m.kind == MsgKind.CONTACT -> "контакт: ${m.extra.optString("n")}"
         else -> m.text
     }
 
@@ -668,6 +671,57 @@ class Messenger(
         store.saveChat(chat)
     }
 
+    // ---------------------------------------------------------------- опитування, контакт, місце (Б8)
+
+    private fun sendSpecial(chatId: String, kind: String, localText: String, fallback: String, key: String, data: JSONObject): Message {
+        val id = newMsgId(); val ts = System.currentTimeMillis()
+        val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = localText, outgoing = true, status = MsgStatus.SENDING,
+            extra = JSONObject(data.toString()))
+        val p = decorate(chatId, m, basePayload("text", id, ts).put("text", fallback).put(key, data), false)
+        queueChatMessage(m, p)
+        return m
+    }
+
+    fun sendPoll(chatId: String, question: String, options: List<String>, multi: Boolean): Message {
+        val opts = options.map { it.trim() }.filter { it.isNotEmpty() }.take(10)
+        require(question.isNotBlank() && opts.size >= 2)
+        val fallback = "Опитування: $question\n" + opts.mapIndexed { i, o -> "${i + 1}. $o" }.joinToString("\n") + "\n(Щоб проголосувати, оновіть Ластівку.)"
+        val data = JSONObject().put("q", question.trim()).put("o", JSONArray(opts)).put("multi", multi)
+        return sendSpecial(chatId, MsgKind.POLL, question.trim(), fallback, "poll", data).also { it.extra.put("votes", JSONObject()); store.updateMessage(it) }
+    }
+
+    /** Голос в опитуванні. Порожній список — забрати голос. */
+    fun vote(m: Message, choices: List<Int>) {
+        val votes = m.extra.optJSONObject("votes") ?: JSONObject()
+        if (choices.isEmpty()) votes.remove(userId) else votes.put(userId, JSONArray(choices))
+        m.extra.put("votes", votes); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("vote", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("c", JSONArray(choices)))
+    }
+
+    /** Підсумок опитування: для кожного варіанта — скільки голосів. */
+    fun pollCounts(m: Message): List<Int> {
+        val n = m.extra.optJSONArray("o")?.length() ?: 0
+        val counts = IntArray(n)
+        val votes = m.extra.optJSONObject("votes") ?: return counts.toList()
+        for (k in votes.keys()) { val a = votes.optJSONArray(k) ?: continue; for (i in 0 until a.length()) a.optInt(i, -1).takeIf { it in 0 until n }?.let { counts[it]++ } }
+        return counts.toList()
+    }
+
+    fun myVote(m: Message): List<Int> = m.extra.optJSONObject("votes")?.optJSONArray(userId)?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList()
+
+    fun sendContact(chatId: String, name: String, phone: String): Message {
+        val data = JSONObject().put("n", name).put("p", phone)
+        return sendSpecial(chatId, MsgKind.CONTACT, "$name, $phone", "Контакт: $name, $phone", "contact", data)
+    }
+
+    fun mapLink(lat: Double, lon: Double): String = "https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/%.6f/%.6f".format(java.util.Locale.US, lat, lon, lat, lon)
+
+    fun sendLocation(chatId: String, lat: Double, lon: Double, accuracy: Float): Message {
+        val data = JSONObject().put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble())
+        val link = mapLink(lat, lon)
+        return sendSpecial(chatId, MsgKind.LOCATION, link, "Моє місце: $link", "loc", data)
+    }
+
     // ---------------------------------------------------------------- автовидалення (Б4), закріплення (Б7), пізніше (Б6)
 
     fun ttlText(ttl: Long): String = when {
@@ -917,6 +971,10 @@ class Messenger(
                 val m = Message(chatId = chatId, msgId = p.getString("id"), sender = sender, ts = ts, kind = kind, text = p.optString("text"),
                     status = MsgStatus.RECEIVED, media = Media.fromJson(p.optJSONObject("media"))?.also { it.local = "" },
                     replyTo = p.optString("reply"), forwarded = p.optBoolean("fwd"), silent = p.optBoolean("sil"))
+                // Опитування, контакт, місце йдуть як текст: стара програма покаже текст і попросить оновитися.
+                p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
+                p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
+                p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
                 val ttl = p.optLong("ttl")
                 if (ttl > 0) m.expireAt = maxOf(ts, System.currentTimeMillis() - 60_000) + ttl * 1000
                 if (!store.addMessage(m)) return
@@ -959,6 +1017,12 @@ class Messenger(
                 chat.ttl = p.optLong("ttl").coerceAtLeast(0); store.saveChat(chat)
                 addSystemMessage(chatId, ttlLine(nameOf(sender), chat.ttl))
                 emit(Event.ChatsChanged)
+            }
+            "vote" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.POLL }?.let {
+                val votes = it.extra.optJSONObject("votes") ?: JSONObject()
+                val c = p.optJSONArray("c") ?: JSONArray()
+                if (c.length() == 0) votes.remove(sender) else votes.put(sender, c)
+                it.extra.put("votes", votes); store.updateMessage(it); emit(Event.MessagesChanged(chatId))
             }
             "pin" -> {
                 val g = group?.let { store.group(it) }

@@ -6,8 +6,8 @@ import kotlin.test.assertEquals
 
 /** Частина А3–А4: порядок частин сповіщення і рядка чату. Без сервера. */
 class ReadOrderTest {
-    private val now = Calendar.getInstance().apply { set(2027, 0, 1, 14, 25, 0) }.timeInMillis
-    private val at1420 = Calendar.getInstance().apply { set(2027, 0, 1, 14, 20, 0) }.timeInMillis
+    private val now = Calendar.getInstance().apply { set(2027, 0, 1, 14, 25, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    private val at1420 = Calendar.getInstance().apply { set(2027, 0, 1, 14, 20, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     private val vals = mapOf("name" to "Володимир", "text" to "Привіт, як справи?", "title" to "Родина")
 
     @Test fun examplesFromTheTask() {

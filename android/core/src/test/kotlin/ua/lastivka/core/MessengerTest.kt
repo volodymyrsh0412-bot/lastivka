@@ -226,6 +226,22 @@ class MessengerTest {
         assertEquals(0L, m.expireAt); assertEquals(false, m.silent); assertEquals("привіт", m.text)
     }
 
+    /** Б8: опитування з голосами в обох, контакт і місце. */
+    @Test fun pollContactLocation() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val poll = a.sendPoll(b.userId, "Коли зустрінемось?", listOf("Субота", "Неділя", ""), multi = false)
+        a.flushOutbox(); b.sync()
+        val got = b.messages(a.userId).last { it.kind == MsgKind.POLL }
+        assertEquals("Коли зустрінемось?", got.text)
+        assertEquals(2, got.extra.getJSONArray("o").length())
+        b.vote(got, listOf(1)); b.flushOutbox(); a.sync()
+        assertEquals(listOf(0, 1), a.pollCounts(a.messages(b.userId).first { it.msgId == poll.msgId }))
+        a.sendContact(b.userId, "Мама", "+380501112233"); a.sendLocation(b.userId, 50.45, 30.52, 12f); a.flushOutbox(); b.sync()
+        val msgs = b.messages(a.userId)
+        assertEquals("+380501112233", msgs.last { it.kind == MsgKind.CONTACT }.extra.getString("p"))
+        assertEquals(50.45, msgs.last { it.kind == MsgKind.LOCATION }.extra.getDouble("lat"), 0.0001)
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)
