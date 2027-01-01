@@ -16,7 +16,7 @@ import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiException(val status: Int, val code: String) : IOException("$status $code")
+class ApiException(val status: Int, val code: String, val detail: String? = null) : IOException("$status $code")
 
 /** Запити до сервера «Ластівки». Адреса сервера задається в одному місці (налаштування збірки). */
 class Api(val baseUrl: String) {
@@ -47,7 +47,7 @@ class Api(val baseUrl: String) {
     private fun parse(resp: Response): JSONObject {
         val text = resp.body?.string() ?: ""
         val j = try { if (text.isEmpty()) JSONObject() else JSONObject(text) } catch (e: Exception) { JSONObject().put("error", "bad_response") }
-        if (!resp.isSuccessful) throw ApiException(resp.code, j.optString("error", "http_${resp.code}"))
+        if (!resp.isSuccessful) throw ApiException(resp.code, j.optString("error", "http_${resp.code}"), j.optString("detail").ifEmpty { null })
         return j
     }
 

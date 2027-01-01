@@ -203,6 +203,9 @@ export class Mailbox extends DurableObject<Env> {
     return {
       who_can_write: this.get("who_can_write"),
       show_online: this.get("show_online"),
+      // Нові налаштування (0.3). Старі акаунти без них — як раніше: «друзі».
+      who_can_add_group: this.get("who_can_add_group") ?? "friends",
+      who_can_call: this.get("who_can_call") ?? "friends",
       searchable: this.get("searchable") === "1",
       handle: this.get("handle"),
       name: this.get("name"),
@@ -218,6 +221,8 @@ export class Mailbox extends DurableObject<Env> {
     if (typeof p.about === "string") this.set("about", p.about.slice(0, 200));
     if (p.who_can_write === "all" || p.who_can_write === "friends") this.set("who_can_write", p.who_can_write);
     if (p.show_online === "all" || p.show_online === "friends" || p.show_online === "nobody") this.set("show_online", p.show_online);
+    if (p.who_can_add_group === "friends" || p.who_can_add_group === "nobody") this.set("who_can_add_group", p.who_can_add_group);
+    if (p.who_can_call === "friends" || p.who_can_call === "nobody") this.set("who_can_call", p.who_can_call);
     if (typeof p.searchable === "boolean") this.set("searchable", p.searchable ? "1" : "0");
     if (typeof p.handle === "string") this.set("handle", p.handle);
     if (typeof p.push_token === "string") this.set("push_token", p.push_token || null);

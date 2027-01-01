@@ -4,7 +4,7 @@
 # потім новий сервер стартує на тій самій базі й перевіряє, що нічого не стерлося.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OLD=${OLD:-e7f4757}
+OLD=${OLD:-dc60040} # сервер з оновлення 7; найстаріший: OLD=e7f4757
 PORT=8798
 DB=$(mktemp -d /tmp/lastivka-mig-db.XXXXXX)
 STATE=$(mktemp /tmp/lastivka-mig-state.XXXXXX)

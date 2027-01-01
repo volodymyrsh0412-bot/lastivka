@@ -21,8 +21,10 @@ val buildNumber = (findProperty("lastivka.build") as String).toInt()
 val featureLevel = ((findProperty("lastivka.level") as String?) ?: "3").toInt()
 // Адреса сервера береться з файлу adresa-servera.txt у корені репозиторію (його створює файл
 // встановлення сервера). На GitHub її можна задати змінною LASTIVKA_SERVER (-Plastivka.server=...).
+// Збірка для перевірки на віртуальному телефоні: свій сервер на комп'ютері (http://10.0.2.2:порт).
+val testServer = (findProperty("lastivka.testServer") as String?)?.trim().orEmpty()
 val serverUrl: String = run {
-    val fromProp = (findProperty("lastivka.server") as String?)?.trim().orEmpty()
+    val fromProp = testServer.ifEmpty { (findProperty("lastivka.server") as String?)?.trim().orEmpty() }
     val file = rootProject.file("../adresa-servera.txt")
     val raw = fromProp.ifEmpty { if (file.exists()) file.readText().trim() else "" }
     val url = raw.trimEnd('/')
@@ -122,7 +124,8 @@ val manifestFile by tasks.registering {
     doLast {
         val host = serverUrl.substringAfter("://").substringBefore("/").substringBefore(":")
         out.get().asFile.parentFile.mkdirs()
-        out.get().asFile.writeText(src.readText().replace("\${SERVER_HOST}", host))
+        // Незашифрований зв'язок дозволено лише в збірці для перевірки з сервером на комп'ютері.
+        out.get().asFile.writeText(src.readText().replace("\${SERVER_HOST}", host).replace("\${CLEARTEXT}", if (testServer.isNotEmpty()) "true" else "false"))
     }
 }
 
@@ -272,7 +275,7 @@ val apk by tasks.registering {
     dependsOn(packageApk)
     group = "lastivka"
     description = "Збирає lastivka-N.apk"
-    val outFile = rootProject.layout.projectDirectory.file("../build/lastivka-$buildNumber.apk")
+    val outFile = rootProject.layout.projectDirectory.file(if (testServer.isNotEmpty()) "../build/perevirka/lastivka-perevirka.apk" else "../build/lastivka-$buildNumber.apk")
     outputs.file(outFile)
     doLast {
         val aligned = work.get().file("aligned.apk").asFile

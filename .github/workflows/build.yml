@@ -47,7 +47,78 @@ jobs:
           cd android
           # Номер збірки на GitHub іде після збірок 1–4, тож завжди новий.
           gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY}
+      - name: Збірка для перевірки на віртуальному телефоні
+        run: |
+          cd android
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) -Plastivka.testServer=http://10.0.2.2:8799
       - uses: actions/upload-artifact@v4
         with:
           name: lastivka-${{ github.run_number }}
           path: build/lastivka-*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dlia-perevirky
+          path: build/perevirka/lastivka-perevirka.apk
+
+  # Перевірка на віртуальному телефоні: встановлення, вхід, листування, голосові, група, налаштування.
+  # Якщо перевірка не пройшла, програма однаково лишається в збірці, а звіт лежить у perevirka-telefona.
+  telefon:
+    needs: build
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34).
+        api: [26, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dlia-perevirky
+          path: build/perevirka
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Сервер і другий телефон на комп'ютері
+        run: |
+          (cd server && npm ci)
+          (cd crypto && cargo build --release --lib)
+          (cd android && gradle -q :core:testClasses)
+          PORT=8799 PERSIST=/tmp/lastivka-emu-db setsid sh server/dev.sh > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do curl -s http://127.0.0.1:8799/v1/config && break; sleep 2; done
+      - name: KVM для віртуального телефона
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Перевірка на віртуальному телефоні (API ${{ matrix.api }})
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: bash tools/emulator/check.sh
+      - name: Якщо віртуальний телефон не запустився — так і записати у звіт
+        if: always()
+        run: |
+          mkdir -p build/perevirka
+          if [ ! -s build/perevirka/zvit.txt ]; then
+            echo "НЕ ВИЙШЛО: віртуальний телефон (API ${{ matrix.api }}) не запустився або перевірка не почалася." > build/perevirka/zvit.txt
+            echo "RESULT: FAIL" >> build/perevirka/zvit.txt
+          fi
+          sed -i "1i Віртуальний телефон: Android API ${{ matrix.api }}" build/perevirka/zvit.txt
+          cp build/perevirka/zvit.txt "build/perevirka/zvit-api${{ matrix.api }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perevirka-telefona-api${{ matrix.api }}
+          path: |
+            build/perevirka
+            !build/perevirka/lastivka-perevirka.apk

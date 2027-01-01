@@ -75,6 +75,23 @@ class ScreensTest {
         msg("p3", "petroooo", "", 60 * 60_000, false, MsgKind.FILE, media = Media(size = 1_800_000, mime = "application/pdf", name = "Розклад автобусів.pdf"), chat = "petroooo")
         msg("p4", "demo1234", "Завтра похолодання до мінус десяти", 20 * 60_000, true, chat = "petroooo", fwd = true)
         msg("p5", "petroooo", "До зустрічі!", 10 * 60_000, false, chat = "petroooo")
+        // Завдання 0.3: опитування, контакт, місце в групі; закріплене; «Збережене»; канал
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g1", sender = "irynaaaa", ts = now - 50 * 60_000, kind = MsgKind.POLL, text = "Коли обідаємо?",
+            status = MsgStatus.RECEIVED, readAt = now, extra = org.json.JSONObject().put("q", "Коли обідаємо?").put("o", org.json.JSONArray(listOf("О другій", "О третій")))
+                .put("votes", org.json.JSONObject().put("petroooo", org.json.JSONArray(listOf(0))))))
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g2", sender = "petroooo", ts = now - 40 * 60_000, kind = MsgKind.CONTACT, text = "Лікар, +380441234567",
+            status = MsgStatus.RECEIVED, readAt = now, extra = org.json.JSONObject().put("n", "Лікар").put("p", "+380441234567")))
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "g3", sender = "demo1234", ts = now - 30 * 60_000, kind = MsgKind.LOCATION, text = "", outgoing = true,
+            status = MsgStatus.READ, readAt = now, extra = org.json.JSONObject().put("lat", 50.45).put("lon", 30.52).put("acc", 15.0)))
+        s.chat("grouprodyna")!!.let { it.pins = "g1"; it.ttl = 7 * 86400; s.saveChat(it) }
+        m.ensureSaved("Збережене")
+        s.addMessage(Message(chatId = "saved", msgId = "s1", sender = "demo1234", ts = now - 2 * 3600_000, kind = MsgKind.TEXT, text = "Купити хліб і молоко", outgoing = true, status = MsgStatus.READ, readAt = now))
+        s.saveChat(Chat("channelnews", ChatKind.GROUP, "Новини громади", "Завтра збори о 18:00", MsgKind.TEXT, now - 4 * 3600_000, 0))
+        val ch = GroupInfo("channelnews", "Новини громади", channel = true)
+        ch.members.addAll(listOf(GroupMember("irynaaaa", "Ірина", "owner"), GroupMember("demo1234", "Володимир", "member")))
+        s.saveGroup(ch)
+        msg("c1", "irynaaaa", "Завтра збори о 18:00 у клубі.", 4 * 3600_000, false, chat = "channelnews")
+        s.addMessage(Message(chatId = "channelnews", msgId = "c2", sender = "petroooo", ts = now - 3 * 3600_000, kind = MsgKind.TEXT, text = "Дякую, прийду", status = MsgStatus.RECEIVED, readAt = now, commentOf = "c1"))
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -135,6 +152,23 @@ class ScreensTest {
         shot(open(DevicesActivity::class.java), "${p}13-prystroi")
         shot(open(LockActivity::class.java), "${p}14-zamkneno")
         shot(open(GroupCreateActivity::class.java), "${p}15-nova-hrupa")
+        // Частина А (завдання 0.3)
+        shot(open(SoundsActivity::class.java), "${p}20-melodii")
+        shot(open(SoundsActivity::class.java, Intent().putExtra("type", "group")), "${p}20b-melodiia-hrup")
+        shot(open(SoundsActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "${p}20c-melodiia-chatu")
+        shot(open(LookActivity::class.java, Intent().putExtra("mode", "notif")), "${p}21-vyhliad-spovishchennia")
+        shot(open(LookActivity::class.java, Intent().putExtra("mode", "msg")), "${p}22-yak-chytaty-povidomlennia")
+        shot(open(ChatSoundsActivity::class.java), "${p}23-zvuky-v-chati")
+        // Частини Б–Ж (завдання 0.3)
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "grouprodyna")), "${p}24-grupa-opytuvannia-kontakt-mistse")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "saved")), "${p}25-zberezhene")
+        shot(open(ChatActivity::class.java, Intent().putExtra("chat", "channelnews")), "${p}26-kanal")
+        shot(open(GroupCreateActivity::class.java, Intent().putExtra("channel", true)), "${p}27-novyi-kanal")
+        shot(open(StorageActivity::class.java), "${p}28-pamiat-na-telefoni")
+        shot(open(HelpSettingsActivity::class.java), "${p}29-potribna-dopomoha")
+        app().messenger.setSetting("help_on", true)
+        shot(open(MainActivity::class.java), "${p}30-chaty-z-knopkoiu-dopomohy")
+        app().messenger.setSetting("help_on", false)
     }
 
     private fun clickTab(a: MainActivity, i: Int) {
@@ -189,6 +223,20 @@ class ScreensTest {
         report()
     }
 
+    /** Ж: найбільший шрифт телефона і найбільший текст у чаті — у світлій і темній темі. */
+    @Test fun largestFontLightAndDark() {
+        RuntimeEnvironment.setFontScale(2.0f)
+        for (dark in listOf(false, true)) {
+            demoData(dark)
+            app().messenger.setSetting("text_size", "14")
+            val t = if (dark) "temna" else "svitla"
+            shot(open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa")), "$t-31-chat-naibilshyi-shryft")
+            shot(open(SettingsActivity::class.java, Intent().putExtra("section", 3)), "$t-32-nalashtuvannia-naibilshyi-shryft")
+            shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")), "$t-33-hrupa-naibilshyi-shryft")
+        }
+        report()
+    }
+
     /** Г5: «Мої пристрої» без інтернету показують причину і кнопку «Спробувати ще раз». */
     @Test fun devicesOffline() {
         demoData(false)
@@ -211,6 +259,70 @@ class ScreensTest {
         v.draw(Canvas(bmp))
         File(shots, "svitla-17-pytannia-odrazu.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         assertTrue(app().messenger.settingBool("instant_asked", false))
+    }
+
+    // ---------- Кожен пункт кожного меню: програма не падає (це не перевірка на телефоні)
+
+    private fun findByDesc(v: View, desc: String): View? {
+        if (v.contentDescription?.toString() == desc && v.isClickable) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findByDesc(v.getChildAt(i), desc)?.let { return it }
+        return null
+    }
+
+    private fun closeDialogs() {
+        repeat(5) {
+            org.robolectric.shadows.ShadowDialog.getShownDialogs().toList().forEach { try { it.dismiss() } catch (e: Exception) { } }
+            idle()
+        }
+    }
+
+    /** Відкриває меню, натискає кожен пункт по черзі, закриває все, що відкрилося. */
+    private fun everyItem(what: String, open: () -> Unit) {
+        closeDialogs()
+        open(); idle()
+        val d0 = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("$what: меню не відкрилося", d0 != null && d0.isShowing)
+        val lv = d0!!.listView
+        if (lv == null) { closeDialogs(); return } // не список, а повідомлення (наприклад, «немає дій»)
+        val n = lv.adapter.count
+        println("$what: пунктів $n")
+        closeDialogs()
+        for (i in 0 until n) {
+            open(); idle()
+            val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            // Меню могло змінитися після попереднього пункту (наприклад, «Закріпити» → «Відкріпити»).
+            if (d == null || d.listView == null || d.listView.adapter.count <= i) { closeDialogs(); continue }
+            shadowOf(d).clickOnItem(i); idle()
+            Thread.sleep(50); idle()
+            closeDialogs()
+        }
+    }
+
+    @Test fun everyMenuItemDoesNotCrash() {
+        demoData(false)
+        for (chat in listOf("irynaaaa", "petroooo", "grouprodyna", "channelnews", "saved")) {
+            val a = open(ChatActivity::class.java, Intent().putExtra("chat", chat))
+            val root = a.window.decorView
+            everyItem("$chat: Додатково") { findByDesc(root, "Додатково")!!.performClick() }
+            findByDesc(root, "Додати файл")?.let { btn -> everyItem("$chat: Додати файл") { btn.performClick() } }
+            val list = generateSequence(listOf(root)) { l -> l.flatMap { v -> if (v is ViewGroup) (0 until v.childCount).map { v.getChildAt(it) } else emptyList() }.takeIf { it.isNotEmpty() } }
+                .flatten().filterIsInstance<android.widget.ListView>().first()
+            for (pos in 0 until list.adapter.count) {
+                val msg = list.adapter.getItem(pos) as Message
+                if (msg.kind == MsgKind.SYSTEM) continue
+                everyItem("$chat: повідомлення ${msg.msgId}") { list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+            }
+            a.finish(); idle()
+        }
+        // Рядок списку чатів: «Додатково», архів, папки
+        val main = open(MainActivity::class.java)
+        val chatsList = generateSequence(listOf(main.window.decorView as View)) { l -> l.flatMap { v -> if (v is ViewGroup) (0 until v.childCount).map { v.getChildAt(it) } else emptyList() }.takeIf { it.isNotEmpty() } }
+            .flatten().filterIsInstance<android.widget.ListView>().first()
+        everyItem("список чатів: дії") { chatsList.onItemLongClickListener.onItemLongClick(chatsList, chatsList.getChildAt(0), 0, 0) }
+        closeDialogs()
+        // Налаштування: кожен розділ відкривається
+        for (i in 0..9) { open(SettingsActivity::class.java, Intent().putExtra("section", i)).finish(); idle() }
+        open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna")).finish(); idle()
     }
 
     private fun report() {

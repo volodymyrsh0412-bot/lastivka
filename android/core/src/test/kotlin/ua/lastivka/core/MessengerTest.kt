@@ -178,6 +178,154 @@ class MessengerTest {
         a.sync()
     }
 
+    /** Б5: «Збережене» живе лише на телефоні, на сервер нічого не йде. */
+    @Test fun savedMessagesStayOnPhone() {
+        val a = phone("Нотатки")
+        a.ensureSaved("Збережене")
+        a.sendText(ua.lastivka.core.model.ChatKind.SAVED_ID, "купити хліб")
+        val f = File.createTempFile("nota", ".m4a").apply { writeBytes(ByteArray(1000) { 1 }) }
+        a.sendMedia(ua.lastivka.core.model.ChatKind.SAVED_ID, MsgKind.VOICE, f, "audio/mp4", "nota.m4a", durationMs = 1000)
+        val msgs = a.messages(ua.lastivka.core.model.ChatKind.SAVED_ID)
+        assertEquals(listOf(MsgStatus.READ, MsgStatus.READ), msgs.map { it.status })
+        assertEquals("купити хліб", msgs.first().text)
+        assertTrue(a.store.outbox().isEmpty())
+    }
+
+    /** Б4: автовидалення доходить до друга, повідомлення зникають в обох разом із файлами. */
+    @Test fun autoDeleteReachesFriend() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        a.setChatTtl(b.userId, 2)
+        b.sync()
+        assertEquals(2L, b.store.chat(a.userId)!!.ttl)
+        a.sendText(b.userId, "зникне"); a.flushOutbox(); b.sync()
+        val got = b.messages(a.userId).last { it.text == "зникне" }
+        assertTrue(got.expireAt > 0)
+        Thread.sleep(2500)
+        assertTrue(a.sweepExpired(force = true) >= 1)
+        assertTrue(b.sweepExpired(force = true) >= 1)
+        assertTrue(b.messages(a.userId).none { it.text == "зникне" })
+    }
+
+    /** Б6, Б7: закріплення в обох; надіслати пізніше чекає часу; без звуку доходить як позначка. */
+    @Test fun pinScheduleSilent() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val msg = a.sendText(b.userId, "важливе"); a.flushOutbox(); b.sync()
+        a.pinMessage(msg, true); b.sync()
+        assertEquals(listOf("важливе"), b.pinnedMessages(a.userId).map { it.text })
+        val s = a.scheduleText(b.userId, "пізніше", System.currentTimeMillis() + 60_000, silent = true)
+        assertEquals(0, a.flushScheduled())
+        assertEquals(1, a.flushScheduled(s.at + 1)); a.flushOutbox(); b.sync()
+        assertTrue(b.messages(a.userId).last { it.text == "пізніше" }.silent)
+    }
+
+    /** Старі дані без нових полів читаються як раніше (оновлення нічого не стирає). */
+    @Test fun oldJsonStillReads() {
+        val c = ua.lastivka.core.model.Chat.fromJson(org.json.JSONObject("""{"id":"x","kind":"direct","title":"Друг","ts":5,"muted":true}"""))
+        assertEquals(0L, c.ttl); assertEquals("", c.pins); assertTrue(c.isMuted())
+        val m = ua.lastivka.core.model.Message.fromJson(1, org.json.JSONObject("""{"chat":"x","mid":"1","sender":"s","ts":5,"kind":"text","text":"привіт"}"""))
+        assertEquals(0L, m.expireAt); assertEquals(false, m.silent); assertEquals("привіт", m.text)
+    }
+
+    /** Б8: опитування з голосами в обох, контакт і місце. */
+    @Test fun pollContactLocation() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val poll = a.sendPoll(b.userId, "Коли зустрінемось?", listOf("Субота", "Неділя", ""), multi = false)
+        a.flushOutbox(); b.sync()
+        val got = b.messages(a.userId).last { it.kind == MsgKind.POLL }
+        assertEquals("Коли зустрінемось?", got.text)
+        assertEquals(2, got.extra.getJSONArray("o").length())
+        b.vote(got, listOf(1)); b.flushOutbox(); a.sync()
+        assertEquals(listOf(0, 1), a.pollCounts(a.messages(b.userId).first { it.msgId == poll.msgId }))
+        a.sendContact(b.userId, "Мама", "+380501112233"); a.sendLocation(b.userId, 50.45, 30.52, 12f); a.flushOutbox(); b.sync()
+        val msgs = b.messages(a.userId)
+        assertEquals("+380501112233", msgs.last { it.kind == MsgKind.CONTACT }.extra.getString("p"))
+        assertEquals(50.45, msgs.last { it.kind == MsgKind.LOCATION }.extra.getDouble("lat"), 0.0001)
+    }
+
+    /** В5: зміна головного пароля. Новий пароль працює для входу, старий — ні. Стара копія відкривається лише старим паролем. */
+    @Test fun masterPasswordChange() {
+        val a = phone("Олена")
+        a.setMasterPassword("старий-пароль-1", ""); a.rememberPasswordCheck("старий-пароль-1")
+        val pk = a.javaClass.getDeclaredField("crypto").let { it.isAccessible = true; it.get(a) }
+        val oldKey = pk.javaClass.getDeclaredField("pickleKey").also { it.isAccessible = true }.get(pk) as ByteArray
+        val oldBackup = File.createTempFile("stara", ".zip")
+        Backup.export(a, oldKey, "старий-пароль-1", oldBackup, Backup.Options(), memoryKib = 1024)
+        a.setMasterPassword("новий-пароль-2", "нова підказка"); a.rememberPasswordCheck("новий-пароль-2")
+        assertTrue(a.checkMasterPassword("новий-пароль-2")); assertFalse(a.checkMasterPassword("старий-пароль-1"))
+        assertNotNull(Backup.open(oldBackup, "старий-пароль-1")); assertNull(Backup.open(oldBackup, "новий-пароль-2"))
+        val fresh = Messenger(MemoryStore(), Api(server), Crypto.random(32), File(Files.createTempDirectory("np").toFile(), "f"))
+        assertFailsWith<ApiException> { fresh.login(a.handle, null, "старий-пароль-1", "Інший") }
+        fresh.login(a.handle, null, "новий-пароль-2", "Інший")
+    }
+
+    /** В6: фото профілю доходить до друга зашифрованим і прибирається. */
+    @Test fun profilePhoto() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val jpg = File.createTempFile("foto", ".jpg").apply { writeBytes(ByteArray(3000) { (it % 251).toByte() }) }
+        a.setMyPhoto(jpg); b.sync()
+        assertEquals(3000L, b.avatarFile(a.userId)!!.length())
+        a.removeMyPhoto(); b.sync()
+        assertNull(b.avatarFile(a.userId))
+    }
+
+    /** В7: «Хто може додавати мене в групи: ніхто» — друг не може додати, повідомлення з забороною пересилання позначені. */
+    @Test fun privacyGroupsAndForward() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        b.updateProfile(org.json.JSONObject().put("who_can_add_group", "nobody"))
+        val g = a.createGroup("Без Богдана", listOf(b.userId))
+        assertFalse(g.members.any { it.id == b.userId })
+        b.setSetting("allow_forward", false)
+        b.sendText(a.userId, "не пересилати"); b.flushOutbox(); a.sync()
+        assertTrue(a.messages(b.userId).last { it.text == "не пересилати" }.extra.optBoolean("nofwd"))
+    }
+
+    /** Є: схвалення заявок, заборона (бан), повільний режим, журнал дій, згадка. */
+    @Test fun groupModeration() {
+        val a = phone("Адмін"); val b = phone("Богдан"); val c = phone("Віра")
+        friends(a, b)
+        val g = a.createGroup("Порядок", listOf(b.userId))
+        a.groupUpdate(g.id, org.json.JSONObject().put("approve", true).put("slow", 30))
+        val link = a.groupInvite(g.id)
+        val code = link.substringAfter("#")
+        val r = c.acceptInvite(code)
+        assertEquals("group_request", r.getString("kind"))
+        assertEquals(listOf(c.userId), a.groupRequests(g.id).map { it.getString("user") })
+        a.groupAnswer(g.id, c.userId, true)
+        assertTrue(a.store.group(g.id)!!.members.any { it.id == c.userId })
+        // повільний режим: друге повідомлення одразу — сервер не приймає
+        b.sync(); b.refreshGroup(g.id)
+        b.sendText(g.id, "перше"); b.flushOutbox()
+        assertTrue(b.slowWait(g.id) > 0)
+        a.groupBan(g.id, c.userId, true)
+        assertFalse(a.store.group(g.id)!!.members.any { it.id == c.userId })
+        assertFailsWith<ApiException> { c.acceptInvite(code) }
+        assertEquals(listOf(c.userId), a.groupBans(g.id).map { it.getString("user") })
+        assertTrue(a.groupLog(g.id).any { it.getString("action") == "banned" })
+        assertTrue(b.mentionsMe("привіт @Богдан, як ти?"))
+        assertFalse(b.mentionsMe("привіт Богдане"))
+    }
+
+    /** Д, Е: теми в групі; канал, де пише адміністратор, а учасники коментують. */
+    @Test fun topicsAndChannel() {
+        val a = phone("Адмін"); val b = phone("Богдан"); friends(a, b)
+        val g = a.createGroup("З темами", listOf(b.userId))
+        b.sync()
+        val t = a.createTopic(g.id, "Поїздка")
+        a.sendText(g.id, "у темі", topic = t.id); a.flushOutbox(); b.sync()
+        assertEquals(listOf("Поїздка"), b.topics(g.id).map { it.title })
+        assertEquals(t.id, b.messages(g.id).last { it.text == "у темі" }.topic)
+
+        val ch = a.createGroup("Новини", listOf(b.userId), channel = true)
+        b.sync(); b.refreshGroup(ch.id)
+        assertTrue(b.store.group(ch.id)!!.channel)
+        val post = a.sendText(ch.id, "допис"); a.flushOutbox(); b.sync()
+        val got = b.messages(ch.id).last { it.text == "допис" }
+        val bad = b.sendText(ch.id, "не можна"); b.flushOutbox()
+        assertEquals(MsgStatus.FAILED, b.store.message(ch.id, bad.msgId)!!.status)
+        b.sendText(ch.id, "мій коментар", commentOf = got.msgId); b.flushOutbox(); a.sync()
+        assertEquals(listOf("мій коментар"), a.comments(ch.id, post.msgId).map { it.text })
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

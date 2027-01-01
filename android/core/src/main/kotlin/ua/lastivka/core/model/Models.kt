@@ -25,7 +25,12 @@ data class Contact(
     }
 }
 
-object ChatKind { const val DIRECT = "direct"; const val GROUP = "group" }
+object ChatKind {
+    const val DIRECT = "direct"; const val GROUP = "group"
+    /** «Збережене»: чат із собою для нотаток і файлів. Живе лише на телефоні (і в копії). */
+    const val SAVED = "saved"
+    const val SAVED_ID = "saved"
+}
 
 /** Чат: на двох (id = id друга) або група (id = id групи). */
 data class Chat(
@@ -40,13 +45,32 @@ data class Chat(
     var muted: Boolean = false,
     var draft: String = "",
     var lastOutgoing: Boolean = false,
+    /** Звук вимкнено до цього часу (мс). Long.MAX_VALUE — назавжди. 0 — звук є. */
+    var mutedUntil: Long = 0,
+    /** Своя мелодія чату: "" — як для всіх, "none" — без звуку, інакше адреса звуку. */
+    var sound: String = "",
+    /** Автовидалення нових повідомлень через стільки секунд. 0 — вимкнено. */
+    var ttl: Long = 0,
+    /** Закріплені повідомлення (id через кому), найновіше в кінці. */
+    var pins: String = "",
+    /** Своя папка чату ("" — без папки). */
+    var folder: String = "",
+    /** В архіві: не показується серед усіх чатів. */
+    var archived: Boolean = false,
 ) {
+    val pinList: List<String> get() = pins.split(",").filter { it.isNotEmpty() }
+
+    /** Звук вимкнено зараз. Після закінчення строку вмикається сам. */
+    fun isMuted(now: Long = System.currentTimeMillis()): Boolean = muted || mutedUntil > now
+
     fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("title", title).put("lt", lastText).put("lk", lastKind)
         .put("ts", lastTs).put("unread", unread).put("pinned", pinned).put("muted", muted).put("draft", draft).put("lo", lastOutgoing)
+        .put("mu", mutedUntil).put("snd", sound).put("ttl", ttl).put("pins", pins).put("fold", folder).put("arch", archived)
 
     companion object {
         fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
-            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"))
+            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"),
+            o.optLong("mu"), o.optString("snd"), o.optLong("ttl"), o.optString("pins"), o.optString("fold"), o.optBoolean("arch"))
     }
 }
 
@@ -58,6 +82,9 @@ object MsgKind {
     const val VIDEO = "video"
     const val SYSTEM = "system"
     const val UNDECRYPTABLE = "bad"
+    const val POLL = "poll"
+    const val CONTACT = "contact"
+    const val LOCATION = "location"
 }
 
 object MsgStatus {
@@ -114,16 +141,27 @@ data class Message(
     var deleted: Boolean = false,
     var reactions: JSONObject = JSONObject(), // user -> emoji
     var readAt: Long = 0,
+    /** Коли повідомлення видалиться само (мс). 0 — ніколи. */
+    var expireAt: Long = 0,
+    /** Надіслано без звуку: у друга сповіщення прийде тихо. */
+    var silent: Boolean = false,
+    /** Опитування, контакт або місце: їхні дані. */
+    var extra: JSONObject = JSONObject(),
+    /** Тема групи (Д): "" — «Загальна». */
+    var topic: String = "",
+    /** Коментар до допису каналу (Е): id допису. */
+    var commentOf: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("chat", chatId).put("mid", msgId).put("sender", sender).put("ts", ts).put("kind", kind)
         .put("text", text).put("status", status).put("out", outgoing).put("media", media?.toJson()).put("reply", replyTo)
         .put("fwd", forwarded).put("edited", edited).put("deleted", deleted).put("react", reactions).put("read", readAt)
+        .put("exp", expireAt).put("sil", silent).put("x", extra).put("tp", topic).put("cmt", commentOf)
 
     companion object {
         fun fromJson(id: Long, o: JSONObject) = Message(id, o.getString("chat"), o.getString("mid"), o.getString("sender"), o.getLong("ts"),
             o.getString("kind"), o.optString("text"), o.optInt("status"), o.optBoolean("out"), Media.fromJson(o.optJSONObject("media")),
             o.optString("reply"), o.optBoolean("fwd"), o.optBoolean("edited"), o.optBoolean("deleted"),
-            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"))
+            o.optJSONObject("react") ?: JSONObject(), o.optLong("read"), o.optLong("exp"), o.optBoolean("sil"), o.optJSONObject("x") ?: JSONObject(), o.optString("tp"), o.optString("cmt"))
     }
 }
 
@@ -141,6 +179,17 @@ data class GroupInfo(
     var outCount: Int = 0,
     var left: Boolean = false,
     var inviteCode: String = "",
+    /** Повільний режим: секунд між повідомленнями учасника (0 — вимкнено). */
+    var slow: Int = 0,
+    /** Нових учасників за посиланням схвалює адміністратор. */
+    var approve: Boolean = false,
+    var membersAdd: Boolean = false,
+    var membersPin: Boolean = false,
+    /** Скільки заявок чекає (бачать адміністратори). */
+    var requests: Int = 0,
+    /** Канал: пише лише адміністратор, учасники — коментарі. */
+    var channel: Boolean = false,
+    var comments: Boolean = true,
 ) {
     fun role(user: String) = members.firstOrNull { it.id == user }?.role
     fun isAdmin(user: String) = role(user).let { it == "owner" || it == "admin" }
@@ -150,6 +199,7 @@ data class GroupInfo(
         for (m in members) arr.put(JSONObject().put("id", m.id).put("name", m.name).put("role", m.role))
         return JSONObject().put("id", id).put("name", name).put("about", about).put("members", arr).put("oaw", onlyAdminsWrite)
             .put("op", outPickle).put("os", outSession).put("om", outMembers).put("oc", outCount).put("left", left).put("inv", inviteCode)
+            .put("slow", slow).put("appr", approve).put("madd", membersAdd).put("mpin", membersPin).put("req", requests).put("chan", channel).put("cmts", comments)
     }
 
     companion object {
@@ -159,6 +209,8 @@ data class GroupInfo(
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("id"), it.optString("name"), it.optString("role", "member"))) }
             g.onlyAdminsWrite = o.optBoolean("oaw"); g.outPickle = o.optString("op"); g.outSession = o.optString("os")
             g.outMembers = o.optString("om"); g.outCount = o.optInt("oc"); g.left = o.optBoolean("left"); g.inviteCode = o.optString("inv")
+            g.slow = o.optInt("slow"); g.approve = o.optBoolean("appr"); g.membersAdd = o.optBoolean("madd"); g.membersPin = o.optBoolean("mpin"); g.requests = o.optInt("req")
+            g.channel = o.optBoolean("chan"); g.comments = o.optBoolean("cmts", true)
             return g
         }
 
@@ -168,6 +220,10 @@ data class GroupInfo(
             g.name = o.optString("name", g.name)
             g.about = o.optString("about", g.about)
             g.onlyAdminsWrite = o.optBoolean("only_admins_write", g.onlyAdminsWrite)
+            g.slow = o.optInt("slow", g.slow); g.approve = o.optBoolean("approve", g.approve)
+            g.membersAdd = o.optBoolean("members_add", g.membersAdd); g.membersPin = o.optBoolean("members_pin", g.membersPin)
+            g.requests = o.optInt("requests", g.requests)
+            g.channel = o.optBoolean("channel", g.channel); g.comments = o.optBoolean("comments", g.comments)
             g.members.clear()
             val arr = o.optJSONArray("members") ?: JSONArray()
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"))) }

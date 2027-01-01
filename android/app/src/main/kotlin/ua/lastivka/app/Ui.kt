@@ -32,10 +32,23 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /** Кольори поточної теми (світла або темна). */
-class Palette(val dark: Boolean) {
-    val blue = if (dark) 0xFF8DB8FF.toInt() else 0xFF1A4FA0.toInt()
+/** Колір теми (В6). Кожен варіант має контраст не менше 4,5:1 і на світлому, і на темному тлі. */
+object Accents {
+    // назва → (світла тема: основний, темна шапка, моя бульбашка) і (темна тема: основний, моя бульбашка)
+    val all = linkedMapOf(
+        "blue" to longArrayOf(0xFF1A4FA0, 0xFF123A78, 0xFFD7E6FF, 0xFF8DB8FF, 0xFF1F3A66),
+        "green" to longArrayOf(0xFF1E6B34, 0xFF154D25, 0xFFD6F0DC, 0xFF86D39A, 0xFF1E4A2A),
+        "purple" to longArrayOf(0xFF5B2D91, 0xFF42206B, 0xFFE8DCF7, 0xFFC9A8F2, 0xFF3D2A5C),
+        "teal" to longArrayOf(0xFF00695C, 0xFF004D43, 0xFFD0EFEA, 0xFF7ED8CB, 0xFF17443E),
+        "red" to longArrayOf(0xFFA3261E, 0xFF7A1C16, 0xFFF8DCD9, 0xFFFFA89E, 0xFF5A2320),
+    )
+}
+
+class Palette(val dark: Boolean, accent: String = "blue") {
+    private val a = Accents.all[accent] ?: Accents.all["blue"]!!
+    val blue = if (dark) a[3].toInt() else a[0].toInt()
     val onBlue = if (dark) 0xFF0E1622.toInt() else 0xFFFFFFFF.toInt()
-    val blueDark = if (dark) 0xFF0B1320.toInt() else 0xFF123A78.toInt()
+    val blueDark = if (dark) 0xFF0B1320.toInt() else a[1].toInt()
     val yellow = 0xFFF5C400.toInt()
     val onYellow = 0xFF10233F.toInt()
     val bg = if (dark) 0xFF0E1622.toInt() else 0xFFFFFFFF.toInt()
@@ -43,7 +56,7 @@ class Palette(val dark: Boolean) {
     val text = if (dark) 0xFFE8F0FB.toInt() else 0xFF10233F.toInt()
     val text2 = if (dark) 0xFFB4C2D6.toInt() else 0xFF44546A.toInt()
     val divider = if (dark) 0xFF2A3A52.toInt() else 0xFFD5DEEA.toInt()
-    val bubbleMe = if (dark) 0xFF1F3A66.toInt() else 0xFFD7E6FF.toInt()
+    val bubbleMe = if (dark) a[4].toInt() else a[2].toInt()
     val bubbleThem = if (dark) 0xFF3A3216.toInt() else 0xFFFFF6D6.toInt()
     val danger = if (dark) 0xFFFFB4AB.toInt() else 0xFFB3261E.toInt()
     val onDanger = if (dark) 0xFF690005.toInt() else 0xFFFFFFFF.toInt()
@@ -182,11 +195,26 @@ open class Ui(val ctx: Context, val p: Palette) {
 
     /** Кружечок з першою літерою імені. Диктор його пропускає: ім'я є поруч словами. */
     /** Кружечок з літерою. Колір постійний для кожної людини: залежить від її ідентифікатора. */
-    fun avatar(name: String, key: String = name, sizeDp: Int = 48): TextView = TextView(ctx).apply {
+    fun avatar(name: String, key: String = name, sizeDp: Int = 48, photo: java.io.File? = null): TextView = TextView(ctx).apply {
         text = name.trim().take(1).uppercase().ifEmpty { "?" }
         gravity = Gravity.CENTER; setTextColor(0xFFFFFFFF.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp / 2.4f)
         setTypeface(typeface, Typeface.BOLD)
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(avatarColor(key)) }
+        // Фото профілю (В6): кругле, поверх кольору. Якщо не вдалося прочитати — лишається літера.
+        photo?.let { f ->
+            try {
+                val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+                if (b != null) {
+                    val out = android.graphics.Bitmap.createBitmap(b.width, b.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(out)
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                    c.drawCircle(b.width / 2f, b.height / 2f, minOf(b.width, b.height) / 2f, paint)
+                    paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+                    c.drawBitmap(b, 0f, 0f, paint)
+                    background = android.graphics.drawable.BitmapDrawable(ctx.resources, out); text = ""
+                }
+            } catch (e: Exception) { }
+        }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
@@ -268,4 +296,35 @@ fun avatarColor(key: String): Int {
     var h = 0x811C9DC5.toInt() // FNV-1a: рівномірно розкидає навіть схожі ідентифікатори
     for (ch in key) { h = h xor ch.code; h *= 0x01000193 }
     return AVATAR_COLORS[(h ushr 1) % AVATAR_COLORS.size]
+}
+
+/** Вибір кількох пунктів (прапорці). Диктор читає кожен пункт із станом «позначено». */
+fun Activity.pickMany(title: String, items: List<String>, ok: String, onDone: (List<Int>) -> Unit) {
+    val checked = BooleanArray(items.size)
+    AlertDialog.Builder(this).setTitle(title)
+        .setMultiChoiceItems(items.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+        .setPositiveButton(ok) { _, _ -> onDone(checked.indices.filter { checked[it] }) }
+        .setNegativeButton(R.string.cancel, null).show()
+}
+
+/** Один рядок тексту. Порожній рядок теж передається (наприклад, «без тексту»). */
+fun Activity.askLine(title: String, hint: String, ok: String, initial: String = "", onText: (String) -> Unit) {
+    val e = android.widget.EditText(this).apply { this.hint = hint; contentDescription = hint; setText(initial); setSingleLine(false); maxLines = 4 }
+    val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; val d = (20 * resources.displayMetrics.density).toInt(); setPadding(d, d / 2, d, 0); addView(e) }
+    AlertDialog.Builder(this).setTitle(title).setView(box)
+        .setPositiveButton(ok) { _, _ -> onText(e.text.toString().trim()) }
+        .setNegativeButton(R.string.cancel, null).show()
+    e.requestFocus()
+}
+
+/** «Показати пароль» (В5): прапорець під полем пароля. Диктор читає введене, коли прапорець увімкнено. */
+fun Ui.showPassword(vararg fields: android.widget.EditText): CheckBox = check(ctx.getString(R.string.show_password), false) { on ->
+    for (e in fields) {
+        val numeric = (e.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
+        val sel = e.selectionEnd
+        e.inputType = if (numeric) InputType.TYPE_CLASS_NUMBER or (if (on) InputType.TYPE_NUMBER_VARIATION_NORMAL else InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            else InputType.TYPE_CLASS_TEXT or (if (on) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        e.typeface = android.graphics.Typeface.DEFAULT
+        e.setSelection(sel.coerceIn(0, e.text.length))
+    }
 }

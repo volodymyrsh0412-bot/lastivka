@@ -92,7 +92,7 @@ class PasswordActivity : BaseActivity() {
             val p1 = ui.password(getString(R.string.password_field)).apply { contentDescription = getString(R.string.password_field) }
             val p2 = ui.password(getString(R.string.password_repeat)).apply { contentDescription = getString(R.string.password_repeat) }
             val hint = ui.input(getString(R.string.password_hint_field)).apply { contentDescription = getString(R.string.password_hint_field) }
-            addView(p1); addView(ui.space(8)); addView(p2); addView(ui.space(8)); addView(hint)
+            addView(p1); addView(ui.space(8)); addView(p2); addView(ui.showPassword(p1, p2)); addView(ui.space(8)); addView(hint)
             addView(ui.text(getString(R.string.password_hint_warn), 15, p.text2))
             addView(ui.text(getString(R.string.password_warning), 16, p.danger))
             addView(ui.space(12))
@@ -105,8 +105,15 @@ class PasswordActivity : BaseActivity() {
                     else -> {
                         @Suppress("DEPRECATION")
                         val pd = ProgressDialog.show(this@PasswordActivity, null, getString(R.string.saving), true)
+                        val hadPassword = m.hasMasterPassword
                         task({ m.setMasterPassword(a, hint.text.toString()); m.rememberPasswordCheck(a) }, {
-                            pd.dismiss(); toast(getString(R.string.password_saved)); next(first)
+                            pd.dismiss(); toast(getString(R.string.password_saved))
+                            // Після зміни пароля пояснюємо про старі копії й пропонуємо нову.
+                            if (hadPassword && !first) android.app.AlertDialog.Builder(this@PasswordActivity).setTitle(R.string.password_changed_title)
+                                .setMessage(R.string.password_changed_text)
+                                .setPositiveButton(R.string.backup_now_short) { _, _ -> startActivity(Intent(this@PasswordActivity, BackupActivity::class.java)); finish() }
+                                .setNegativeButton(R.string.later) { _, _ -> finish() }.setCancelable(false).show()
+                            else next(first)
                         }, { pd.dismiss(); showError(it) })
                     }
                 }
@@ -145,6 +152,7 @@ class LoginActivity : BaseActivity() {
             })
             val pass = ui.password(getString(R.string.password_field)).apply { contentDescription = getString(R.string.password_field) }
             addView(pass)
+            addView(ui.showPassword(pass))
             addView(ui.text(getString(R.string.login_warning), 15, p.text2))
             addView(ui.space(12))
             addView(ui.button(getString(R.string.sign_in)) {

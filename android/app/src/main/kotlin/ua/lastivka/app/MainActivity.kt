@@ -38,6 +38,7 @@ class MainActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (app.vault.get("pickle_key") == null || !m.isRegistered) { startActivity(Intent(this, WelcomeActivity::class.java)); finish(); return }
+        try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
         val root = ui.vertical()
         root.addView(tabBar())
         status = ui.text("", 15, p.onYellow).apply {
@@ -81,7 +82,12 @@ class MainActivity : BaseActivity() {
                 val text = if (info.optString("kind") == "group") getString(R.string.invite_found_group, info.optString("inviter_name"), info.optString("name"))
                 else getString(R.string.invite_found, info.optString("inviter_name"))
                 confirm(getString(R.string.invite_title), text, getString(R.string.accept)) {
-                    task({ m.acceptInvite(code) }, { Invites.clear(this); toast(getString(R.string.invite_accepted)); refresh() })
+                    task({ m.acceptInvite(code) }, { r ->
+                        Invites.clear(this)
+                        if (r.optString("kind") == "group_request") info(getString(R.string.invite_title), getString(R.string.group_request_sent, r.optString("name")))
+                        else toast(getString(R.string.invite_accepted))
+                        refresh()
+                    }, { e -> if ((e as? ua.lastivka.core.net.ApiException)?.code == "banned") info(getString(R.string.invite_title), getString(R.string.group_banned)) else showError(e) })
                 }
             }, { })
         }
@@ -175,6 +181,13 @@ class MainActivity : BaseActivity() {
         val list = ListView(this).apply { divider = null; setSelector(android.R.color.transparent) }
         val empty = ui.text(getString(R.string.no_chats), 17, p.text2).apply { gravity = Gravity.CENTER; setPadding(ui.dp(24), ui.dp(40), ui.dp(24), ui.dp(24)) }
         val adapter = ChatAdapter(this, empty)
+        // Папки й архів (Б12): одна кнопка, щоб не гортати зайвого.
+        val folderBtn = ui.button(getString(R.string.folder_button, folderName(adapter.folder)), quiet = true) { }
+        folderBtn.setOnClickListener { pickFolder(adapter) { folderBtn.text = getString(R.string.folder_button, folderName(adapter.folder)) } }
+        if (Help.enabled(this)) col.addView(ui.button(getString(R.string.help_title), danger = true) { Help.press(this) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
+        col.addView(folderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
+        list.setOnItemLongClickListener { _, _, pos, _ -> val acts = adapter.actions(adapter.items[pos]); choose(getString(R.string.chat_actions), acts.map { it.first }) { acts[it].second() }; true }
         chatAdapter = adapter
         list.adapter = adapter
         list.emptyView = empty
@@ -198,6 +211,33 @@ class MainActivity : BaseActivity() {
         return frame
     }
 
+    private fun folderName(f: String) = when (f) {
+        "all" -> getString(R.string.folder_all); "personal" -> getString(R.string.folder_personal)
+        "groups" -> getString(R.string.folder_groups); "archive" -> getString(R.string.folder_archive); else -> f
+    }
+
+    private fun pickFolder(adapter: ChatAdapter, done: () -> Unit) {
+        val keys = listOf("all", "personal", "groups") + m.folders() + "archive"
+        val labels = keys.map { folderName(it) } + getString(R.string.folder_new) + getString(R.string.folders_manage)
+        choose(getString(R.string.folder_button, folderName(adapter.folder)), labels) { i ->
+            when {
+                i < keys.size -> { adapter.folder = keys[i]; adapter.reload(); done(); say(folderName(keys[i])) }
+                i == keys.size -> askLine(getString(R.string.folder_new), getString(R.string.folder_name), getString(R.string.save)) { n ->
+                    if (n.isNotEmpty()) { m.addFolder(n); adapter.folder = n.replace("|", "/"); adapter.reload(); done() }
+                }
+                else -> {
+                    val fs = m.folders()
+                    if (fs.isEmpty()) { info(getString(R.string.folders_manage), getString(R.string.folder_none)); return@choose }
+                    choose(getString(R.string.folders_manage), fs.map { getString(R.string.folder_delete, it) }) { j ->
+                        confirm(getString(R.string.folder_delete, fs[j]), getString(R.string.folder_delete_q, fs[j]), getString(R.string.delete)) {
+                            m.removeFolder(fs[j]); if (adapter.folder == fs[j]) adapter.folder = "all"; adapter.reload(); done()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun openChat(id: String) = startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", id))
 
     private fun createMenu() {
@@ -205,7 +245,7 @@ class MainActivity : BaseActivity() {
             when (i) {
                 0 -> pickFriend(getString(R.string.new_chat)) { c -> m.ensureDirectChat(c.id); openChat(c.id) }
                 1 -> startActivity(Intent(this, GroupCreateActivity::class.java))
-                2 -> info(getString(R.string.new_channel), getString(R.string.later_versions))
+                2 -> startActivity(Intent(this, GroupCreateActivity::class.java).putExtra("channel", true))
             }
         }
     }
@@ -228,11 +268,21 @@ class MainActivity : BaseActivity() {
 class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAdapter() {
     var items: List<Chat> = emptyList()
     var filter = ""
+    var folder = "all"
     private val ui = a.ui
     private val p = a.p
 
     fun reload() {
-        val all = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotEmpty() }
+        val shown = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.id == ChatKind.SAVED_ID || it.draft.isNotEmpty() }
+        val all = shown.filter {
+            when (folder) {
+                "archive" -> it.archived
+                "all" -> !it.archived
+                "personal" -> !it.archived && it.kind != ChatKind.GROUP
+                "groups" -> !it.archived && it.kind == ChatKind.GROUP
+                else -> !it.archived && it.folder == folder
+            }
+        }
         items = if (filter.isBlank()) all else all.filter { it.title.contains(filter, true) || it.lastText.contains(filter, true) }
         notifyDataSetChanged()
     }
@@ -246,7 +296,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
         val c = items[i]
         val row = ui.horizontal().apply { setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10)); minimumHeight = ui.dp(72); background = ui.ripple(null) }
-        row.addView(ui.avatar(c.title, c.id))
+        row.addView(ui.avatar(c.title, c.id, photo = a.app.messenger.avatarFile(c.id)))
         val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0) }
         val top = ui.horizontal()
         top.addView(TextView(a).apply { text = c.title; textSize = 18f; setTextColor(p.text); setTypeface(null, Typeface.BOLD); maxLines = 1 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -260,7 +310,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         }
         bottom.addView(TextView(a).apply { text = preview; textSize = 16f; setTextColor(p.text2); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (c.pinned) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_push_pin); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
-        if (c.muted) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_volume_off); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
+        if (c.isMuted()) bottom.addView(ImageView(a).apply { setImageResource(R.drawable.ic_volume_off); imageTintList = ColorStateList.valueOf(p.text2); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)))
         if (c.unread > 0) bottom.addView(ui.badge(c.unread))
         mid.addView(bottom)
         row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -269,14 +319,38 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         if (preview.isNotEmpty()) parts.add(preview)
         if (c.lastTs > 0) parts.add(time(c.lastTs))
         if (c.pinned) parts.add(a.getString(R.string.pinned))
-        if (c.muted) parts.add(a.getString(R.string.muted))
+        if (c.isMuted()) parts.add(mutedText(a, c))
         mid.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         row.contentDescription = parts.joinToString(", ")
-        row.accessibilityActions(listOf(
-            a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { a.app.messenger.setPinned(c.id, !c.pinned) },
-            a.getString(if (c.muted) R.string.unmute else R.string.mute) to { a.app.messenger.setMuted(c.id, !c.muted) },
-        ))
+        row.accessibilityActions(actions(c))
         return row
+    }
+
+    fun actions(c: Chat): List<Pair<String, () -> Unit>> {
+        val m = a.app.messenger
+        val l = mutableListOf<Pair<String, () -> Unit>>(
+            a.getString(if (c.pinned) R.string.unpin else R.string.pin) to { m.setPinned(c.id, !c.pinned) },
+            a.getString(if (c.isMuted()) R.string.unmute else R.string.mute) to { a.muteChat(c.id) { reload() } },
+        )
+        if (c.id != ChatKind.SAVED_ID) l.add(a.getString(if (c.archived) R.string.archive_out else R.string.archive_in) to {
+            m.setArchived(c.id, !c.archived); reload()
+            if (!c.archived) a.say(a.getString(R.string.archived_done))
+        })
+        // «Додатково» (Ґ) прямо з рядка: відкриває чат і одразу його меню.
+        l.add(0, a.getString(R.string.extra_menu) to { a.startActivity(android.content.Intent(a, ChatActivity::class.java).putExtra("chat", c.id).putExtra("extra_menu", true)) })
+        l.add(a.getString(R.string.folder_move) to {
+            val fs = m.folders()
+            a.choose(a.getString(R.string.folder_move), listOf(a.getString(R.string.folder_none)) + fs + a.getString(R.string.folder_new)) { i ->
+                when {
+                    i == 0 -> { m.setFolder(c.id, ""); reload() }
+                    i <= fs.size -> { m.setFolder(c.id, fs[i - 1]); reload(); a.say(a.getString(R.string.folder_moved, fs[i - 1])) }
+                    else -> a.askLine(a.getString(R.string.folder_new), a.getString(R.string.folder_name), a.getString(R.string.save)) { n ->
+                        if (n.isNotEmpty()) { m.addFolder(n); m.setFolder(c.id, n.replace("|", "/")); reload() }
+                    }
+                }
+            }
+        })
+        return l
     }
 
     private fun time(ts: Long): String = if (ts == 0L) "" else if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))

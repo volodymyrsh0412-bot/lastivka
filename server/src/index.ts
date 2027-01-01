@@ -285,7 +285,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (b.name !== undefined) upd.name = cleanName(b.name);
     if (b.about !== undefined) upd.about = String(b.about).slice(0, 200);
     if (b.handle !== undefined) { requireConfirmed(auth); upd.handle = checkHandle(b.handle); }
-    for (const k of ["who_can_write", "show_online", "searchable", "push_token"]) if (b[k] !== undefined) upd[k] = b[k];
+    for (const k of ["who_can_write", "show_online", "searchable", "push_token", "who_can_add_group", "who_can_call"]) if (b[k] !== undefined) upd[k] = b[k];
     if (upd.name !== undefined || upd.handle !== undefined || upd.searchable !== undefined) {
       await dir(env).update(me, { name: upd.name as string | undefined, handle: upd.handle as string | undefined, searchable: upd.searchable as boolean | undefined });
     }
@@ -394,7 +394,15 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (i.kind === "group") {
       const g = grp(env, i.target!);
       if (await g.isMember(me)) return json({ kind: "group", group: i.target, info: await g.info() });
-      await g.add(null, [{ id: me, name: await publicName(env, me) }]);
+      const r = await g.join(me, await publicName(env, me));
+      if (r === "banned") throw new HttpError(403, "banned");
+      if (r === "requested") {
+        // Заявку бачать адміністратори; учасником людина стане після схвалення.
+        const info = await g.info();
+        const admins = ((info?.members ?? []) as { user: string; role: string }[]).filter((x) => x.role !== "member").map((x) => x.user);
+        await Promise.all(admins.map((u) => sys(env, u, { kind: "group", group: i.target, info, event: "request", user: me })));
+        return json({ kind: "group_request", group: i.target, name: info?.name ?? "" });
+      }
       await groupEvent(env, i.target!, { event: "joined", user: me });
       return json({ kind: "group", group: i.target, info: await g.info() });
     }
@@ -485,9 +493,10 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const id = randomId(16);
     const g = grp(env, id);
     await g.create(id, me, await publicName(env, me), cleanName(b.name, 100));
+    if (b.channel === true) await g.setChannel(true);
     const members: string[] = Array.isArray(b.members) ? b.members.slice(0, 199).map(String) : [];
     const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
-    const add = members.filter((u) => contacts.get(u)?.state === "friend").map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+    const add = (await allowGroupAdd(env, members.filter((u) => contacts.get(u)?.state === "friend"))).map((u) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
     if (add.length) await g.add(me, add);
     await groupEvent(env, id, { event: "created", by: me });
     return json({ group: id, info: await g.info() });
@@ -502,7 +511,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "" && m === "GET") return json({ info: await g.info() });
     const b = m === "GET" ? {} : await body(req);
     if (action === "/send" && m === "POST") {
-      if (!(await g.canWrite(me))) throw new HttpError(403, "read_only");
+      if (!(await g.canSend(me, b.comment === true))) throw new HttpError(403, "read_only");
+      await g.checkSend(me);
       if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
       const ids = (await g.memberIds()).filter((u) => u !== me);
       await Promise.all(ids.map((u) => mb(env, u).deliver({ id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming)));
@@ -519,7 +529,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     }
     if (action === "/add" && m === "POST") {
       const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
-      const add = (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend").map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+      const add = (await allowGroupAdd(env, (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend"))).map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
       await g.add(me, add);
       await groupEvent(env, gid, { event: "added", by: me, users: add.map((a: { id: string }) => a.id) });
       return json({ info: await g.info() });
@@ -535,11 +545,33 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       await groupEvent(env, gid, { event: "role", by: me, user: b.user, role: b.role });
       return json({ info: await g.info() });
     }
+    if (action === "/requests" && m === "GET") return json({ requests: await g.requestList(me) });
+    if (action === "/answer" && m === "POST") {
+      const user = String(b.user ?? "");
+      const ok = await g.answerRequest(me, user, !!b.ok);
+      if (ok) await groupEvent(env, gid, { event: "approved", by: me, user }, [user]);
+      else await groupEvent(env, gid, { event: "declined_silent", by: me }, []);
+      return json({ info: await g.info() });
+    }
+    if (action === "/ban" && m === "POST") {
+      const user = String(b.user ?? "");
+      const on = b.on !== false;
+      await g.ban(me, user, on);
+      await groupEvent(env, gid, { event: on ? "banned" : "unbanned", by: me, user }, on ? [user] : []);
+      return json({ info: await g.info() });
+    }
+    if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
+    if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
-      const p: { name?: string; about?: string; only_admins_write?: boolean } = {};
+      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean } = {};
+      if (b.comments !== undefined) p.comments = !!b.comments;
       if (b.name !== undefined) p.name = cleanName(b.name, 100);
       if (b.about !== undefined) p.about = String(b.about);
       if (b.only_admins_write !== undefined) p.only_admins_write = !!b.only_admins_write;
+      if (b.slow !== undefined) p.slow = Number(b.slow) || 0;
+      if (b.approve !== undefined) p.approve = !!b.approve;
+      if (b.members_add !== undefined) p.members_add = !!b.members_add;
+      if (b.members_pin !== undefined) p.members_pin = !!b.members_pin;
       await g.update(me, p);
       await groupEvent(env, gid, { event: "updated", by: me });
       return json({ info: await g.info() });
@@ -614,3 +646,13 @@ export default {
     }
   },
 };
+
+/** Кого можна додати в групу: той, хто вибрав «ніхто», приходить лише за посиланням-запрошенням (В7). */
+async function allowGroupAdd(env: Env, users: string[]): Promise<string[]> {
+  const ok: string[] = [];
+  for (const u of users) {
+    const s = (await mb(env, u).settings()) as { who_can_add_group?: string };
+    if ((s.who_can_add_group ?? "friends") !== "nobody") ok.push(u);
+  }
+  return ok;
+}

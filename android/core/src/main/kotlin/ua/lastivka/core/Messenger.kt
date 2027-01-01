@@ -212,6 +212,7 @@ class Messenger(
     fun acceptInvite(code: String): JSONObject {
         val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
         val r = api.post("/v1/invites/accept", JSONObject().put("hash", hash))
+        if (r.optString("kind") == "group_request") return r // заявка; учасником стане після схвалення
         if (r.optString("kind") == "group") onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
         else refreshContacts()
         return r
@@ -317,8 +318,20 @@ class Messenger(
             ?: store.groups().asSequence().flatMap { it.members.asSequence() }.firstOrNull { it.id == user }?.name ?: "Невідомий"
     }
 
+    fun setArchived(chatId: String, on: Boolean) { store.chat(chatId)?.let { it.archived = on; if (on) it.pinned = false; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setFolder(chatId: String, folder: String) { store.chat(chatId)?.let { it.folder = folder; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun folders(): List<String> = setting("folders", "").split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    fun addFolder(name: String) { val n = name.replace("|", "/").trim(); if (n.isNotEmpty() && n !in folders()) setSetting("folders", (folders() + n).joinToString("|")) }
+    fun removeFolder(name: String) {
+        setSetting("folders", folders().filter { it != name }.joinToString("|"))
+        store.chats().filter { it.folder == name }.forEach { it.folder = ""; store.saveChat(it) }
+        emit(Event.ChatsChanged)
+    }
     fun setPinned(chatId: String, pinned: Boolean) { store.chat(chatId)?.let { it.pinned = pinned; store.saveChat(it); emit(Event.ChatsChanged) } }
-    fun setMuted(chatId: String, muted: Boolean) { store.chat(chatId)?.let { it.muted = muted; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setMuted(chatId: String, muted: Boolean) = muteUntil(chatId, if (muted) Long.MAX_VALUE else 0)
+    /** Вимкнути звук чату до часу until (мс). 0 — увімкнути, Long.MAX_VALUE — назавжди. */
+    fun muteUntil(chatId: String, until: Long) { store.chat(chatId)?.let { it.muted = false; it.mutedUntil = until; store.saveChat(it); emit(Event.ChatsChanged) } }
+    fun setChatSound(chatId: String, sound: String) { store.chat(chatId)?.let { it.sound = sound; store.saveChat(it); emit(Event.ChatsChanged) } }
     fun setDraft(chatId: String, draft: String) { store.chat(chatId)?.let { if (it.draft != draft) { it.draft = draft; store.saveChat(it) } } }
 
     fun clearChat(chatId: String) {
@@ -337,7 +350,11 @@ class Messenger(
             chat.lastTs = maxOf(m.ts, chat.lastTs)
             chat.lastOutgoing = m.outgoing
         }
-        if (incoming && m.kind != MsgKind.SYSTEM) chat.unread++
+        if (incoming && m.kind != MsgKind.SYSTEM) {
+            chat.unread++
+            // Нове повідомлення повертає чат з архіву, якщо звук у нього не вимкнено.
+            if (chat.archived && !chat.isMuted()) chat.archived = false
+        }
         store.saveChat(chat)
     }
 
@@ -348,6 +365,9 @@ class Messenger(
         m.kind == MsgKind.VIDEO -> "відео"
         m.kind == MsgKind.FILE -> "файл ${m.media?.name ?: ""}".trim()
         m.kind == MsgKind.UNDECRYPTABLE -> "не вдалося розшифрувати"
+        m.kind == MsgKind.POLL -> "опитування: ${m.text}"
+        m.kind == MsgKind.LOCATION -> "місце на мапі"
+        m.kind == MsgKind.CONTACT -> "контакт: ${m.extra.optString("n")}"
         else -> m.text
     }
 
@@ -363,15 +383,27 @@ class Messenger(
 
     private fun newMsgId() = UUID.randomUUID().toString()
 
+    /** Автовидалення чату і «без звуку» — у самому зашифрованому повідомленні, сервер їх не бачить. */
+    private fun decorate(chatId: String, m: Message, p: JSONObject, silent: Boolean): JSONObject {
+        val ttl = store.chat(chatId)?.ttl ?: 0
+        if (ttl > 0) { p.put("ttl", ttl); m.expireAt = m.ts + ttl * 1000 }
+        if (silent) { p.put("sil", true); m.silent = true }
+        // «Не дозволяти пересилати мої повідомлення» (В7): програма друга сховає «Переслати» й «Поділитися».
+        if (!settingBool("allow_forward", true)) p.put("nofwd", true)
+        return p
+    }
+
     private fun basePayload(kind: String, id: String, ts: Long) = JSONObject().put("v", 1).put("k", kind).put("id", id).put("ts", ts)
 
     /** Текстове повідомлення. Повертається одразу, а надсилання йде у фоні через чергу. */
-    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false): Message {
+    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = ""): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = MsgKind.TEXT, text = text, outgoing = true,
-            status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded)
-        val p = basePayload("text", id, ts).put("text", text)
+            status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded, topic = topic, commentOf = commentOf)
+        val p = decorate(chatId, m, basePayload("text", id, ts).put("text", text), silent)
+        if (topic.isNotEmpty()) p.put("tp", topic)
+        if (commentOf.isNotEmpty()) p.put("cmt", commentOf)
         if (replyTo.isNotEmpty()) p.put("reply", replyTo)
         if (forwarded) p.put("fwd", true)
         queueChatMessage(m, p)
@@ -379,7 +411,7 @@ class Messenger(
     }
 
     /** Голосове, фото, файл: файл шифрується на телефоні, на сервер іде лише шифротекст. */
-    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false): Message {
+    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false, silent: Boolean = false): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val local = File(filesDir, "media/$id-${safeName(name)}")
@@ -387,13 +419,16 @@ class Messenger(
         if (source.absolutePath != local.absolutePath) source.copyTo(local, overwrite = true)
         val media = Media(size = local.length(), mime = mime, name = name, duration = durationMs, local = local.absolutePath, width = width, height = height)
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = caption, outgoing = true, status = MsgStatus.SENDING, media = media, forwarded = forwarded)
+        val extra = decorate(chatId, m, JSONObject(), silent)
         store.addMessage(m)
         touchChat(m, false)
         emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+        if (chatId == ChatKind.SAVED_ID) { m.status = MsgStatus.READ; store.updateMessage(m); emit(Event.MessagesChanged(chatId)); return m }
         try {
             uploadMedia(media)
             store.updateMessage(m)
             val p = basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
+            for (k in extra.keys()) p.put(k, extra.get(k))
             if (forwarded) p.put("fwd", true)
             queueChatMessage(m, p, alreadyStored = true)
         } catch (e: Exception) {
@@ -489,6 +524,7 @@ class Messenger(
             touchChat(m, false)
             emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
         }
+        if (m.chatId == ChatKind.SAVED_ID) { m.status = MsgStatus.READ; store.updateMessage(m); emit(Event.MessagesChanged(m.chatId)); return }
         val group = store.group(m.chatId)
         try {
             if (group != null) queueGroup(group, m.msgId, payload) else queueDirect(m.chatId, m.msgId, payload)
@@ -543,7 +579,7 @@ class Messenger(
                     val res = if (o.group.isNotEmpty() && o.to.isNotEmpty()) {
                         api.post("/v1/groups/${o.group}/key", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
                     } else if (o.group.isNotEmpty()) {
-                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")))
+                        api.post("/v1/groups/${o.group}/send", JSONObject().put("id", o.msgId).put("body", payload.getString("body")).put("comment", payload.optBoolean("comment")))
                         JSONObject().put("stored", true)
                     } else {
                         api.post("/v1/send", JSONObject().put("to", o.to).put("id", o.msgId).put("type", payload.getInt("type")).put("body", payload.getString("body")))
@@ -561,6 +597,8 @@ class Messenger(
                         emit(Event.MessagesChanged(chatId))
                     }
                 } catch (e: ApiException) {
+                    // Повільний режим групи: повідомлення чекає в черзі й піде пізніше, решта черги йде далі.
+                    if (e.code == "slow_mode" || e.code == "too_fast") continue
                     if (e.status in 400..499 && e.status != 429) {
                         store.removeOutgoing(o.id)
                         val chatId = if (o.group.isNotEmpty()) o.group else o.to
@@ -589,6 +627,13 @@ class Messenger(
         store.updateMessage(m)
         emit(Event.MessagesChanged(m.chatId))
         sendToChat(m.chatId, basePayload("edit", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("text", newText))
+    }
+
+    /** Видаляє з телефона лише сам файл; повідомлення лишається, файл можна завантажити знову, поки він є на сервері. */
+    fun deleteLocalMedia(m: Message) {
+        val media = m.media ?: return
+        if (media.local.isNotEmpty()) File(media.local).delete()
+        media.local = ""; store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
     }
 
     fun deleteForMe(m: Message) {
@@ -623,6 +668,7 @@ class Messenger(
     }
 
     private fun sendToChat(chatId: String, payload: JSONObject) {
+        if (chatId == ChatKind.SAVED_ID) return // «Збережене» нікуди не надсилається
         val group = store.group(chatId)
         try {
             if (group != null) queueGroup(group, payload.getString("id"), payload) else queueDirect(chatId, payload.getString("id"), payload)
@@ -637,6 +683,227 @@ class Messenger(
         chat.lastKind = last?.kind ?: ""
         chat.lastOutgoing = last?.outgoing ?: false
         store.saveChat(chat)
+    }
+
+    // ---------------------------------------------------------------- опитування, контакт, місце (Б8)
+
+    private fun sendSpecial(chatId: String, kind: String, localText: String, fallback: String, key: String, data: JSONObject): Message {
+        val id = newMsgId(); val ts = System.currentTimeMillis()
+        val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = localText, outgoing = true, status = MsgStatus.SENDING,
+            extra = JSONObject(data.toString()))
+        val p = decorate(chatId, m, basePayload("text", id, ts).put("text", fallback).put(key, data), false)
+        queueChatMessage(m, p)
+        return m
+    }
+
+    fun sendPoll(chatId: String, question: String, options: List<String>, multi: Boolean): Message {
+        val opts = options.map { it.trim() }.filter { it.isNotEmpty() }.take(10)
+        require(question.isNotBlank() && opts.size >= 2)
+        val fallback = "Опитування: $question\n" + opts.mapIndexed { i, o -> "${i + 1}. $o" }.joinToString("\n") + "\n(Щоб проголосувати, оновіть Ластівку.)"
+        val data = JSONObject().put("q", question.trim()).put("o", JSONArray(opts)).put("multi", multi)
+        return sendSpecial(chatId, MsgKind.POLL, question.trim(), fallback, "poll", data).also { it.extra.put("votes", JSONObject()); store.updateMessage(it) }
+    }
+
+    /** Голос в опитуванні. Порожній список — забрати голос. */
+    fun vote(m: Message, choices: List<Int>) {
+        val votes = m.extra.optJSONObject("votes") ?: JSONObject()
+        if (choices.isEmpty()) votes.remove(userId) else votes.put(userId, JSONArray(choices))
+        m.extra.put("votes", votes); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("vote", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("c", JSONArray(choices)))
+    }
+
+    /** Підсумок опитування: для кожного варіанта — скільки голосів. */
+    fun pollCounts(m: Message): List<Int> {
+        val n = m.extra.optJSONArray("o")?.length() ?: 0
+        val counts = IntArray(n)
+        val votes = m.extra.optJSONObject("votes") ?: return counts.toList()
+        for (k in votes.keys()) { val a = votes.optJSONArray(k) ?: continue; for (i in 0 until a.length()) a.optInt(i, -1).takeIf { it in 0 until n }?.let { counts[it]++ } }
+        return counts.toList()
+    }
+
+    fun myVote(m: Message): List<Int> = m.extra.optJSONObject("votes")?.optJSONArray(userId)?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList()
+
+    fun sendContact(chatId: String, name: String, phone: String): Message {
+        val data = JSONObject().put("n", name).put("p", phone)
+        return sendSpecial(chatId, MsgKind.CONTACT, "$name, $phone", "Контакт: $name, $phone", "contact", data)
+    }
+
+    fun mapLink(lat: Double, lon: Double): String = "https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/%.6f/%.6f".format(java.util.Locale.US, lat, lon, lat, lon)
+
+    fun sendLocation(chatId: String, lat: Double, lon: Double, accuracy: Float): Message {
+        val data = JSONObject().put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble())
+        val link = mapLink(lat, lon)
+        return sendSpecial(chatId, MsgKind.LOCATION, link, "Моє місце: $link", "loc", data)
+    }
+
+    // ---------------------------------------------------------------- автовидалення (Б4), закріплення (Б7), пізніше (Б6)
+
+    fun ttlText(ttl: Long): String = when {
+        ttl <= 0 -> "вимкнено"
+        ttl % 86400 == 0L && ttl / 86400 == 30L -> "1 місяць"
+        ttl % (7 * 86400) == 0L -> "${ttl / (7 * 86400)} тижн."
+        ttl % 86400 == 0L -> "${ttl / 86400} дн."
+        ttl % 3600 == 0L -> "${ttl / 3600} год."
+        else -> "${ttl / 60} хв."
+    }
+
+    private fun ttlLine(who: String, ttl: Long) =
+        if (ttl <= 0) "$who вимкнув автовидалення." else "$who увімкнув автовидалення: нові повідомлення зникнуть через ${ttlText(ttl)}."
+
+    /** Вмикає або вимикає автовидалення для чату. У групі — лише адміністратор. */
+    fun setChatTtl(chatId: String, ttl: Long) {
+        val g = store.group(chatId)
+        if (g != null && !g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        val chat = store.chat(chatId) ?: return
+        chat.ttl = ttl.coerceAtLeast(0); store.saveChat(chat)
+        addSystemMessage(chatId, ttlLine("Ви", chat.ttl).replace("Ви вимкнув", "Ви вимкнули").replace("Ви увімкнув", "Ви увімкнули"))
+        emit(Event.ChatsChanged)
+        sendToChat(chatId, basePayload("ttl_set", newMsgId(), System.currentTimeMillis()).put("ttl", chat.ttl))
+    }
+
+    private var lastSweep = 0L
+
+    /** Видаляє прострочені повідомлення разом із файлами. Повертає, скільки видалено. */
+    fun sweepExpired(force: Boolean = false): Int {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSweep < 30_000) return 0
+        lastSweep = now
+        val gone = store.allMessages().filter { it.expireAt in 1..now }
+        val chats = HashSet<String>()
+        for (msg in gone) {
+            msg.media?.local?.let { f -> if (f.isNotEmpty()) File(f).delete() }
+            store.deleteMessage(msg); chats.add(msg.chatId)
+        }
+        for (c in chats) { refreshChatPreview(c); emit(Event.MessagesChanged(c)) }
+        if (chats.isNotEmpty()) emit(Event.ChatsChanged)
+        return gone.size
+    }
+
+    private fun applyPin(chatId: String, msgId: String, on: Boolean) {
+        val chat = store.chat(chatId) ?: return
+        val list = chat.pinList.filter { it != msgId }.toMutableList()
+        if (on) list.add(msgId)
+        chat.pins = list.takeLast(20).joinToString(","); store.saveChat(chat)
+        emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+    }
+
+    /** Закріпити або відкріпити повідомлення в чаті. У групі — лише адміністратор. */
+    fun pinMessage(m: Message, on: Boolean) {
+        val g = store.group(m.chatId)
+        if (g != null && !g.isAdmin(userId) && !g.membersPin) throw IllegalStateException("not_admin")
+        applyPin(m.chatId, m.msgId, on)
+        sendToChat(m.chatId, basePayload("pin", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("on", on))
+    }
+
+    fun pinnedMessages(chatId: String): List<Message> = store.chat(chatId)?.pinList?.mapNotNull { store.message(chatId, it) }?.filter { !it.deleted } ?: emptyList()
+
+    data class Scheduled(val id: String, val chatId: String, val text: String, val at: Long, val silent: Boolean)
+
+    private fun loadScheduled(): MutableList<Scheduled> {
+        val a = store.get("scheduled")?.let { JSONArray(it) } ?: JSONArray()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Scheduled(it.getString("id"), it.getString("chat"), it.getString("text"), it.getLong("at"), it.optBoolean("sil")) }.toMutableList()
+    }
+
+    private fun saveScheduled(l: List<Scheduled>) {
+        store.put("scheduled", JSONArray(l.map { JSONObject().put("id", it.id).put("chat", it.chatId).put("text", it.text).put("at", it.at).put("sil", it.silent) }).toString())
+    }
+
+    /** Надіслати пізніше: лежить лише на телефоні, доки не настане час. */
+    fun scheduleText(chatId: String, text: String, at: Long, silent: Boolean = false): Scheduled = synchronized(this) {
+        val s = Scheduled(newMsgId(), chatId, text, at, silent)
+        saveScheduled(loadScheduled().apply { add(s) }); emit(Event.MessagesChanged(chatId)); s
+    }
+
+    fun scheduled(chatId: String? = null): List<Scheduled> = synchronized(this) { loadScheduled().filter { chatId == null || it.chatId == chatId }.sortedBy { it.at } }
+
+    fun cancelScheduled(id: String) = synchronized(this) {
+        val l = loadScheduled(); val s = l.firstOrNull { it.id == id } ?: return@synchronized
+        saveScheduled(l - s); emit(Event.MessagesChanged(s.chatId))
+    }
+
+    /** Надсилає все, чий час настав. Повертає, скільки надіслано. */
+    fun flushScheduled(now: Long = System.currentTimeMillis()): Int {
+        val due = synchronized(this) {
+            val l = loadScheduled(); val d = l.filter { it.at <= now }
+            if (d.isNotEmpty()) saveScheduled(l - d.toSet()); d
+        }
+        for (s in due) sendText(s.chatId, s.text, silent = s.silent)
+        return due.size
+    }
+
+    // ---------------------------------------------------------------- фото профілю (В6): зашифроване, лише для друзів
+
+    fun avatarFile(userId: String): File? = (if (userId == this.userId) store.get("my_photo_local") else store.get("avatar_$userId"))?.let { File(it) }?.takeIf { it.exists() }
+
+    /** Нове фото профілю (вже зменшене, JPEG). Друзі отримують його зашифрованим. */
+    fun setMyPhoto(jpeg: File) {
+        val f = File(filesDir, "avatar/me.jpg"); f.parentFile?.mkdirs()
+        if (jpeg.absolutePath != f.absolutePath) jpeg.copyTo(f, overwrite = true)
+        val media = Media(size = f.length(), mime = "image/jpeg", name = "photo.jpg", local = f.absolutePath)
+        uploadMedia(media)
+        store.put("my_photo_local", f.absolutePath)
+        store.put("my_photo_media", media.toJson(withLocal = false).toString())
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendMyPhotoTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+        emit(Event.ContactsChanged)
+    }
+
+    fun removeMyPhoto() {
+        store.get("my_photo_local")?.let { File(it).delete() }
+        store.put("my_photo_local", null); store.put("my_photo_media", null)
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendMyPhotoTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+        emit(Event.ContactsChanged)
+    }
+
+    private fun sendMyPhotoTo(user: String) {
+        val p = basePayload("avatar", newMsgId(), System.currentTimeMillis())
+        store.get("my_photo_media")?.let { p.put("media", JSONObject(it)) }
+        if (!p.has("media") && store.get("my_photo_sent_empty_$user") == "1") return
+        queueDirect(user, p.getString("id"), p)
+        if (!p.has("media")) store.put("my_photo_sent_empty_$user", "1") else store.put("my_photo_sent_empty_$user", null)
+    }
+
+    // ---------------------------------------------------------------- теми (Д) і коментарі (Е)
+
+    data class Topic(val id: String, val title: String)
+
+    fun topics(groupId: String): List<Topic> {
+        val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Topic(it.getString("id"), it.getString("title")) }
+    }
+
+    private fun saveTopic(groupId: String, id: String, title: String) {
+        if (title.isBlank() || topics(groupId).any { it.id == id }) return
+        val a = store.get("topics_$groupId")?.let { JSONArray(it) } ?: JSONArray()
+        a.put(JSONObject().put("id", id).put("title", title))
+        store.put("topics_$groupId", a.toString())
+        addSystemMessage(groupId, "Нова тема: «$title»")
+        emit(Event.GroupChanged(groupId))
+    }
+
+    /** Нова тема в групі. Створює адміністратор (або учасник, якщо їм дозволено додавати). Назва йде зашифрованою. */
+    fun createTopic(groupId: String, title: String): Topic {
+        val g = store.group(groupId) ?: throw IllegalStateException("no_group")
+        if (!g.isAdmin(userId) && !g.membersAdd) throw IllegalStateException("not_admin")
+        val t = Topic(newMsgId(), title.trim().take(60))
+        saveTopic(groupId, t.id, t.title)
+        sendToChat(groupId, basePayload("topic_new", newMsgId(), System.currentTimeMillis()).put("tid", t.id).put("title", t.title))
+        return t
+    }
+
+    fun comments(chatId: String, postId: String): List<Message> = messages(chatId).filter { it.commentOf == postId }
+
+    /** Створює чат «Збережене», якщо його ще немає. */
+    fun ensureSaved(title: String) {
+        if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
+    }
+
+    /** Голосові, які вже прослухали (для запису біля вуха: спершу непрослухане). */
+    private val heard: MutableSet<String> by lazy { (store.get("heard")?.let { org.json.JSONArray(it) }?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()).toMutableSet() }
+    fun isHeard(m: Message): Boolean = synchronized(heard) { "${m.chatId}:${m.msgId}" in heard }
+    fun markHeard(m: Message) = synchronized(heard) {
+        if (heard.add("${m.chatId}:${m.msgId}")) store.put("heard", org.json.JSONArray(heard.toList().takeLast(2000)).toString())
     }
 
     /** Відкрили чат: усе прочитано. Позначку «прочитано» друг побачить, якщо вона увімкнена. */
@@ -687,6 +954,8 @@ class Messenger(
         }
         flushOutboxQuietly()
         try { if (total > 0) ensureKeys() } catch (e: Exception) { /* пізніше */ }
+        try { flushScheduled() } catch (e: Exception) { }
+        try { sweepExpired() } catch (e: Exception) { }
         return total
     }
 
@@ -778,7 +1047,18 @@ class Messenger(
                 val ts = p.optLong("ts", serverTs).let { if (it <= 0 || it > System.currentTimeMillis() + 60_000) serverTs else it }
                 val m = Message(chatId = chatId, msgId = p.getString("id"), sender = sender, ts = ts, kind = kind, text = p.optString("text"),
                     status = MsgStatus.RECEIVED, media = Media.fromJson(p.optJSONObject("media"))?.also { it.local = "" },
-                    replyTo = p.optString("reply"), forwarded = p.optBoolean("fwd"))
+                    replyTo = p.optString("reply"), forwarded = p.optBoolean("fwd"), silent = p.optBoolean("sil"))
+                // Опитування, контакт, місце йдуть як текст: стара програма покаже текст і попросить оновитися.
+                p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
+                p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
+                p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
+                if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
+                m.topic = p.optString("tp"); m.commentOf = p.optString("cmt")
+                // У каналі учасник може лише коментувати: допис не від адміністратора без «коментар до» не показуємо.
+                val gi = group?.let { store.group(it) }
+                if (gi != null && gi.channel && !gi.isAdmin(sender) && m.commentOf.isEmpty()) return
+                val ttl = p.optLong("ttl")
+                if (ttl > 0) m.expireAt = maxOf(ts, System.currentTimeMillis() - 60_000) + ttl * 1000
                 if (!store.addMessage(m)) return
                 touchChat(m, true)
                 if (group == null) pendingReceipts.getOrPut(sender) { JSONArray() }.put(m.msgId)
@@ -811,6 +1091,43 @@ class Messenger(
                     retryPendingGroup()
                 }
             }
+            "ttl_set" -> {
+                val g = group?.let { store.group(it) }
+                if (g != null && !g.isAdmin(sender)) return // у групі автовидалення вмикає лише адміністратор
+                if (group == null) ensureDirectChat(sender)
+                val chat = store.chat(chatId) ?: return
+                chat.ttl = p.optLong("ttl").coerceAtLeast(0); store.saveChat(chat)
+                addSystemMessage(chatId, ttlLine(nameOf(sender), chat.ttl))
+                emit(Event.ChatsChanged)
+            }
+            "vote" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.POLL }?.let {
+                val votes = it.extra.optJSONObject("votes") ?: JSONObject()
+                val c = p.optJSONArray("c") ?: JSONArray()
+                if (c.length() == 0) votes.remove(sender) else votes.put(sender, c)
+                it.extra.put("votes", votes); store.updateMessage(it); emit(Event.MessagesChanged(chatId))
+            }
+            "avatar" -> if (group == null) {
+                val media = Media.fromJson(p.optJSONObject("media"))
+                val f = File(filesDir, "avatar/$sender.jpg")
+                if (media == null) { f.delete(); store.put("avatar_$sender", null) }
+                else try {
+                    media.local = ""
+                    val tmp = downloadMedia(Message(chatId = sender, msgId = "avatar-" + p.optString("id"), sender = sender, ts = serverTs, kind = MsgKind.PHOTO, media = media))
+                    f.parentFile?.mkdirs(); tmp.copyTo(f, overwrite = true); tmp.delete()
+                    store.put("avatar_$sender", f.absolutePath)
+                } catch (x: Exception) { }
+                emit(Event.ContactsChanged); emit(Event.ChatsChanged)
+            }
+            "topic_new" -> if (group != null) {
+                val g = store.group(group) ?: return
+                if (!g.isAdmin(sender) && !g.membersAdd) return
+                saveTopic(group, p.getString("tid"), p.optString("title").take(60))
+            }
+            "pin" -> {
+                val g = group?.let { store.group(it) }
+                if (g != null && !g.isAdmin(sender) && !g.membersPin) return
+                applyPin(chatId, p.getString("target"), p.optBoolean("on", true))
+            }
             "ping" -> { /* нова сесія встановлена */ }
             "drive_done" -> onDriveDone?.invoke(p.optString("drive"))
         }
@@ -837,6 +1154,7 @@ class Messenger(
                 store.saveContact(c)
                 try { fetchProfile(user) } catch (x: IOException) { }
                 ensureDirectChat(user)
+                try { sendMyPhotoTo(user) } catch (x: Exception) { }
                 emit(Event.ContactsChanged)
                 emit(Event.FriendAdded(user, c.name, e.optString("via")))
             }
@@ -859,8 +1177,8 @@ class Messenger(
 
     // ---------------------------------------------------------------- групи (Megolm)
 
-    fun createGroup(name: String, members: List<String>): GroupInfo {
-        val r = api.post("/v1/groups", JSONObject().put("name", name).put("members", JSONArray(members)))
+    fun createGroup(name: String, members: List<String>, channel: Boolean = false): GroupInfo {
+        val r = api.post("/v1/groups", JSONObject().put("name", name).put("members", JSONArray(members)).put("channel", channel))
         return onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
     }
 
@@ -904,7 +1222,11 @@ class Messenger(
             "left" -> "${if (user == userId) "Ви вийшли" else nameOf(user) + " вийшов"} з групи"
             "removed" -> "$byName ${if (by == userId) "видалили" else "видалив"} $userName з групи"
             "role" -> if (e.optString("role") == "admin") "$userName тепер адміністратор" else "$userName більше не адміністратор"
-            "updated" -> "$byName ${if (by == userId) "змінили" else "змінив"} опис групи"
+            "updated" -> "$byName ${if (by == userId) "змінили" else "змінив"} налаштування групи"
+            "request" -> "${nameOf(user)} просить приєднатися. Відповісти можна в «Додатково» → «Налаштування групи»."
+            "approved" -> if (user == userId) "Вас прийняли в групу" else "$byName ${if (by == userId) "прийняли" else "прийняв"} ${nameOf(user)}"
+            "banned" -> "$byName ${if (by == userId) "заблокували" else "заблокував"} $userName у групі"
+            "unbanned" -> null
             else -> null
         }
     }
@@ -934,7 +1256,8 @@ class Messenger(
             val (pickle, body, _) = crypto.groupEncrypt(g.outPickle, payload.put("g", g.id).toString())
             g.outPickle = pickle; g.outCount++; g.outMembers = sent.joinToString(",")
             store.saveGroup(g)
-            store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString()).toString(), g.id)
+            store.addOutgoing("", msgId, JSONObject().put("body", JSONObject().put("s", g.outSession).put("b", body).toString())
+                .put("comment", payload.optString("cmt").isNotEmpty()).toString(), g.id)
         }
     }
 
@@ -960,6 +1283,30 @@ class Messenger(
     fun groupRemove(id: String, user: String) = onGroupInfo(id, api.post("/v1/groups/$id/remove", JSONObject().put("user", user)).getJSONObject("info"), null)
     fun groupLeave(id: String) { api.post("/v1/groups/$id/remove", JSONObject().put("user", userId)); store.group(id)?.let { it.left = true; store.saveGroup(it) }; emit(Event.GroupChanged(id)) }
     fun groupSetRole(id: String, user: String, admin: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/role", JSONObject().put("user", user).put("role", if (admin) "admin" else "member")).getJSONObject("info"), null)
+    // ---------------------------------------------------------------- права й порядок у групі (Є)
+
+    fun groupRequests(id: String): List<JSONObject> = api.get("/v1/groups/$id/requests").getJSONArray("requests").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun groupAnswer(id: String, user: String, ok: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/answer", JSONObject().put("user", user).put("ok", ok)).getJSONObject("info"), null)
+    fun groupBan(id: String, user: String, on: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on)).getJSONObject("info"), null)
+    fun groupBans(id: String): List<JSONObject> = api.get("/v1/groups/$id/bans").getJSONArray("bans").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun groupLog(id: String): List<JSONObject> = api.get("/v1/groups/$id/log").getJSONArray("log").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+
+    /** Повільний режим: скільки секунд ще чекати, перш ніж писати (0 — можна). Адміністраторів не стосується. */
+    fun slowWait(chatId: String): Int {
+        val g = store.group(chatId) ?: return 0
+        if (g.slow <= 0 || g.isAdmin(userId)) return 0
+        val last = store.messages(chatId, 50).lastOrNull { it.outgoing && it.kind != MsgKind.SYSTEM }?.ts ?: return 0
+        val left = g.slow * 1000L - (System.currentTimeMillis() - last)
+        return if (left > 0) ((left + 999) / 1000).toInt() else 0
+    }
+
+    /** Чи згадано мене в тексті (@ім'я або @нікнейм). Згадка приходить зі звуком, навіть коли звук групи вимкнено. */
+    fun mentionsMe(text: String): Boolean {
+        val t = text.lowercase()
+        val names = listOf(myName, handle).map { it.trim().lowercase() }.filter { it.length >= 2 }
+        return names.any { n -> Regex("(^|\\s)@" + Regex.escape(n) + "(\\b|$)").containsMatchIn(t) || t.contains("@" + n.replace(" ", "")) }
+    }
+
     fun groupUpdate(id: String, p: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/update", p).getJSONObject("info"), null)
 
     /** Посилання-запрошення в групу. Багаторазове, поки адміністратор його не скасує. */

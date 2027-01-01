@@ -29,18 +29,61 @@ object SettingsMenu {
         Triple(R.string.set_help, R.string.set_help_sub, R.drawable.ic_help),
     )
 
+    /** Що можна знайти пошуком (Ж): назва налаштування → розділ або окремий екран. */
+    private val index: List<Pair<Int, Any>> = listOf(
+        R.string.name_field to 0, R.string.about_field to 0, R.string.handle_field to 0, R.string.photo_choose to 0, R.string.my_link to 0,
+        R.string.notif_sound to 1, R.string.notif_vibrate to 1, R.string.snd_title to SoundsActivity::class.java, R.string.look_title to 1,
+        R.string.chat_snd_title to ChatSoundsActivity::class.java, R.string.notif_show to 1, R.string.quiet_hours to 1, R.string.always_connected to 1,
+        R.string.who_sees_online to 2, R.string.who_can_write to 2, R.string.who_can_add_group to 2, R.string.who_can_call to 2, R.string.read_receipts to 2,
+        R.string.allow_forward to 2, R.string.searchable to 2, R.string.blocked_list to 2, R.string.app_lock to LockSettingsActivity::class.java,
+        R.string.help_title to HelpSettingsActivity::class.java,
+        R.string.text_size to 3, R.string.theme to 3, R.string.accent_title to 3, R.string.chat_pattern to 3, R.string.enter_sends to 3, R.string.msg_look_title to 3,
+        R.string.quick_replies to 3, R.string.link_open_title to 3, R.string.share_button_a11y to 3,
+        R.string.voice_speed to 4, R.string.voice_volume to 4, R.string.voice_autoplay to 4, R.string.voice_earpiece to 4, R.string.voice_send_now to 4, R.string.raise_to_record to 4,
+        R.string.storage_title to StorageActivity::class.java, R.string.cache_clear to StorageActivity::class.java, R.string.big_files to StorageActivity::class.java,
+        R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
+        R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
+        R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
+    )
+
+    private fun open(a: BaseActivity, target: Any) {
+        if (target is Int) a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", target))
+        else a.startActivity(Intent(a, target as Class<*>))
+    }
+
     fun build(a: BaseActivity): View {
         val col = a.ui.vertical()
         col.addView(a.ui.vertical(16).apply {
             addView(a.ui.title(a.m.myName, 22))
             addView(a.ui.text("@" + a.m.handle, 16, a.p.text2))
         })
+        // Пошук у налаштуваннях (Ж): пишете слово — знизу з'являються налаштування, торкніться, щоб відкрити.
+        val search = a.ui.input(a.getString(R.string.settings_search)).apply { contentDescription = a.getString(R.string.settings_search) }
+        val results = a.ui.vertical()
+        val sectionBox = a.ui.vertical()
+        col.addView(LinearLayout(a).apply { setPadding(a.ui.dp(12), 0, a.ui.dp(12), a.ui.dp(8)); addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)) })
+        col.addView(results)
+        col.addView(sectionBox)
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable) {
+                val q = e.toString().trim().lowercase()
+                results.removeAllViews()
+                if (q.length < 2) { sectionBox.visibility = View.VISIBLE; return }
+                sectionBox.visibility = View.GONE
+                val found = index.map { a.getString(it.first) to it.second }.filter { it.first.lowercase().contains(q) }.distinctBy { it.first }
+                if (found.isEmpty()) results.addView(a.ui.text(a.getString(R.string.settings_search_none), 16, a.p.text2).apply { setPadding(a.ui.dp(16), a.ui.dp(8), a.ui.dp(16), a.ui.dp(8)) })
+                for ((label, target) in found) { results.addView(a.ui.row(label, "") { open(a, target) }); results.addView(a.ui.divider()) }
+                a.say(if (found.isEmpty()) a.getString(R.string.settings_search_none) else a.getString(R.string.settings_found, found.size))
+            }
+            override fun beforeTextChanged(s: CharSequence, x: Int, y: Int, z: Int) {}
+            override fun onTextChanged(s: CharSequence, x: Int, y: Int, z: Int) {}
+        })
         for ((i, s) in sections.withIndex()) {
             if (i == 7 && !Nika.installed(a)) continue
-            col.addView(a.ui.row(a.getString(s.first), a.getString(s.second), s.third) {
+            sectionBox.addView(a.ui.row(a.getString(s.first), a.getString(s.second), s.third) {
                 a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", i))
             })
-            col.addView(a.ui.divider())
+            sectionBox.addView(a.ui.divider())
         }
         return a.ui.scroll(col)
     }
@@ -81,7 +124,7 @@ class SettingsActivity : BaseActivity() {
                 isChecked = value == current
                 setOnClickListener {
                     if (server) task({ m.updateProfile(JSONObject().put(key, value)) }, { }) else m.setSetting(key, value)
-                    if (key == "theme") recreate()
+                    if (key == "theme" || key == "accent") recreate()
                 }
             })
         }
@@ -99,16 +142,39 @@ class SettingsActivity : BaseActivity() {
             task({ m.updateProfile(JSONObject().put("name", name.text.toString().trim()).put("about", about.text.toString()).put("handle", handle.text.toString().trim().lowercase())) }, { toast(getString(R.string.saved)) })
         })
         body.addView(ui.space(12))
-        body.addView(ui.text(getString(R.string.photo_later), 15, p.text2))
+        body.addView(ui.text(getString(R.string.photo_explain), 15, p.text2))
+        body.addView(ui.button(getString(R.string.photo_choose), primary = false) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 31)
+        })
+        if (m.avatarFile(m.userId) != null) body.addView(ui.flatButton(getString(R.string.photo_remove)) { task({ m.removeMyPhoto() }, { toast(getString(R.string.photo_removed)); build() }) })
         body.addView(ui.title(getString(R.string.my_link), 20))
         body.addView(ui.text(getString(R.string.my_link_explain), 15, p.text2))
         body.addView(ui.button(getString(R.string.invite), primary = false) { Invite.show(this) })
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != 31 || resultCode != RESULT_OK) return
+        task({
+            // Зменшуємо до 320 точок: мало місця й інтернету.
+            val src = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) } ?: throw java.io.IOException("bad_image")
+            val side = minOf(src.width, src.height)
+            val sq = android.graphics.Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            val small = android.graphics.Bitmap.createScaledBitmap(sq, 320, 320, true)
+            val f = java.io.File(cacheDir, "me.jpg")
+            f.outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+            m.setMyPhoto(f); f.delete()
+        }, { toast(getString(R.string.photo_saved)); build() })
+    }
+
     // 2. Сповіщення
     private fun notifications() {
         check("notif_sound", true, R.string.notif_sound)
-        check("notif_vibrate", true, R.string.notif_vibrate)
+        check("notif_vibrate", true, R.string.notif_vibrate) { ChannelBook(this).rebuildAll() }
+        body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
+        body.addView(ui.row(getString(R.string.chat_snd_title), getString(R.string.chat_snd_sub)) { startActivity(Intent(this, ChatSoundsActivity::class.java)) })
         radio(R.string.notif_show, "notif_show", "text", listOf("text" to R.string.notif_show_text, "name" to R.string.notif_show_name, "none" to R.string.notif_show_none))
         check("quiet_on", false, R.string.quiet_hours) { build() }
         if (m.settingBool("quiet_on", false)) {
@@ -133,7 +199,12 @@ class SettingsActivity : BaseActivity() {
     private fun privacy() {
         radio(R.string.who_sees_online, "show_online", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only, "nobody" to R.string.nobody), server = true)
         radio(R.string.who_can_write, "who_can_write", "friends", listOf("all" to R.string.everyone, "friends" to R.string.friends_only), server = true)
+        radio(R.string.who_can_add_group, "who_can_add_group", "friends", listOf("friends" to R.string.add_group_friends, "nobody" to R.string.add_group_nobody), server = true)
+        radio(R.string.who_can_call, "who_can_call", "friends", listOf("friends" to R.string.call_friends, "nobody" to R.string.call_nobody), server = true)
+        body.addView(ui.text(getString(R.string.calls_setting_note), 14, p.text2))
         check("read_receipts", true, R.string.read_receipts)
+        check("allow_forward", true, R.string.allow_forward)
+        body.addView(ui.text(getString(R.string.allow_forward_note), 14, p.text2))
         body.addView(ui.check(getString(R.string.searchable), m.serverSettings().optBoolean("searchable")) { v -> task({ m.updateProfile(JSONObject().put("searchable", v)) }, {}) })
         body.addView(ui.space(8))
         val blocked = m.store.contacts().filter { it.state == "blocked" }
@@ -142,14 +213,31 @@ class SettingsActivity : BaseActivity() {
             choose(getString(R.string.unblock_q), blocked.map { it.name.ifEmpty { it.id } }) { i -> task({ m.block(blocked[i].id, false) }, { build() }) }
         })
         body.addView(ui.row(getString(R.string.app_lock), getString(if (app.lock.enabled) R.string.on else R.string.off)) { startActivity(Intent(this, LockSettingsActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.help_title), getString(if (Help.enabled(this)) R.string.on else R.string.off)) { startActivity(Intent(this, HelpSettingsActivity::class.java)) })
     }
 
     // 4. Чати
     private fun chats() {
         body.addView(ui.slider(getString(R.string.text_size), 14, m.setting("text_size", "4").toInt(), { (14 + it * 2).toString() }) { m.setSetting("text_size", it.toString()) })
         radio(R.string.theme, "theme", "system", listOf("system" to R.string.theme_system, "light" to R.string.theme_light, "dark" to R.string.theme_dark))
+        radio(R.string.accent_title, "accent", "blue", listOf("blue" to R.string.accent_blue, "green" to R.string.accent_green, "purple" to R.string.accent_purple, "teal" to R.string.accent_teal, "red" to R.string.accent_red))
         check("pattern", true, R.string.chat_pattern)
         check("enter_sends", false, R.string.enter_sends)
+        body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
+        body.addView(ui.row(getString(R.string.quick_replies), getString(R.string.quick_replies_sub)) { editQuickReplies() })
+        radio(R.string.link_open_title, "link_open", "system", listOf("system" to R.string.link_system, "browser" to R.string.link_browser, "ask" to R.string.link_ask))
+        check("share_button_a11y", false, R.string.share_button_a11y)
+        body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
+    }
+
+    /** Список швидких відповідей: торкнутися, щоб прибрати; останній пункт — додати свою. */
+    private fun editQuickReplies() {
+        val list = QuickReplies.list(this)
+        choose(getString(R.string.quick_replies), list.map { getString(R.string.quick_remove, it) } + getString(R.string.quick_add)) { i ->
+            if (i == list.size) askLine(getString(R.string.quick_new), getString(R.string.quick_new), getString(R.string.save)) { t ->
+                if (t.isNotEmpty()) QuickReplies.save(this, list + t); editQuickReplies()
+            } else { QuickReplies.save(this, list.filterIndexed { j, _ -> j != i }); editQuickReplies() }
+        }
     }
 
     // 5. Голосові
@@ -158,6 +246,9 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.slider(getString(R.string.voice_volume), 20, m.setting("voice_volume", "20").toInt(), { "${it * 5} %" }) { m.setSetting("voice_volume", it.toString()) })
         check("voice_autoplay", true, R.string.voice_autoplay)
         check("voice_earpiece", false, R.string.voice_earpiece)
+        check("voice_send_now", false, R.string.voice_send_now)
+        check("raise_to_record", false, R.string.raise_to_record)
+        body.addView(ui.text(getString(R.string.raise_to_record_explain), 15, p.text2))
         body.addView(ui.text(getString(R.string.voice_size_info), 15, p.text2))
     }
 
@@ -236,7 +327,7 @@ class LockSettingsActivity : BaseActivity() {
     private fun askPin(done: (String) -> Unit) {
         val box = ui.vertical(20)
         val e = ui.password(getString(R.string.pin_field)).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD; typeface = android.graphics.Typeface.DEFAULT }
-        box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e)
+        box.addView(ui.text(getString(R.string.pin_explain))); box.addView(e); box.addView(ui.showPassword(e))
         AlertDialog.Builder(this).setTitle(R.string.pin_new).setView(box).setPositiveButton(R.string.save) { _, _ ->
             val pin = e.text.toString()
             if (pin.length in 4..6 && pin.all { it.isDigit() }) done(pin) else toast(getString(R.string.pin_bad))

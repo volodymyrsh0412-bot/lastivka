@@ -17,6 +17,11 @@ export class Group extends DurableObject<Env> {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS members (user TEXT PRIMARY KEY, role TEXT, name TEXT, joined INTEGER);
+      -- 0.3: нові таблиці лише додаються; старі групи працюють як раніше.
+      CREATE TABLE IF NOT EXISTS bans (user TEXT PRIMARY KEY, by TEXT, ts INTEGER);
+      CREATE TABLE IF NOT EXISTS requests (user TEXT PRIMARY KEY, name TEXT, ts INTEGER);
+      CREATE TABLE IF NOT EXISTS sent (user TEXT PRIMARY KEY, last INTEGER, win INTEGER, n INTEGER);
+      CREATE TABLE IF NOT EXISTS log (ts INTEGER, by TEXT, action TEXT, target TEXT);
     `);
   }
 
@@ -49,6 +54,11 @@ export class Group extends DurableObject<Env> {
     return this.info();
   }
 
+  private log(by: string, action: string, target = "") {
+    this.sql.exec("INSERT INTO log VALUES (?, ?, ?, ?)", now(), by, action, target);
+    this.sql.exec("DELETE FROM log WHERE ts < ?", now() - 90 * 24 * 3600 * 1000); // журнал — 90 днів
+  }
+
   async info() {
     if (!this.get("id")) return null;
     return {
@@ -56,6 +66,13 @@ export class Group extends DurableObject<Env> {
       name: this.get("name"),
       about: this.get("about") ?? "",
       only_admins_write: this.get("only_admins_write") === "1",
+      slow: Number(this.get("slow") ?? 0),
+      approve: this.get("approve") === "1",
+      members_add: this.get("members_add") === "1",
+      members_pin: this.get("members_pin") === "1",
+      channel: this.get("channel") === "1",
+      comments: this.get("comments") !== "0",
+      requests: this.sql.exec("SELECT COUNT(*) AS n FROM requests").one().n as number,
       members: this.sql.exec("SELECT user, role, name, joined FROM members ORDER BY joined").toArray(),
     };
   }
@@ -71,15 +88,111 @@ export class Group extends DurableObject<Env> {
     return true;
   }
 
+  /**
+   * Повільний режим і захист від спаму (Є). Адміністраторів не обмежує.
+   * Новачок (менше 10 хвилин у групі) — не більше 5 повідомлень за хвилину, решта — 30.
+   */
+  async checkSend(user: string) {
+    const r = this.role(user);
+    if (r === "owner" || r === "admin") return;
+    const t = now();
+    const row = this.sql.exec("SELECT last, win, n FROM sent WHERE user = ?", user).toArray()[0];
+    const slow = Number(this.get("slow") ?? 0);
+    if (slow > 0 && row && t - (row.last as number) < slow * 1000) {
+      throw new HttpError(429, "slow_mode", String(Math.ceil((slow * 1000 - (t - (row.last as number))) / 1000)));
+    }
+    const joined = (this.sql.exec("SELECT joined FROM members WHERE user = ?", user).toArray()[0]?.joined as number) ?? 0;
+    const limit = t - joined < 10 * 60 * 1000 ? 5 : 30;
+    let win = (row?.win as number) ?? t, n = (row?.n as number) ?? 0;
+    if (t - win > 60 * 1000) { win = t; n = 0; }
+    if (n >= limit) throw new HttpError(429, "too_fast");
+    this.sql.exec("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)", user, t, win, n + 1);
+  }
+
+  /** Канал (Е): пише лише адміністратор; учасники — лише коментарі, якщо їх увімкнено. */
+  async canSend(user: string, comment: boolean) {
+    const r = this.role(user);
+    if (!r) return false;
+    if (r === "owner" || r === "admin") return true;
+    if (this.get("channel") === "1") return comment && this.get("comments") !== "0";
+    return this.get("only_admins_write") !== "1";
+  }
+
+  async setChannel(on: boolean) { this.set("channel", on ? "1" : "0"); }
+
+  async canAdd(user: string) {
+    const r = this.role(user);
+    return r === "owner" || r === "admin" || (r === "member" && this.get("members_add") === "1");
+  }
+
+  async isBanned(user: string) {
+    return this.sql.exec("SELECT 1 FROM bans WHERE user = ?", user).toArray().length > 0;
+  }
+
+  /** Вхід за посиланням: якщо ввімкнено схвалення — заявка, інакше одразу учасник. */
+  async join(user: string, name: string): Promise<"joined" | "requested" | "banned"> {
+    if (await this.isBanned(user)) return "banned";
+    if (this.role(user)) return "joined";
+    if (this.get("approve") === "1") {
+      this.sql.exec("INSERT OR REPLACE INTO requests VALUES (?, ?, ?)", user, name, now());
+      return "requested";
+    }
+    await this.add(null, [{ id: user, name }]);
+    return "joined";
+  }
+
+  async requestList(by: string) {
+    this.requireAdmin(by);
+    return this.sql.exec("SELECT user, name, ts FROM requests ORDER BY ts").toArray();
+  }
+
+  async answerRequest(by: string, user: string, ok: boolean) {
+    this.requireAdmin(by);
+    const r = this.sql.exec("SELECT name FROM requests WHERE user = ?", user).toArray();
+    if (!r.length) return false;
+    this.sql.exec("DELETE FROM requests WHERE user = ?", user);
+    if (ok) { await this.add(null, [{ id: user, name: r[0].name as string }]); this.log(by, "approved", user); }
+    else this.log(by, "declined", user);
+    return ok;
+  }
+
+  async ban(by: string, user: string, on: boolean) {
+    this.requireAdmin(by);
+    if (on) {
+      if (this.role(user) === "owner") throw new HttpError(403, "owner");
+      if (this.role(user) === "admin" && this.role(by) !== "owner") throw new HttpError(403, "not_owner");
+      this.sql.exec("INSERT OR REPLACE INTO bans VALUES (?, ?, ?)", user, by, now());
+      this.sql.exec("DELETE FROM members WHERE user = ?", user);
+      this.sql.exec("DELETE FROM requests WHERE user = ?", user);
+      this.log(by, "banned", user);
+    } else { this.sql.exec("DELETE FROM bans WHERE user = ?", user); this.log(by, "unbanned", user); }
+    return this.info();
+  }
+
+  async banList(by: string) {
+    this.requireAdmin(by);
+    return this.sql.exec("SELECT user, by, ts FROM bans ORDER BY ts DESC").toArray();
+  }
+
+  async adminLog(by: string) {
+    this.requireAdmin(by);
+    return this.sql.exec("SELECT ts, by, action, target FROM log ORDER BY ts DESC LIMIT 200").toArray();
+  }
+
   async memberIds(): Promise<string[]> {
     return this.sql.exec("SELECT user FROM members").toArray().map((r) => r.user as string);
   }
 
   async add(by: string | null, users: { id: string; name: string }[]) {
-    if (by !== null) this.requireAdmin(by);
+    if (by !== null && !(await this.canAdd(by))) throw new HttpError(403, "not_admin");
     const count = this.sql.exec("SELECT COUNT(*) AS n FROM members").one().n as number;
     if (count + users.length > MAX_MEMBERS) throw new HttpError(409, "group_full");
-    for (const u of users) this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, 'member', ?, ?)", u.id, u.name, now());
+    for (const u of users) {
+      // Адміністратор, який сам додає, знімає заборону. Звичайний учасник заблокованого не додасть.
+      if (await this.isBanned(u.id)) { if (by !== null && this.role(by) !== "member") this.sql.exec("DELETE FROM bans WHERE user = ?", u.id); else continue; }
+      this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, 'member', ?, ?)", u.id, u.name, now());
+      if (by !== null) this.log(by, "added", u.id);
+    }
     return this.info();
   }
 
@@ -92,6 +205,7 @@ export class Group extends DurableObject<Env> {
       if (target === "admin" && this.role(by) !== "owner") throw new HttpError(403, "not_owner");
     }
     this.sql.exec("DELETE FROM members WHERE user = ?", user);
+    if (by !== user) this.log(by, "removed", user);
     if (target === "owner") {
       // Власник вийшов: власником стає найстаріший адміністратор або учасник.
       const next = this.sql.exec("SELECT user FROM members ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined LIMIT 1").toArray();
@@ -106,14 +220,21 @@ export class Group extends DurableObject<Env> {
     if (byRole !== "owner" && !(byRole === "admin" && role === "admin")) throw new HttpError(403, "not_owner");
     if (this.role(user) === "owner") throw new HttpError(403, "owner");
     this.sql.exec("UPDATE members SET role = ? WHERE user = ?", role, user);
+    this.log(by, role === "admin" ? "made_admin" : "removed_admin", user);
     return this.info();
   }
 
-  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean }) {
+  async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean }) {
     this.requireAdmin(by);
     if (p.name) this.set("name", p.name);
     if (p.about !== undefined) this.set("about", p.about.slice(0, 300));
     if (p.only_admins_write !== undefined) this.set("only_admins_write", p.only_admins_write ? "1" : "0");
+    if (p.slow !== undefined) this.set("slow", String(Math.max(0, Math.min(3600, Math.floor(p.slow)))));
+    if (p.approve !== undefined) this.set("approve", p.approve ? "1" : "0");
+    if (p.members_add !== undefined) this.set("members_add", p.members_add ? "1" : "0");
+    if (p.members_pin !== undefined) this.set("members_pin", p.members_pin ? "1" : "0");
+    if (p.comments !== undefined) this.set("comments", p.comments ? "1" : "0");
+    this.log(by, "updated", Object.keys(p).join(","));
     return this.info();
   }
 

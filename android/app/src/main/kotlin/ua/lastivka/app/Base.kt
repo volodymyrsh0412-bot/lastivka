@@ -23,6 +23,8 @@ abstract class BaseActivity : Activity() {
     lateinit var ui: Ui
     val p: Palette get() = ui.p
     val m: Messenger get() = app.messenger
+    /** Чат, куди надіслати місце, коли людина дасть дозвіл. */
+    var pendingLocationChat: String? = null
     open val needsAccount = true
     open val lockable = true
 
@@ -31,7 +33,8 @@ abstract class BaseActivity : Activity() {
         val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemDark(this) }
         setTheme(if (dark) R.style.Lastivka_Dark else R.style.Lastivka)
         super.onCreate(savedInstanceState)
-        ui = Ui(this, Palette(dark))
+        val accent = if (app.vault.get("pickle_key") != null) m.setting("accent", "blue") else "blue"
+        ui = Ui(this, Palette(dark, accent))
         window.decorView.setBackgroundColor(ui.p.bg)
         if (android.os.Build.VERSION.SDK_INT >= 35) keepInsideBars(dark)
     }
@@ -90,13 +93,16 @@ abstract class BaseActivity : Activity() {
             "not_admin", "not_owner", "owner" -> getString(R.string.err_not_admin)
             "google_off" -> getString(R.string.err_google_off)
             "too_big" -> getString(R.string.err_too_big)
+            "banned" -> getString(R.string.group_banned)
+            "too_fast" -> getString(R.string.too_fast)
+            "slow_mode" -> getString(R.string.slow_wait, e.detail?.toIntOrNull() ?: 30)
             else -> getString(R.string.err_server, e.code)
         }
         is IOException -> getString(R.string.err_network)
         else -> getString(R.string.err_generic, e.message ?: e.javaClass.simpleName)
     }
 
-    fun showError(e: Exception) = info(getString(R.string.error_title), errorText(e))
+    fun showError(e: Exception) { ChatSounds.play(this, "error"); info(getString(R.string.error_title), errorText(e)) }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
