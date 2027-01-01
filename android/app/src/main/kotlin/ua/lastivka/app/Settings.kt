@@ -181,6 +181,18 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.text(getString(R.string.diag_title), 18).apply { setPadding(0, 0, 0, ui.dp(4)) })
         body.addView(ui.row(getString(R.string.diag_allowed), getString(if (allowed) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.openNotificationSettings(this) })
         body.addView(ui.row(getString(R.string.diag_online), getString(if (online) R.string.diag_yes else R.string.diag_offline_fix)) { app.connect(); m.reconnectNow(); body.postDelayed({ build() }, 2500) })
+        // Зб. 11: як саме приходять сповіщення — через Google, власне з'єднання чи перевірка раз на 15 хвилин.
+        val always = m.settingBool("always_connected", false)
+        val how = when {
+            Push.working(this) && always -> R.string.push_google_and_own
+            Push.working(this) -> R.string.push_google
+            always -> R.string.push_own
+            Push.state(this) == Push.State.NO_GOOGLE -> R.string.push_none_google
+            Push.state(this) == Push.State.NO_BUILD -> R.string.push_none_build
+            else -> R.string.push_none_wait
+        }
+        // Рядок лише для читання: не кнопка (нічого не відкриває), тому не натискається.
+        body.addView(ui.row(getString(R.string.push_how), getString(how)) {}.apply { isClickable = false; background = null })
         body.addView(ui.row(getString(R.string.diag_battery), getString(if (battery) R.string.diag_yes else R.string.diag_no_fix)) { Diagnostics.askBattery(this) })
         // Зб. 11, пункт 2: на Samsung — кроки про «сплячі програми».
         if (Diagnostics.isSamsung()) body.addView(ui.row(getString(R.string.samsung_title), getString(R.string.samsung_row_sub)) { Diagnostics.samsungSteps(this) })
@@ -216,6 +228,11 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.space(12))
         check("always_connected", false, R.string.always_connected) { on -> ConnectionService.update(this); if (on) Diagnostics.askBattery(this); build() }
         body.addView(ui.text(getString(R.string.always_connected_explain), 15, p.text2))
+        // Зб. 11: коли сигнал іде через Google, постійне з'єднання вже не потрібне — можна берегти заряд.
+        if (always && Push.working(this)) {
+            body.addView(ui.text(getString(R.string.push_offer_note), 15, p.text2))
+            body.addView(ui.button(getString(R.string.push_offer_off), quiet = true) { m.setSetting("always_connected", false); ConnectionService.update(this); build() })
+        }
         body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
             startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
         })

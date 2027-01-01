@@ -30,6 +30,16 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="push_how">Як приходять сповіщення</string>
+    <string name="push_google">Через Google, одразу.</string>
+    <string name="push_google_and_own">Через Google і власне з’єднання («Завжди на зв’язку»), одразу.</string>
+    <string name="push_own">Власне з’єднання («Завжди на зв’язку»), одразу.</string>
+    <string name="push_none_build">Перевірка раз на 15 хвилин. Щоб одразу, увімкніть «Завжди на зв’язку» нижче.</string>
+    <string name="push_none_google">Перевірка раз на 15 хвилин: на телефоні немає сервісів Google. Щоб одразу, увімкніть «Завжди на зв’язку» нижче.</string>
+    <string name="push_none_wait">Google ще не відповів, тож поки перевірка раз на 15 хвилин. Щоб одразу, увімкніть «Завжди на зв’язку» нижче.</string>
+    <string name="push_offer_text">Сповіщення й дзвінки тепер приходять через Google. «Завжди на зв’язку» можна вимкнути, щоб берегти заряд. Вимкнути?</string>
+    <string name="push_offer_note">Сповіщення приходять через Google, тож «Завжди на зв’язку» можна вимкнути, щоб берегти заряд.</string>
+    <string name="push_offer_off">Вимкнути «Завжди на зв’язку»</string>
     <string name="lang_en">English</string>
     <string name="lang_system">Як у телефоні</string>
     <string name="lang_changed">Мова зміниться, коли екран відкриється знову.</string>
@@ -422,7 +432,7 @@
     <string name="call_connecting">З’єдную</string>
     <string name="state_on">увімкнено</string>
     <string name="state_off">вимкнено</string>
-    <string name="calls_need_always">Поки немає Firebase, дзвінок дійде, лише коли увімкнено «Завжди на зв’язку» (Налаштування, Звук, вібрація) або програма відкрита.</string>
+    <string name="calls_need_always">Дзвінок дійде, лише коли увімкнено «Завжди на зв’язку» (Налаштування, Звук, вібрація) або програма відкрита.</string>
     <string name="calls_new">Подзвонити другові</string>
     <string name="calls_empty">Дзвінків ще не було.</string>
     <string name="call_log_out">Вихідний</string>

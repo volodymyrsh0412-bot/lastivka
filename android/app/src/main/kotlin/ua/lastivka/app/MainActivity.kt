@@ -67,11 +67,19 @@ class MainActivity : BaseActivity() {
     }
 
     /**
-     * Поки немає Firebase, без «Завжди на зв'язку» нове повідомлення може прийти із затримкою до 15 хвилин.
+     * Без Firebase і без «Завжди на зв'язку» нове повідомлення може прийти із затримкою до 15 хвилин.
      * Тому один раз після входу питаємо. «Так» вмикає «Завжди на зв'язку», «Пізніше» — нічого не змінює.
      */
     private fun askInstantOnce() {
-        if (BuildInfo.FCM || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) { Diagnostics.callReadinessOnce(this) { offerTfaOnce(this) }; return }
+        // Зб. 11: сигнал уже йде через Google, а «Завжди на зв'язку» увімкнено — один раз пропонуємо вимкнути, щоб берегти заряд.
+        if (Push.working(this) && m.settingBool("always_connected", false) && !m.settingBool("push_offer_asked", false)) {
+            m.setSetting("push_offer_asked", true)
+            android.app.AlertDialog.Builder(this).setMessage(R.string.push_offer_text)
+                .setPositiveButton(R.string.push_offer_off) { _, _ -> for ((_, mm) in app.readyMessengers()) mm.setSetting("always_connected", false); ConnectionService.update(this) }
+                .setNegativeButton(R.string.later, null).show()
+            return
+        }
+        if (Push.available(this) || m.settingBool("instant_asked", false) || m.settingBool("always_connected", false)) { Diagnostics.callReadinessOnce(this) { offerTfaOnce(this) }; return }
         m.setSetting("instant_asked", true)
         android.app.AlertDialog.Builder(this).setTitle(R.string.instant_title).setMessage(R.string.instant_text)
             .setPositiveButton(R.string.yes) { _, _ -> m.setSetting("always_connected", true); ConnectionService.update(this); Diagnostics.askBattery(this) }
@@ -292,7 +300,7 @@ class MainActivity : BaseActivity() {
         val col = ui.vertical(16)
         col.addView(ui.title(getString(R.string.tab_calls)))
         // Без Firebase дзвінок доходить лише тоді, коли програма на зв'язку (2.7): кажемо про це чесно.
-        if (!m.settingBool("always_connected", false))
+        if (!m.settingBool("always_connected", false) && !Push.working(this))
             col.addView(ui.text(getString(R.string.calls_need_always), 16, p.text2))
         col.addView(ui.button(getString(R.string.calls_new), quiet = true) {
             pickFriend(getString(R.string.calls_new)) { f -> choose(f.name, listOf(getString(R.string.voice_call), getString(R.string.video_call))) { CallActivity.start(this, f.id, it == 1) } }

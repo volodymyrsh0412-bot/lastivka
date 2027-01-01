@@ -680,7 +680,10 @@ export class Mailbox extends DurableObject<Env> {
   private async pushWake(kind: string) {
     const token = this.get("push_token");
     if (token && this.env.FCM_SERVICE_ACCOUNT) {
-      try { await sendPush(this.env, token, kind); } catch { /* сповіщення не обов'язкове */ }
+      try {
+        // Зб. 11: адреса більше не діє — забуваємо її, щоб не слати даремно. Програма покладе нову сама.
+        if ((await sendPush(this.env, token, kind)) === 404) this.set("push_token", null);
+      } catch { /* сповіщення не обов'язкове */ }
     }
   }
 

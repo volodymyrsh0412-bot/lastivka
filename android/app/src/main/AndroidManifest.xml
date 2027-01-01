@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ua.lastivka.app">
 
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!--FCM_PERMISSION-->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -33,6 +34,7 @@
         <package android:name="ua.nika.smartkey"/>
         <package android:name="ua.nika.smartkey.lite"/>
         <package android:name="ua.nika.smartkey.classic"/>
+        <package android:name="com.google.android.gms"/>
         <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
     </queries>
@@ -129,6 +131,7 @@
         <activity android:name=".StorageActivity" android:exported="false"/>
         <activity android:name=".HelpSettingsActivity" android:exported="false"/>
         <receiver android:name=".ScheduleReceiver" android:exported="false"/>
+        <!--FCM_RECEIVER-->
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>
     </application>

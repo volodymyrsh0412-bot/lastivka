@@ -190,6 +190,8 @@ class LastivkaApp : Application() {
         if (lock.shouldLockOnReturn()) lock.locked = true
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
         connect()
+        // Зб. 11: Firebase — адреса для сигналу від Google в кожному акаунті (мережа лише тоді, коли адреси ще немає).
+        if (Push.available(this)) bg { Push.refresh(this) }
         // Зб. 10, пункт 7: чи налаштований посередник для дзвінків — раз на добу (від цього залежить перемикач у приватності).
         val mm = _messenger
         if (mm != null && mm.isRegistered && System.currentTimeMillis() - (mm.setting("turn_checked", "0").toLongOrNull() ?: 0) > 86_400_000L) bg {
@@ -217,13 +219,33 @@ class LastivkaApp : Application() {
         if (started > 0 || alwaysConnected() || Calls.active) { main.post { connect(); for ((_, mm) in readyMessengers()) mm.reconnectNow() } }
     }
 
+    /** Зб. 11: до якого часу програма на зв'язку після сигналу від Google (хвилина). */
+    @Volatile private var pushWakeUntil = 0L
+    private fun pushAwake() = android.os.SystemClock.elapsedRealtime() < pushWakeUntil
+
+    /**
+     * Сигнал від Google: з'єднатися з сервером для кожного акаунта й забрати нове (повідомлення, дзвінок).
+     * Google дає на це кілька секунд. Дзвінок далі тримає власна служба; без дзвінка через хвилину з'єднання закривається.
+     */
+    fun wakeFromPush(kind: String, done: () -> Unit) {
+        pushWakeUntil = android.os.SystemClock.elapsedRealtime() + 60_000L
+        main.post { try { connect() } catch (e: Exception) { } }
+        pool.execute {
+            try { for ((_, mm) in readyMessengers()) try { mm.sync() } catch (e: Exception) { } } catch (e: Throwable) { }
+            done()
+        }
+        main.postDelayed({
+            if (started == 0 && !Calls.active && !alwaysConnected() && !pushAwake()) synchronized(this) { messengers.values.toList() }.forEach { it.disconnect() }
+        }, 61_000L)
+    }
+
     fun connect() {
         // Зб. 10: повідомлення і дзвінки приходять на всі акаунти, тож з'єднання — для кожного.
         main.removeCallbacks(reconnect)
         for ((slot, m) in readyMessengers()) {
             if (m.replaced || m.loginWaiting) continue
             // У фоні — лише акаунти з «Завжди на зв'язку» (і поточний під час дзвінка): менше з'єднань, менше батареї.
-            if (started == 0 && !m.settingBool("always_connected", false) && !(Calls.active && slot == current)) continue
+            if (started == 0 && !m.settingBool("always_connected", false) && !(Calls.active && slot == current) && !pushAwake()) continue
             m.connect { bg { m.sync() } }
             bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
         }

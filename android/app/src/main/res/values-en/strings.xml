@@ -30,6 +30,16 @@
     <string name="saving">Saving…</string>
     <string name="saved">Saved</string>
     <string name="later">Later</string>
+    <string name="push_how">How notifications arrive</string>
+    <string name="push_google">Through Google, instantly.</string>
+    <string name="push_google_and_own">Through Google and its own connection (“Always connected”), instantly.</string>
+    <string name="push_own">Its own connection (“Always connected”), instantly.</string>
+    <string name="push_none_build">Checked every 15 minutes. For instant delivery, turn on “Always connected” below.</string>
+    <string name="push_none_google">Checked every 15 minutes: this phone has no Google services. For instant delivery, turn on “Always connected” below.</string>
+    <string name="push_none_wait">Google has not answered yet, so for now it is checked every 15 minutes. For instant delivery, turn on “Always connected” below.</string>
+    <string name="push_offer_text">Notifications and calls now arrive through Google. You can turn off “Always connected” to save battery. Turn it off?</string>
+    <string name="push_offer_note">Notifications arrive through Google, so you can turn off “Always connected” to save battery.</string>
+    <string name="push_offer_off">Turn off “Always connected”</string>
     <string name="call_switch">Switch</string>
     <string name="call_second_ringing">%1$s is calling</string>
     <string name="call_second_sub">Second call during a call</string>
@@ -419,7 +429,7 @@
     <string name="call_connecting">Connecting</string>
     <string name="state_on">on</string>
     <string name="state_off">off</string>
-    <string name="calls_need_always">Until Firebase is set up, a call only arrives when “Always connected” is on (Settings, Sound and vibration) or the app is open.</string>
+    <string name="calls_need_always">A call only arrives when “Always connected” is on (Settings, Sound and vibration) or the app is open.</string>
     <string name="calls_new">Call a friend</string>
     <string name="calls_empty">No calls yet.</string>
     <string name="call_log_out">Outgoing</string>

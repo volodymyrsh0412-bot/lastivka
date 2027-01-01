@@ -255,6 +255,23 @@ class ScreensTest {
         waitText(b, "Чати")
     }
 
+    /** Зб. 11, Firebase: без google-services.json збірка як була — сповіщення «раз на 15 хвилин» або «Завжди на зв'язку». */
+    @Test fun pushStateWithoutFirebase() {
+        demoData(false)
+        assertFalse(BuildInfo.FCM)
+        assertEquals(Push.State.NO_BUILD, Push.state(app()))
+        val fid = Push.newFid()
+        assertTrue("fid $fid", Regex("^[cdef][A-Za-z0-9_-]{21}$").matches(fid))
+        val a = open(SettingsActivity::class.java, Intent().putExtra("section", 1))
+        waitText(a, "Перевірка раз на 15 хвилин. Щоб одразу, увімкніть «Завжди на зв’язку» нижче.")
+        app().messenger.setSetting("always_connected", true)
+        val b = open(SettingsActivity::class.java, Intent().putExtra("section", 1))
+        waitText(b, "Власне з’єднання («Завжди на зв’язку»), одразу.")
+        // Без Google кнопки «Вимкнути «Завжди на зв’язку»» немає.
+        assertFalse(textOnScreen(b, "Вимкнути «Завжди на зв’язку»"))
+        shot(b, "svitla-52-yak-prykhodiat-spovishchennia")
+    }
+
     /** Зб. 11, пункт 8: другий виклик, утримання, перемикання, завершення кожної, відхилення, «сам поклав слухавку». */
     @Test fun secondCallAndHold() {
         demoData(false)
@@ -390,6 +407,14 @@ class ScreensTest {
     @Test fun allScreensDark() { demoData(true); allScreens("temna"); report() }
 
     /** Чекає, доки фонова дія закінчиться і на екрані з'явиться потрібний напис. */
+    private fun textOnScreen(a: Activity, text: String): Boolean {
+        idle()
+        var found = false
+        fun walk(v: View) { if (v is TextView && v.text.toString() == text) found = true; if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+        walk(a.window.decorView)
+        return found
+    }
+
     private fun waitText(a: Activity, text: String, ms: Long = 5000) {
         val end = System.currentTimeMillis() + ms
         fun has(v: View): Boolean = (v is TextView && v.text.toString().contains(text)) || (v is ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
