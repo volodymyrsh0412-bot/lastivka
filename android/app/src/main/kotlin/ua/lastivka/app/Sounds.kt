@@ -88,6 +88,15 @@ class ChannelBook(private val ctx: Context) {
 
     fun setChatSound(chatId: String, sound: String) { m.setChatSound(chatId, sound); rebuild("c_$chatId") }
 
+    /** 11.6: після зміни мови — нові назви видів сповіщень (налаштування людини в каналі лишаються). */
+    fun renameAll(mm: ua.lastivka.core.Messenger) {
+        for (t in SoundTypes.ALL) {
+            val key = "t_$t"
+            val id = "${key}_${mm.setting("chv_$key", "1").toIntOrNull() ?: 1}"
+            if (nm.getNotificationChannel(id) != null) nm.createNotificationChannel(NotificationChannel(id, ctx.getString(R.string.ch_type, SoundTypes.label(ctx, t)), NotificationManager.IMPORTANCE_HIGH))
+        }
+    }
+
     /** Після зміни вібрації: перебудувати всі канали. */
     fun rebuildAll() {
         for (t in SoundTypes.ALL) rebuild("t_$t")

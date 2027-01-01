@@ -396,9 +396,29 @@ class Messenger(
     }
 
     /** Список чатів: закріплені перші, далі за часом останнього повідомлення. */
-    fun chatList(): List<Chat> = store.chats().sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.lastTs })
+    /**
+     * 11.6: назва «Збереженого» мовою програми (ставить програма). У базі лишається та, з якою його створили,
+     * але показується завжди ця: у списку чатів, заголовку, виборі «Переслати», пошуку, відповідях Ніці.
+     */
+    @Volatile var savedTitle: String = ""
+
+    fun chatList(): List<Chat> = store.chats().onEach { if (it.id == ChatKind.SAVED_ID && savedTitle.isNotEmpty()) it.title = savedTitle }
+        .sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.lastTs })
+
+    /**
+     * 11.6: останнє повідомлення в списку чатів для голосового, фото, файлу тощо записане словом тієї мови, яка була тоді.
+     * Після зміни мови перераховуємо всі рядки. Старі записи про події (текстом) не змінюються.
+     */
+    fun relocalize(force: Boolean = false): Boolean {
+        if (!force && store.get("words_lang") == Words.lang) return false
+        for (c in store.chats()) if (c.lastText.isNotEmpty() || c.lastKind.isNotEmpty()) refreshChatPreview(c.id)
+        store.put("words_lang", Words.lang)
+        emit(Event.ChatsChanged)
+        return true
+    }
 
     fun chatTitle(chatId: String): String {
+        if (chatId == ChatKind.SAVED_ID && savedTitle.isNotEmpty()) return savedTitle
         store.chat(chatId)?.title?.takeIf { it.isNotEmpty() }?.let { return it }
         return store.contact(chatId)?.name ?: store.group(chatId)?.name ?: ""
     }

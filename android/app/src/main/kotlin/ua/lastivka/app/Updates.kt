@@ -36,6 +36,12 @@ import java.security.MessageDigest
 object Updates {
     data class Info(val version: Int, val name: String, val size: Long, val sha256: String, val apk: String, val notes: String)
 
+    /** 11.6: назва виду сповіщень «Оновлення програми» — новою мовою (лише якщо канал уже є). */
+    fun renameChannel(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)!!
+        if (nm.getNotificationChannel(CH_UPDATES) != null) nm.createNotificationChannel(NotificationChannel(CH_UPDATES, ctx.getString(R.string.ch_updates), NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
     /** Оновлення вмикаються лише в збірці, де задано адресу випусків. Недороблене — сховане. */
     val available get() = BuildInfo.UPDATES.isNotEmpty()
 

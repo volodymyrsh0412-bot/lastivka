@@ -16,6 +16,7 @@ object Lang {
     fun set(ctx: Context, c: String) {
         ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("lang", c).apply()
         applyToApp(ctx, c)
+        try { (ctx.applicationContext as LastivkaApp).languageChanged() } catch (e: Exception) { }
     }
 
     /** Написи, які бере сама програма (сповіщення, служби), — вибраною мовою. */

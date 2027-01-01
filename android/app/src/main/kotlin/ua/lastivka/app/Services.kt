@@ -190,6 +190,16 @@ class Notifier(private val ctx: Context) {
      * 11.6: непрочитане повідомлення видалили в обох. Якщо в чаті лишилися інші нові — сповіщення показує останнє з них,
      * тихо (без звуку й вібрації, лише якщо воно ще висить); якщо нових немає — сповіщення чату прибирається.
      */
+    /** 11.6: після зміни мови — видимі сповіщення чатів переписати новою мовою, тихо. */
+    fun refreshVisible(slot: Int) {
+        val m = ctx.app.messengerFor(slot)
+        val active = nm.activeNotifications.map { it.id }.toSet()
+        for (c in m.store.chats()) if (chatNotifId(c.id, slot) in active) {
+            val left = m.messages(c.id).lastOrNull { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM } ?: continue
+            message(c, left, m.nameOf(left.sender), slot, silent = true)
+        }
+    }
+
     fun afterDelete(chatId: String, slot: Int = ctx.app.current) {
         val m = ctx.app.messengerFor(slot)
         val chat = m.store.chat(chatId) ?: return cancelChat(chatId, slot)

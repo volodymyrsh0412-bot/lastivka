@@ -267,6 +267,43 @@ class ScreensTest {
         assertEquals("uk", ua.lastivka.core.Words.lang)
     }
 
+    /** 11.6: польська й німецька — вкладка «Чати» їхньою мовою, слова ядра теж; потім назад українська. */
+    @Test fun polishAndGermanLanguages() {
+        demoData(false)
+        try {
+            Lang.set(app(), Lang.PL)
+            waitText(open(MainActivity::class.java), "Czaty")
+            assertEquals("pl", ua.lastivka.core.Words.lang)
+            Lang.set(app(), Lang.DE)
+            val d = open(MainActivity::class.java)
+            waitText(d, "Chats"); waitText(d, "Anrufe"); shot(d, "svitla-53-deutsch-chats")
+            assertEquals("de", ua.lastivka.core.Words.lang)
+        } finally { Lang.set(app(), Lang.UK) }
+        assertEquals("uk", ua.lastivka.core.Words.lang)
+    }
+
+    /** 11.6: «Збережене» й голосове, записані українською, після зміни мови на російську — «Избранное» і «голосовое». */
+    @Test fun storedWordsFollowLanguage() {
+        demoData(false)
+        val m = app().messenger
+        val now = System.currentTimeMillis()
+        m.ensureSaved("Збережене")
+        m.sendText(ua.lastivka.core.model.ChatKind.SAVED_ID, "Нотатка")
+        m.store.addMessage(Message(chatId = "irynaaaa", msgId = "v-new", sender = "irynaaaa", ts = now, kind = MsgKind.VOICE, text = "", status = MsgStatus.RECEIVED, media = Media(duration = 3000, size = 9000)))
+        m.store.chat("irynaaaa")!!.let { it.lastText = "голосове"; it.lastKind = MsgKind.VOICE; it.lastTs = now; m.store.saveChat(it) }
+        fun waitPreview(want: String) { repeat(50) { idle(); if (m.store.chat("irynaaaa")!!.lastText == want) return; Thread.sleep(100) }; assertEquals(want, m.store.chat("irynaaaa")!!.lastText) }
+        try {
+            Lang.set(app(), Lang.RU)
+            waitPreview("голосовое")
+            val a = open(MainActivity::class.java)
+            waitText(a, "Избранное"); waitText(a, "голосовое")
+            assertEquals("Избранное", m.chatTitle(ua.lastivka.core.model.ChatKind.SAVED_ID))
+            assertTrue(m.forwardTargets("irynaaaa").first().title == "Избранное")
+        } finally { Lang.set(app(), Lang.UK) }
+        waitPreview("голосове")
+        waitText(open(MainActivity::class.java), "Збережене")
+    }
+
     /** Зб. 11, Firebase: без google-services.json збірка як була — сповіщення «раз на 15 хвилин» або «Завжди на зв'язку». */
     @Test fun pushStateWithoutFirebase() {
         demoData(false)

@@ -478,7 +478,7 @@ E = {
 'call_connecting': 'Connecting',
 'state_on': 'on',
 'state_off': 'off',
-'calls_need_always': 'A call only arrives when “Always connected” is on (Settings, Sound and vibration) or the app is open.',
+'calls_need_always': 'A call only arrives when “Always connected” is on (Settings, Notifications) or the app is open.',
 'calls_new': 'Call a friend',
 'calls_empty': 'No calls yet.',
 'call_log_out': 'Outgoing',
