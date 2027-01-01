@@ -578,10 +578,18 @@ export class Group extends DurableObject<Env> {
     } else {
       this.seenAt.delete(user);
       this.sql.exec("DELETE FROM here WHERE user = ?", user);
+      this.stopMusicIfOwner(user);
     }
     const after = this.presentIds();
     const changed = before.size !== after.length || after.some((u) => !before.has(u));
     return { changed, here: after };
+  }
+
+  /** Музика адміністратора йде з його телефона: він вийшов чи зник — музика зупиняється (радіо лишається). */
+  private stopMusicIfOwner(user: string) {
+    if (user !== this.owner()) return;
+    const p = this.get("playing");
+    if (p && (JSON.parse(p) as { type?: string }).type === "music") this.set("playing", null);
   }
 
   /** Для будильника: хто зник. Сповіщення розсилає index.ts через roomExpired. */
@@ -591,7 +599,7 @@ export class Group extends DurableObject<Env> {
     for (const r of this.sql.exec("SELECT user, ts FROM here").toArray()) {
       const u = r.user as string;
       const last = Math.max(r.ts as number, this.seenAt.get(u) ?? 0);
-      if (t - last >= ROOM_HERE_TTL) { gone.push(u); this.sql.exec("DELETE FROM here WHERE user = ?", u); this.seenAt.delete(u); }
+      if (t - last >= ROOM_HERE_TTL) { gone.push(u); this.sql.exec("DELETE FROM here WHERE user = ?", u); this.seenAt.delete(u); this.stopMusicIfOwner(u); }
     }
     const here = this.presentIds();
     return { id: this.get("id"), gone, here, members: await this.memberIds() };

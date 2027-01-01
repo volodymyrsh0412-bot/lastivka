@@ -1163,6 +1163,7 @@ export default {
       if (url.pathname.startsWith("/v1/")) return await handleApi(req, env, url);
       if (url.pathname === "/i" || url.pathname === "/i/") return new Response(landingPage(env), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (url.pathname === "/g" || url.pathname === "/g/") return new Response(landingPage(env, true), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (url.pathname === "/k" || url.pathname === "/k/") return new Response(landingPage(env, false, true), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (url.pathname === "/privacy") return new Response(privacyPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
       if (url.pathname === "/.well-known/assetlinks.json") {
         const fp = env.APK_CERT_SHA256;
