@@ -335,6 +335,8 @@ val packageApk by tasks.registering {
     outputs.file(unsigned)
     doLast {
         val stored = setOf("resources.arsc")
+        // Звуки — без стиснення: SoundPool і MediaPlayer читають ресурс прямо з APK і стиснений не відкривають (усі звуки чату мовчали).
+        val sounds = listOf(".png", ".wav", ".mp3", ".ogg", ".m4a")
         ZipOutputStream(unsigned.get().asFile.outputStream()).use { zout ->
             fun add(name: String, bytes: ByteArray, store: Boolean) {
                 val e = ZipEntry(name)
@@ -344,7 +346,7 @@ val packageApk by tasks.registering {
             ZipFile(work.get().file("base.apk").asFile).use { z -> for (e in z.entries()) if (!e.isDirectory) {
                 var bytes = z.getInputStream(e).readBytes()
                 if (e.name == "AndroidManifest.xml") bytes = patchServiceType(bytes)
-                add(e.name, bytes, e.name in stored || e.name.endsWith(".png"))
+                add(e.name, bytes, e.name in stored || sounds.any { e.name.endsWith(it) })
             } }
             work.get().dir("dex").asFile.listFiles()!!.sortedBy { it.name }.forEach { add(it.name, it.readBytes(), false) }
             // Бібліотеки стиснуті (у маніфесті extractNativeLibs="true"), щоб програма менше важила.
