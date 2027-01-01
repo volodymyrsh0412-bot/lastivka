@@ -131,7 +131,8 @@ object VoicePlayer : SensorEventListener {
         val done = onDone
         val idx = queue.indexOfFirst { it.msgId == item.msgId }
         val m = ctx.app.messenger
-        val next = if (idx >= 0 && idx + 1 < queue.size) queue[idx + 1] else null
+        // 11.6: видалені в обох у черзі пропускаємо.
+        val next = if (idx >= 0) queue.drop(idx + 1).firstOrNull { q -> m.store.message(q.chatId, q.msgId)?.deleted == false } else null
         val autoplay = next != null && if (next.music) m.settingBool("music_autoplay", true) else m.settingBool("voice_autoplay", true)
         stop(keepService = autoplay)
         done?.invoke()
@@ -146,6 +147,15 @@ object VoicePlayer : SensorEventListener {
         val item = queue.firstOrNull { it.msgId == msg.msgId } ?: Item(msg.chatId, msg.msgId, titleFor(ctx, msg), MediaKind.isAudio(msg))
         startItem(ctx, item, forceEarpiece)
         @Suppress("UNUSED_VARIABLE") val unused = m
+    }
+
+    /** 11.6: повідомлення видалили в обох — якщо воно грає, зупинити; з черги прибрати. */
+    fun onDeleted(chatId: String, msgId: String) {
+        if (queue.none { it.msgId == msgId } && currentId != msgId && shown?.msgId != msgId) return
+        queue = queue.filter { it.msgId != msgId }
+        if (currentId == msgId) { stop(); stopService() }
+        if (shown?.msgId == msgId) shown = null
+        changed()
     }
 
     /** Нове голосове прийшло, поки грає черга цього чату: воно теж заграє по черзі. */

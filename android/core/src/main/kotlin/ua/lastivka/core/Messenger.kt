@@ -51,6 +51,8 @@ sealed class Event {
     /** Зб. 11, пункт 8: співрозмовник поставив мене на утримання (on=true) або повернувся (false). */
     data class CallHold(val peer: String, val callId: String, val on: Boolean) : Event()
     object CallsChanged : Event()
+    /** 11.6: повідомлення видалили в обох — воно зникає без напису. wasUnread — його ще не прочитали (прибрати сповіщення). */
+    data class Deleted(val chatId: String, val msgId: String, val wasUnread: Boolean) : Event()
 }
 
 /**
@@ -429,7 +431,15 @@ class Messenger(
         emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
     }
 
-    fun messages(chatId: String): List<Message> = store.messages(chatId)
+    /**
+     * Повідомлення для показу. 11.6: видалене в обох не показується ніде (позначка в базі лишається, щоб повторна доставка
+     * чи відновлення з копії його не повернули). Коментарі до видаленого запису каналу теж не показуються.
+     */
+    fun messages(chatId: String): List<Message> {
+        val all = store.messages(chatId)
+        val gone = all.filter { it.deleted }.map { it.msgId }.toHashSet()
+        return all.filter { !it.deleted && (it.commentOf.isEmpty() || it.commentOf !in gone) }
+    }
 
     private fun touchChat(m: Message, incoming: Boolean) {
         val chat = store.chat(m.chatId) ?: Chat(m.chatId, if (store.group(m.chatId) != null) ChatKind.GROUP else ChatKind.DIRECT, chatTitle(m.chatId))
@@ -448,7 +458,7 @@ class Messenger(
     }
 
     fun previewText(m: Message): String = when {
-        m.deleted -> w("msg_deleted")
+        m.deleted -> ""
         m.kind == MsgKind.VOICE -> w("kind_voice")
         m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) w("kind_photo") + ", ${m.text}" else w("kind_photo")
         m.kind == MsgKind.VIDEO -> w("kind_video")
@@ -757,11 +767,23 @@ class Messenger(
 
     fun deleteForBoth(m: Message) {
         if (!m.outgoing) return deleteForMe(m)
-        m.deleted = true; m.text = ""; m.media = null
-        store.updateMessage(m)
-        refreshChatPreview(m.chatId)
-        emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
+        // 11.6: зникає без напису; текст і файл стираються, у тому числі завантажений файл у мене.
+        markDeleted(m)
         sendToChat(m.chatId, basePayload("delete", newMsgId(), System.currentTimeMillis()).put("target", m.msgId))
+    }
+
+    /** Позначити видаленим: стерти текст і файл, прибрати з лічильника нових, оновити рядок у списку чатів. */
+    private fun markDeleted(m: Message) {
+        if (m.deleted) return  // «видалити» прийшло вдруге — нічого не робимо
+        val wasUnread = !m.outgoing && m.readAt == 0L && m.kind != MsgKind.SYSTEM
+        m.deleted = true; m.text = ""
+        m.media?.local?.let { f -> if (f.isNotEmpty()) try { File(f).delete() } catch (e: Exception) { } }
+        m.media = null
+        store.updateMessage(m)
+        if (wasUnread) store.chat(m.chatId)?.let { if (it.unread > 0) { it.unread--; store.saveChat(it) } }
+        refreshChatPreview(m.chatId)
+        emit(Event.Deleted(m.chatId, m.msgId, wasUnread))
+        emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
     }
 
     fun react(m: Message, emoji: String) {
@@ -789,9 +811,12 @@ class Messenger(
         } catch (e: Exception) { /* без мережі: дія лишиться лише в мене */ }
     }
 
+    private fun tombKey(chatId: String, msgId: String) = "tomb_${chatId}_$msgId"
+
     private fun refreshChatPreview(chatId: String) {
         val chat = store.chat(chatId) ?: return
-        val last = store.messages(chatId, 1).lastOrNull()
+        // 11.6: видалене не показується — у списку чатів попереднє повідомлення; якщо інших немає, рядок порожній.
+        val last = store.messages(chatId, 50).lastOrNull { !it.deleted }
         chat.lastText = last?.let { previewText(it) } ?: ""
         chat.lastKind = last?.kind ?: ""
         chat.lastOutgoing = last?.outgoing ?: false
@@ -1213,7 +1238,19 @@ class Messenger(
 
     /** Створює чат «Збережене», якщо його ще немає. */
     fun ensureSaved(title: String) {
-        if (store.chat(ChatKind.SAVED_ID) == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
+        val c = store.chat(ChatKind.SAVED_ID)
+        if (c == null) store.saveChat(Chat(ChatKind.SAVED_ID, ChatKind.SAVED, title))
+        // 11.6: назва «Збереженого» — мовою програми (раніше лишалася тією, якою його створили).
+        else if (title.isNotEmpty() && c.title != title) { c.title = title; store.saveChat(c) }
+    }
+
+    /** 11.6: чи є у «Збереженому» хоч один запис (саме запис, а не лише час останнього — після видалення всього час лишається). */
+    fun savedHasContent(): Boolean = store.messages(ChatKind.SAVED_ID, 50).any { !it.deleted }
+
+    /** 11.6: куди переслати чи поділитися: «Збережене» завжди є й стоїть першим, навіть порожнє. */
+    fun forwardTargets(exclude: String): List<Chat> {
+        val all = chatList().filter { it.id != exclude }
+        return all.filter { it.id == ChatKind.SAVED_ID } + all.filter { it.id != ChatKind.SAVED_ID }
     }
 
     /** Голосові, які вже прослухали (для запису біля вуха: спершу непрослухане). */
@@ -1398,7 +1435,8 @@ class Messenger(
         if (store.addMessage(m)) { touchChat(m, true); emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged) }
     }
 
-    private fun handlePayload(sender: String, p: JSONObject, group: String?, serverTs: Long) {
+    /** internal — для тесту «видалити прийшло раніше за повідомлення» (11.6). */
+    internal fun handlePayload(sender: String, p: JSONObject, group: String?, serverTs: Long) {
         val chatId = group ?: sender
         val kind = p.optString("k")
         val contact = store.contact(sender)
@@ -1421,6 +1459,12 @@ class Messenger(
                 if (gi != null && gi.channel && !gi.isAdmin(sender) && m.commentOf.isEmpty()) return
                 val ttl = p.optLong("ttl")
                 if (ttl > 0) m.expireAt = maxOf(ts, System.currentTimeMillis() - 60_000) + ttl * 1000
+                // 11.6: «видалити» прийшло раніше — зберегти лише позначку, повідомлення не показувати.
+                if (store.get(tombKey(chatId, m.msgId)) == sender) {
+                    m.deleted = true; m.text = ""; m.media = null
+                    store.addMessage(m); store.put(tombKey(chatId, m.msgId), null)
+                    return
+                }
                 if (!store.addMessage(m)) return
                 touchChat(m, true)
                 if (group == null) pendingReceipts.getOrPut(sender) { JSONArray() }.put(m.msgId)
@@ -1431,9 +1475,11 @@ class Messenger(
             "edit" -> store.message(chatId, p.getString("target"))?.takeIf { it.sender == sender }?.let {
                 it.text = p.optString("text"); it.edited = true; store.updateMessage(it); refreshChatPreview(chatId); emit(Event.MessagesChanged(chatId))
             }
-            "delete" -> store.message(chatId, p.getString("target"))?.takeIf { it.sender == sender }?.let {
-                it.deleted = true; it.text = ""; it.media?.local?.let { f -> if (f.isNotEmpty()) File(f).delete() }; it.media = null
-                store.updateMessage(it); refreshChatPreview(chatId); emit(Event.MessagesChanged(chatId)); emit(Event.ChatsChanged)
+            "delete" -> {
+                val target = p.getString("target")
+                val m = store.message(chatId, target)
+                if (m == null) store.put(tombKey(chatId, target), sender)  // «видалити» прийшло раніше за саме повідомлення
+                else if (m.sender == sender) markDeleted(m)
             }
             "react" -> store.message(chatId, p.getString("target"))?.let {
                 val e = p.optString("emoji")

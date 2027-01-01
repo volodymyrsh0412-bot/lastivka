@@ -170,6 +170,11 @@ class LastivkaApp : Application() {
                 // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
                 if (!e.message.silent && _messenger?.settingBool("nika_read_aloud", true) == true) try { Nika.event(this, "new_message", e.chat.title) } catch (x: Exception) { }
             }
+            // 11.6: видалене в обох — прибрати з плеєра і зі сповіщення (інші нові повідомлення чату лишаються, без звуку).
+            is Event.Deleted -> {
+                main.post { try { VoicePlayer.onDeleted(e.chatId, e.msgId) } catch (x: Exception) { } }
+                if (e.wasUnread) try { notifier.afterDelete(e.chatId, slot) } catch (x: Exception) { }
+            }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))

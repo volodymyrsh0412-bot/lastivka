@@ -373,7 +373,9 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     private val p = a.p
 
     fun reload() {
-        val shown = a.app.messenger.chatList().filter { it.lastTs > 0 || it.kind == ChatKind.GROUP || it.id == ChatKind.SAVED_ID || it.draft.isNotEmpty() }
+        val mm = a.app.messenger
+        // 11.6: «Збережене» в чатах лише тоді, коли в ньому щось є (або чернетка); інакше воно лише в «Моєму профілі».
+        val shown = mm.chatList().filter { if (it.id == ChatKind.SAVED_ID) it.draft.isNotEmpty() || mm.savedHasContent() else it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotEmpty() }
         val all = shown.filter {
             when (folder) {
                 "archive" -> it.archived
