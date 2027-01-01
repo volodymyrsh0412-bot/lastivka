@@ -1254,7 +1254,7 @@ class Messenger(
     fun reportTurnUsage(provider: String, bytes: Long) { if (provider.isNotEmpty() && bytes > 0) try { api.post("/v1/turn/usage", JSONObject().put("provider", provider).put("bytes", bytes)) } catch (e: Exception) { } }
 
     /** Сервери для з'єднання: STUN, а якщо власник налаштував Cloudflare TURN — і тимчасовий доступ до TURN. */
-    fun iceServers(): JSONObject = try { api.get("/v1/turn") } catch (e: Exception) { JSONObject().put("ice_servers", JSONArray().put(JSONObject().put("urls", JSONArray().put("stun:stun.cloudflare.com:3478")))).put("turn", false) }
+    fun iceServers(voice: Boolean = true): JSONObject = try { api.get(if (voice) "/v1/turn?kind=voice" else "/v1/turn") } catch (e: Exception) { JSONObject().put("ice_servers", JSONArray().put(JSONObject().put("urls", JSONArray().put("stun:stun.cloudflare.com:3478")))).put("turn", false) }
 
     /** Створює чат «Збережене», якщо його ще немає. */
     fun ensureSaved(title: String) {

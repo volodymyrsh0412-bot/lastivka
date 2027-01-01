@@ -104,7 +104,7 @@ class ChatActivity : BaseActivity() {
         list = ListView(this).apply {
             divider = null; setSelector(android.R.color.transparent); transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
             isStackFromBottom = true; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); clipToPadding = false
-            if (m.settingBool("pattern", true)) background = EmbroideryDrawable(p, resources.displayMetrics.density)
+            if (m.settingBool("pattern", true)) background = if (p.scene.isEmpty()) EmbroideryDrawable(p, resources.displayMetrics.density) else SceneDrawable(p, resources.displayMetrics.density, resources.displayMetrics.heightPixels)
         }
         ChatSounds.warm(this)
         adapter = MessageAdapter(this)

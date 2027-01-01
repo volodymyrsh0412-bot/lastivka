@@ -133,6 +133,8 @@ object Calls {
     var frontCamera = true; private set
     /** Чому дзвінок закінчився (текст для людини), порожньо — звичайне завершення. */
     var endText = ""; private set
+    /** 11.7: кому запропонувати голосовий дзвінок замість відео, яке не з'єдналося (порожньо — нікому). */
+    var voiceInstead = ""
     /** Людина сама вибрала, куди йде звук: тоді програма більше нічого не перемикає. */
     var manualRoute = false; private set
 
@@ -253,7 +255,7 @@ object Calls {
         Tones.stop()
         leg.state = State.CONNECTING; changed()
         leg.pc?.setRemoteDescription(sdpSet(leg) {}, SessionDescription(SessionDescription.Type.ANSWER, e.sdp))
-        main.postDelayed(leg.connectTimeout, 25_000)
+        main.postDelayed(leg.connectTimeout, if (leg.video) 18_000 else 25_000)
     }
 
     // ------------------------------------------------------------ вхідний
@@ -324,7 +326,7 @@ object Calls {
                         } }, ans)
                     }, MediaConstraints())
                 }, SessionDescription(SessionDescription.Type.OFFER, leg.remoteSdp))
-                main.postDelayed(leg.connectTimeout, 25_000)
+                main.postDelayed(leg.connectTimeout, if (leg.video) 18_000 else 25_000)
             } catch (ex: Throwable) { fail(leg, app.getString(R.string.call_failed_start)) }
         }
     }
@@ -346,7 +348,7 @@ object Calls {
             "rejected" -> app.getString(R.string.call_rejected_by, name)
             "busy" -> app.getString(R.string.call_busy, name)
             "not_allowed" -> app.getString(R.string.call_not_allowed, name)
-            "failed" -> app.getString(R.string.call_failed_connect)
+            "failed" -> app.getString(if (leg.video && leg.connectedAt == 0L) R.string.call_failed_video else R.string.call_failed_connect)
             else -> if (leg.state == State.RINGING_IN) app.getString(R.string.call_missed_from, name) else ""
         }
         if (leg.state == State.RINGING_IN) CallNotifier.missed(app, name)
@@ -556,10 +558,10 @@ object Calls {
     // ------------------------------------------------------------ WebRTC
 
     private fun iceServers(leg: Leg): List<PeerConnection.IceServer> {
-        val j = leg.m.iceServers()
+        // 11.7: посередник лише для голосу і лише коли напряму не вийшло (так працює ICE); відео — тільки напряму.
+        val j = leg.m.iceServers(voice = !leg.video)
         leg.turn = j.optBoolean("turn")
         leg.turnProvider = j.optString("provider"); leg.turnReason = j.optString("turn_reason")
-        try { leg.m.setSetting("turn_ok", leg.turn) } catch (e: Exception) { }
         val list = ArrayList<PeerConnection.IceServer>()
         val arr = j.optJSONArray("ice_servers") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -583,8 +585,6 @@ object Calls {
             val cfg = PeerConnection.RTCConfiguration(servers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
-                // Зб. 10, пункт 7: «Приховувати мою інтернет-адресу» — лише через посередника, прямого з'єднання немає.
-                if (leg.turn && leg.m.settingBool("call_hide_ip", false)) iceTransportsType = PeerConnection.IceTransportsType.RELAY
             }
             leg.pc = f.createPeerConnection(cfg, observer(leg)) ?: throw IllegalStateException("peer connection")
             leg.audioSource = f.createAudioSource(MediaConstraints())
@@ -636,6 +636,7 @@ object Calls {
     }
 
     private fun failText(leg: Leg) = app.getString(when {
+        leg.video -> R.string.call_failed_video
         leg.turn -> R.string.call_failed_connect
         leg.turnReason == "limit" -> R.string.call_failed_turn_limit
         else -> R.string.call_failed_no_turn
@@ -841,6 +842,10 @@ object Calls {
         }
         // Ліній не лишилося.
         endText = text
+        // 11.7: відео не з'єдналося напряму — тому, хто дзвонив, пропонуємо голос; другий чує, що може прийти голосовий дзвінок.
+        val noVideo = leg.video && leg.connectedAt == 0L && text == app.getString(R.string.call_failed_video)
+        voiceInstead = if (noVideo && leg.outgoing && leg.m === app.messenger) leg.peer else ""
+        if (noVideo && !leg.outgoing) endText = app.getString(R.string.call_failed_video_in, nameOf(leg))
         cur = null; idle = State.ENDED; remoteVideo = null
         stopRinging(); CallNotifier.cancel(app); CallNotifier.cancelSecond(app); stopSession()
         releaseRtc()
@@ -848,7 +853,9 @@ object Calls {
         if (wait == 0) restoreAudio(app)
         else main.postDelayed({ if (!active) restoreAudio(app) }, wait + 150L)
         updateProximity(app)
-        CallService.stop(app)
+        // 11.7: служба живе, доки звук справді не повернеться. Інакше Samsung, щойно дзвінок скінчився на заблокованому екрані,
+        // ховав програму й присипляв її, і вона не встигала віддати звук диктору.
+        if (hadAudio) CallService.settle(app) else CallService.stop(app)
         try { Nika.event(app, "call", false) } catch (e: Exception) { }
         changed()
     }
@@ -947,8 +954,17 @@ object Calls {
     /** Не йде справжня телефонна розмова. */
     private fun calm(am: AudioManager) = am.mode != AudioManager.MODE_IN_CALL && am.mode != AudioManager.MODE_RINGTONE
 
+    private var backAt = 0L
+    /** Технічний запис останнього повернення звуку: видно лише у вікні «Повернути звук телефона», коли щось пішло не так. */
+    private val backLog = StringBuilder()
+    private fun backNote(am: AudioManager, what: String) {
+        if (backLog.length < 600) backLog.append((SystemClock.elapsedRealtime() - backAt) / 100 / 10f).append(' ').append(what).append(" m").append(am.mode).append(" o").append(readerOut(am)).append("; ")
+    }
+    fun soundLog(ctx: Context): String = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).getString("back_log", "").orEmpty()
+
     private fun waitNormal(ctx: Context, am: AudioManager, gen: Int, waited: Long, byHand: Boolean) {
         if (active || gen != restoreGen) return
+        if (waited == 0L) { backAt = SystemClock.elapsedRealtime(); backLog.setLength(0); backNote(am, "end") }
         if (am.mode == AudioManager.MODE_IN_COMMUNICATION && waited < 6000) {
             // Одне повторення, якщо телефон за дві секунди так і не вийшов із режиму розмови.
             if (waited == 2000L) try { am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
@@ -956,9 +972,31 @@ object Calls {
         }
         main.postDelayed({
             if (active || gen != restoreGen) return@postDelayed
-            giveBackRoute(am)
-            main.postDelayed({ freeReader(ctx, am, gen, 0) }, if (byHand) 500L else 4000L)
+            giveBackRoute(am); backNote(am, "clear")
+            // Чотири секунди Samsung відпускає сам; дивимося щосекунди й закінчуємо, щойно звук повернувся.
+            watchBack(ctx, am, gen, if (byHand) 3 else 0)
         }, 300)
+    }
+
+    private fun stuck(ctx: Context, am: AudioManager) = Build.VERSION.SDK_INT >= 33 && am.mode == AudioManager.MODE_NORMAL && headsetRoute(ctx) == null && readerOut(am) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+
+    private fun watchBack(ctx: Context, am: AudioManager, gen: Int, n: Int) {
+        main.postDelayed({
+            if (active || gen != restoreGen) return@postDelayed
+            when {
+                !stuck(ctx, am) && n >= 1 -> soundBack(ctx, am, "ok")
+                n < 4 -> watchBack(ctx, am, gen, n + 1)
+                else -> freeReader(ctx, am, gen, 0)
+            }
+        }, 1000)
+    }
+
+    /** Звук повернувся (або ми зробили все, що могли): запис і кінець служби. */
+    private fun soundBack(ctx: Context, am: AudioManager, how: String) {
+        backNote(am, how); hush()
+        // Запис потрібен лише тоді, коли не обійшлося без допомоги.
+        ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putString("back_log", if (how == "ok" && !backLog.contains("try")) "" else backLog.toString()).apply()
+        if (!active) CallService.stop(ctx)
     }
 
     /** Один раз віддаємо лише те, що змінили самі. */
@@ -973,24 +1011,28 @@ object Calls {
     }
 
     /**
-     * Samsung так і не відпустив диктора зі слухавки: ненадовго просимо динамік, відпускаємо й перевіряємо. До трьох разів, щоразу довше.
-     * Поки просимо, грає тиша: без звуку від програми Android такого прохання не слухає.
+     * Samsung так і не відпустив диктора зі слухавки: ненадовго просимо динамік, відпускаємо й перевіряємо; щоразу довше.
+     * Поки просимо, грає тиша: без звуку від програми Android такого прохання не слухає. Кожна друга спроба ще й коротко
+     * вмикає режим розмови й одразу вимикає: тоді телефон мусить наново вибрати, куди вести звук. Разом до восьми спроб.
      */
     private fun freeReader(ctx: Context, am: AudioManager, gen: Int, tries: Int) {
         if (active || gen != restoreGen) return
-        val stuck = Build.VERSION.SDK_INT >= 33 && am.mode == AudioManager.MODE_NORMAL && headsetRoute(ctx) == null && readerOut(am) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-        if (!stuck || tries >= 3) return
+        if (!stuck(ctx, am)) { soundBack(ctx, am, "ok"); return }
+        if (tries >= 8 || !calm(am)) { soundBack(ctx, am, "stuck"); return }
+        backNote(am, "try")
+        val withMode = tries % 2 == 1
         try {
-            val speaker = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: return
             playSilence()
-            am.setCommunicationDevice(speaker)
+            if (withMode) am.mode = AudioManager.MODE_IN_COMMUNICATION
+            am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { am.setCommunicationDevice(it) }
         } catch (e: Exception) { }
         main.postDelayed({
             if (active || gen != restoreGen) return@postDelayed
             try { am.clearCommunicationDevice() } catch (e: Exception) { }
+            if (withMode) try { am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
             main.postDelayed({ if (gen == restoreGen) hush() }, 300)
-            main.postDelayed({ freeReader(ctx, am, gen, tries + 1) }, 3500)
-        }, longArrayOf(1500, 5000, 15000)[tries])
+            main.postDelayed({ freeReader(ctx, am, gen, tries + 1) }, 2500)
+        }, longArrayOf(1000, 700, 2500, 1200, 5000, 2000, 8000, 3000)[tries])
     }
 
     private var silence: android.media.AudioTrack? = null
@@ -1026,6 +1068,8 @@ object Calls {
         if (active) return ""
         releaseRtc()
         Tones.stop()
+        // Звук міг не повернутися, бо «наш» вихід уже забуто: примусово віддаємо його ще раз.
+        routed = true
         restoreAudio(ctx, byHand = true)
         return audioState(ctx.getSystemService(AudioManager::class.java))
     }
@@ -1192,14 +1236,17 @@ class CallService : Service() {
             .addAction(Notification.Action.Builder(null, getString(R.string.call_return), back).build())
             .addAction(Notification.Action.Builder(null, getString(R.string.call_end), PendingIntent.getBroadcast(this, 6, Intent(this, CallReceiver::class.java).setAction("end"), PendingIntent.FLAG_IMMUTABLE)).build())
             .setOngoing(true).build()
+        // 11.7: розмову завершено, служба лише дає програмі час повернути звук телефона.
+        val after = !Calls.active && settling
+        val shown = if (after) settleNote(this) else n
         try {
             if (Build.VERSION.SDK_INT >= 30) {
                 val camera = Calls.video && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                startForeground(8, n, 0x80 /* microphone */ or (if (camera) 0x40 /* camera */ else 0))
-            } else startForeground(8, n)
+                startForeground(8, shown, 0x80 /* microphone */ or (if (camera) 0x40 /* camera */ else 0))
+            } else startForeground(8, shown)
         } catch (e: Exception) { /* телефон не дозволив — розмова йде, поки відкритий екран дзвінка */ }
         // Дзвінок завершили ще до запуску служби: тепер, після startForeground(), можна зупинитися (зб. 10, 12А).
-        if (Fg.takeStop(CallService::class.java) || !Calls.active) { stopForeground(true); stopSelf() }
+        if (Fg.takeStop(CallService::class.java) || (!Calls.active && !settling)) { stopForeground(true); stopSelf() }
         return START_NOT_STICKY
     }
     override fun onDestroy() {
@@ -1210,8 +1257,20 @@ class CallService : Service() {
     }
 
     companion object {
-        fun start(ctx: Context) { Fg.start(ctx, CallService::class.java, Intent(ctx, CallService::class.java)) }
-        fun stop(ctx: Context) { Fg.stop(ctx, CallService::class.java) }
+        @Volatile private var settling = false
+        private val h = Handler(Looper.getMainLooper())
+        private val limit = Runnable { if (!Calls.active) stop(LastivkaApp.instance) }
+        fun start(ctx: Context) { settling = false; h.removeCallbacks(limit); Fg.start(ctx, CallService::class.java, Intent(ctx, CallService::class.java)) }
+        fun stop(ctx: Context) { settling = false; h.removeCallbacks(limit); Fg.stop(ctx, CallService::class.java) }
+        /** Після розмови: служба ще трохи живе (не довше хвилини), сповіщення каже, навіщо. Без звуку. */
+        fun settle(ctx: Context) {
+            if (!Fg.running(CallService::class.java)) return
+            settling = true
+            h.removeCallbacks(limit); h.postDelayed(limit, 75_000)
+            try { ctx.getSystemService(NotificationManager::class.java)?.notify(8, settleNote(ctx)) } catch (e: Exception) { }
+        }
+        private fun settleNote(ctx: Context): Notification = Notification.Builder(ctx, CallNotifier.CH_ONGOING).setSmallIcon(R.drawable.ic_call)
+            .setContentTitle(ctx.getString(R.string.call_sound_back)).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).build()
     }
 }
 
@@ -1363,6 +1422,9 @@ class CallActivity : BaseActivity() {
             val text = Calls.endText.ifEmpty { getString(R.string.call_ended) }
             status.text = text; say(text)
             Calls.clearEnded()
+            val peer = Calls.voiceInstead; Calls.voiceInstead = ""
+            shownState = s
+            if (peer.isNotEmpty()) { offerVoice(peer); return }
             status.postDelayed({ if (!isFinishing) finish() }, if (Calls.endText.isEmpty()) 1200 else 3500)
             shownState = s
             return
@@ -1400,7 +1462,7 @@ class CallActivity : BaseActivity() {
                 fun inRow(v: View) = endBox.addView(v, LinearLayout.LayoutParams(0, ui.dp(104), 1f).apply { setMargins(ui.dp(4), ui.dp(8), ui.dp(4), 0) })
                 if (sec != null && sec.state != Calls.State.RINGING_IN)
                     inRow(cell("switch", R.drawable.ic_swap) { Calls.switchCalls(); say(getString(R.string.call_switched_to, Calls.name())) })
-                else inRow(cell("hold", R.drawable.ic_pause) { Calls.toggleHold(); say(getString(if (Calls.held) R.string.call_held_status else R.string.call_resumed)) })
+                else inRow(cell("hold", R.drawable.ic_pause) { Calls.toggleHold(); spoken = getString(if (Calls.held) R.string.call_held_status else R.string.call_connected); say(getString(if (Calls.held) R.string.call_held_status else R.string.call_resumed)) })
                 inRow(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
                 // Без навушників одразу перемикає слухавку й динамік; з навушниками — вибір, куди йде звук.
                 inRow(cell("speaker", R.drawable.ic_volume_up) { if (Calls.hasHeadset(this)) chooseRoute() else Calls.toggleSpeaker(this) })
@@ -1466,6 +1528,19 @@ class CallActivity : BaseActivity() {
             }
             else -> status.text
         }
+    }
+
+    /** 11.7: відео в цій мережі не з'єднується напряму — продовжити голосом (голос може піти через посередника). */
+    private fun offerVoice(peer: String) {
+        val d = android.app.AlertDialog.Builder(this).setMessage(R.string.video_voice_q)
+            .setPositiveButton(R.string.video_voice) { _, _ ->
+                if (Calls.active) return@setPositiveButton
+                // Екран будується заново: без камери й відео, з кнопками голосового дзвінка.
+                Calls.start(applicationContext, peer, false)
+                recreate()
+            }
+            .setNegativeButton(R.string.call_end) { _, _ -> finish() }.setOnCancelListener { finish() }.create()
+        try { d.show() } catch (e: Exception) { finish() }
     }
 
     private fun chooseRoute() {
