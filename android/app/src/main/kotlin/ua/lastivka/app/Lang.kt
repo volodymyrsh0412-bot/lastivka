@@ -9,7 +9,7 @@ import java.util.Locale
  * Вибір лежить окремо від акаунтів, бо потрібен ще до входу.
  */
 object Lang {
-    const val UK = "uk"; const val EN = "en"; const val SYSTEM = "system"
+    const val UK = "uk"; const val RU = "ru"; const val EN = "en"; const val SYSTEM = "system"
 
     fun code(ctx: Context): String = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", UK) ?: UK
 
@@ -21,6 +21,8 @@ object Lang {
     /** Написи, які бере сама програма (сповіщення, служби), — вибраною мовою. */
     fun applyToApp(ctx: Context, c: String = code(ctx)) {
         try {
+            val l = localeFor(c).language
+            ua.lastivka.core.Words.lang = if (l == RU || l == EN) l else UK
             val app = ctx.applicationContext
             val cfg = Configuration(app.resources.configuration)
             cfg.setLocale(localeFor(c))

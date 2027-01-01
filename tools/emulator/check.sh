@@ -513,15 +513,15 @@ s_call_doze() {
 
 s_call_ui() {
   open_petro
-  # Вихідний: поки другий телефон не відповідає, на екрані є «Вимкнути мікрофон».
+  # Вихідний: поки другий телефон не відповідає, на екрані є «Мікрофон».
   echo go > "$PEER/offbase-mute.go"; waitpeer offbase-mute.ok 30
   tap "Голосовий виклик"; call_explain_ok
-  waitfor "Вимкнути мікрофон" 20; shot dzvinok-knopky
+  waitfor "Мікрофон" 20; shot dzvinok-knopky
   local before after
-  before=$($UI desc "Вимкнути мікрофон"); tap "Вимкнути мікрофон"; after=$($UI desc "Вимкнути мікрофон")
+  before=$($UI desc "Мікрофон"); tap "Мікрофон"; after=$($UI desc "Мікрофон")
   note "до: $(echo "$before" | head -1 | tr -d '\n'), після: $(echo "$after" | head -1 | tr -d '\n')"
-  echo "$after" | head -1 | grep -q "увімкнено" || die "Після «Вимкнути мікрофон» кнопка не показує «увімкнено»."
-  [ "$(echo "$before" | tail -1)" = "$(echo "$after" | tail -1)" ] || die "Кнопка «Вимкнути мікрофон» змістилася."
+  echo "$after" | head -1 | grep -q "вимкнено" || die "Після «Мікрофон» кнопка не показує «вимкнено»."
+  [ "$(echo "$before" | tail -1)" = "$(echo "$after" | tail -1)" ] || die "Кнопка «Мікрофон» змістилася."
   note "кнопка на тому самому місці, змінився лише стан (що фокус диктора лишається, перевірено тестом на комп'ютері)"
   tap "Завершити"; sleep 3
   # Скасування під час підготовки: «Голосовий виклик» і одразу «Завершити».

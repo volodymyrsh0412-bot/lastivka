@@ -32,6 +32,7 @@ class VideoActivity : BaseActivity() {
     private var msg: Message? = null
     private var file: File? = null
     private var controlsFocused = false
+    private var seekByUser = false
     private val hide = Runnable { maybeHide() }
     private val tick = object : Runnable {
         override fun run() {
@@ -51,7 +52,7 @@ class VideoActivity : BaseActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         video = VideoView(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         root.addView(video, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
-        status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER }
         root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         controls = buildControls()
         root.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
@@ -77,8 +78,23 @@ class VideoActivity : BaseActivity() {
         val col = ui.vertical().apply { setBackgroundColor(0x99000000.toInt()); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(8)) }
         seek = SeekBar(this).apply {
             contentDescription = getString(R.string.video_position); minimumHeight = ui.dp(48)
+            // 11.5: поки відео грає, диктор мовчить. Повзунок сам не розповідає про кожен крок, а місце каже, коли на нього навели.
+            stateDescriptionCompat(" ")
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                private fun quiet(type: Int) = !seekByUser && (type == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED || type == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                override fun sendAccessibilityEvent(host: View, type: Int) { if (!quiet(type)) super.sendAccessibilityEvent(host, type) }
+                override fun sendAccessibilityEventUnchecked(host: View, e: android.view.accessibility.AccessibilityEvent) { if (!quiet(e.eventType)) super.sendAccessibilityEventUnchecked(host, e) }
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (android.os.Build.VERSION.SDK_INT >= 30) info.stateDescription = getString(R.string.player_pos, fmt(seek.progress), fmt(seek.max))
+                }
+                override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                    seekByUser = true
+                    return try { super.performAccessibilityAction(host, action, args) } finally { host.postDelayed({ seekByUser = false }, 600) }
+                }
+            }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, v: Int, fromUser: Boolean) { if (fromUser) video.seekTo(v); s.stateDescriptionCompat(getString(R.string.player_pos, fmt(v), fmt(video.duration))) }
+                override fun onProgressChanged(s: SeekBar, v: Int, fromUser: Boolean) { if (fromUser) video.seekTo(v) }
                 override fun onStartTrackingTouch(s: SeekBar) { showControls() }
                 override fun onStopTrackingTouch(s: SeekBar) { showControls() }
             })
@@ -109,15 +125,16 @@ class VideoActivity : BaseActivity() {
         val total = message.media?.size ?: 0
         controls.visibility = View.GONE
         status.text = getString(R.string.video_downloading, Attachments.size(this, 0), Attachments.size(this, total))
+        if (message.media?.local.isNullOrEmpty()) say(status.text.toString())
         task({ m.downloadMedia(message) { done, all -> runOnUiThread { status.text = getString(R.string.video_downloading, Attachments.size(this, done), Attachments.size(this, all)) } } }, { f ->
             file = f; status.text = ""; start(f)
-        }, { status.text = getString(R.string.video_download_failed); ChatSounds.play(this, "error") })
+        }, { status.text = getString(R.string.video_download_failed); say(status.text.toString()); ChatSounds.play(this, "error") })
     }
 
     private fun start(f: File) {
         video.setOnPreparedListener { p -> mp = p; applySpeed(); video.start(); updatePlay(); showControls(); video.post(tick) }
         video.setOnCompletionListener { nextOrFinish() } // повертаємося на те саме повідомлення в чаті
-        video.setOnErrorListener { _, _, _ -> status.text = getString(R.string.video_error); ChatSounds.play(this, "error"); true }
+        video.setOnErrorListener { _, _, _ -> status.text = getString(R.string.video_error); say(status.text.toString()); ChatSounds.play(this, "error"); true }
         video.setVideoPath(f.absolutePath)
     }
 
@@ -148,8 +165,7 @@ class VideoActivity : BaseActivity() {
         val message = msg ?: return
         val pos = video.currentPosition
         video.stopPlayback()
-        VoicePlayer.play(this, message.msgId, f, {})
-        VoicePlayer.seekTo(pos)
+        VoicePlayer.playSoundOf(this, message, f, pos)
         finish()
     }
 

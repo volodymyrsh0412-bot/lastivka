@@ -20,7 +20,7 @@ export class Directory extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS limits (k TEXT PRIMARY KEY, n INTEGER, start INTEGER);
       CREATE TABLE IF NOT EXISTS challenges (c TEXT PRIMARY KEY, ts INTEGER);
       CREATE TABLE IF NOT EXISTS tickets (t TEXT PRIMARY KEY, data TEXT, ts INTEGER);
-      -- Зб. 10, пункт 10: один Google — до п'яти своїх акаунтів. Старі прив'язки (users.google_sub) лишаються.
+      -- Зб. 10, пункт 10: один Google — до трьох своїх акаунтів (раніше п'яти, наявні лишаються). Старі прив'язки (users.google_sub) лишаються.
       CREATE TABLE IF NOT EXISTS google_links (sub TEXT, user TEXT, ts INTEGER, PRIMARY KEY (sub, user));
       -- Зб. 11, пункт 3: приблизний трафік через посередника за місяць (з повідомлень телефонів після дзвінків).
       CREATE TABLE IF NOT EXISTS turn_usage (month TEXT, provider TEXT, bytes INTEGER DEFAULT 0, level INTEGER DEFAULT 0, PRIMARY KEY (month, provider));
@@ -79,7 +79,7 @@ export class Directory extends DurableObject<Env> {
     if (p.google_sub !== undefined) {
       const all = await this.byGoogleAll(p.google_sub);
       if (!all.includes(id)) {
-        if (all.length >= 5) throw new HttpError(409, "google_full");
+        if (all.length >= 3) throw new HttpError(409, "google_full");
         this.sql.exec("INSERT OR IGNORE INTO google_links (sub, user, ts) VALUES (?, ?, ?)", p.google_sub, id, now());
       }
     }

@@ -31,12 +31,13 @@ class VoiceRecorder(private val ctx: Context) {
     fun start(): Boolean {
         val am = ctx.getSystemService(AudioManager::class.java)!!
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).build()).build()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
         am.requestAudioFocus(focus!!)
         val f = File(ctx.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
         val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
         return try {
-            r.setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            // Не VOICE_COMMUNICATION: OnePlus вважав запис дзвінком ще 6 секунд після кінця, і звук «надіслано» йшов тихо в режимі розмови.
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setAudioChannels(1)

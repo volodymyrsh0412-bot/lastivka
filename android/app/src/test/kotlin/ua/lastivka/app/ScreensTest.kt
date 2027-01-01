@@ -222,13 +222,13 @@ class ScreensTest {
         fun find(prefix: String): View? {
             val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, prefix, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); return out.firstOrNull()
         }
-        val mute = find("Вимкнути мікрофон")!!
-        assertTrue(mute.contentDescription.toString(), mute.contentDescription.toString().endsWith("вимкнено"))
+        val mute = find("Мікрофон")!!
+        assertTrue(mute.contentDescription.toString(), mute.contentDescription.toString().endsWith("увімкнено"))
         val speaker = find("Динамік")
         mute.performClick(); idle()
-        val after = find("Вимкнути мікрофон")!!
+        val after = find("Мікрофон")!!
         assertTrue("та сама кнопка", after === mute)
-        assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("увімкнено"))
+        assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("вимкнено"))
         assertTrue("динамік не перестворено", find("Динамік") === speaker)
         mute.performClick(); idle()
         // Зб. 11, пункт 1: тривалість розмови не читається сама (немає live region ніде на екрані).
@@ -253,6 +253,18 @@ class ScreensTest {
         } finally { Lang.set(app(), Lang.UK) }
         val b = open(MainActivity::class.java)
         waitText(b, "Чати")
+    }
+
+    /** 11.5: російська мова — написи й слова ядра, потім назад українська. */
+    @Test fun russianLanguage() {
+        demoData(false)
+        try {
+            Lang.set(app(), Lang.RU)
+            val a = open(MainActivity::class.java)
+            waitText(a, "Чаты"); shot(a, "svitla-52-russian-chats")
+            assertEquals("ru", ua.lastivka.core.Words.lang)
+        } finally { Lang.set(app(), Lang.UK) }
+        assertEquals("uk", ua.lastivka.core.Words.lang)
     }
 
     /** Зб. 11, Firebase: без google-services.json збірка як була — сповіщення «раз на 15 хвилин» або «Завжди на зв'язку». */

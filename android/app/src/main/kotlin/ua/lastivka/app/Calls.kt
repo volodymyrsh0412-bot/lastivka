@@ -935,9 +935,7 @@ object Calls {
         try { if (calm(am) && am.mode != AudioManager.MODE_NORMAL) am.mode = AudioManager.MODE_NORMAL } catch (e: Exception) { }
         try { focus?.let { am.abandonAudioFocusRequest(it) } } catch (e: Exception) { }
         focus = null
-        sp.edit().remove("snd_1").remove("snd_6").remove("snd_end").putInt("snd_tries", 0).apply()
         waitNormal(ctx, am, gen, 0, byHand)
-        for ((k, t) in listOf("snd_1" to 1000L, "snd_6" to 6000L)) main.postDelayed({ if (gen == restoreGen) note(ctx, am, k) }, t)
         // Для перевірок на віртуальному телефоні: який режим звуку насправді після дзвінка (0 — звичайний).
         main.postDelayed({ if (gen == restoreGen) try { android.util.Log.i("LastivkaAudio", audioState(am)) } catch (e: Exception) { } }, 1500)
     }
@@ -981,10 +979,9 @@ object Calls {
     private fun freeReader(ctx: Context, am: AudioManager, gen: Int, tries: Int) {
         if (active || gen != restoreGen) return
         val stuck = Build.VERSION.SDK_INT >= 33 && am.mode == AudioManager.MODE_NORMAL && headsetRoute(ctx) == null && readerOut(am) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-        ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putInt("snd_tries", tries).apply()
-        if (!stuck || tries >= 3) { note(ctx, am, "snd_end"); return }
+        if (!stuck || tries >= 3) return
         try {
-            val speaker = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: return note(ctx, am, "snd_end")
+            val speaker = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: return
             playSilence()
             am.setCommunicationDevice(speaker)
         } catch (e: Exception) { }
@@ -1008,34 +1005,11 @@ object Calls {
     }
     private fun hush() { try { silence?.pause(); silence?.release() } catch (e: Exception) { }; silence = null }
 
-    /** Для «Стану сповіщень»: режим і вихід голосу диктора в цю мить. */
-    private fun note(ctx: Context, am: AudioManager, k: String) {
-        if (!active) ctx.getSharedPreferences("calls", Context.MODE_PRIVATE).edit().putString(k, am.mode.toString() + ":" + readerOut(am)).putLong("snd_at", System.currentTimeMillis()).apply()
-    }
-
     /** Куди Android зараз веде голос диктора: тип виходу (1 — слухавка, 2 — динамік), -1 — невідомо. */
     private fun readerOut(am: AudioManager): Int = try {
         if (Build.VERSION.SDK_INT >= 33) am.getAudioDevicesForAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).firstOrNull()?.type ?: -1 else -1
     } catch (e: Exception) { -1 }
-
-    fun soundReport(ctx: Context): String {
-        val p = ctx.getSharedPreferences("calls", Context.MODE_PRIVATE)
-        val at = p.getLong("snd_at", 0); if (at == 0L) return ""
-        fun part(k: String): String {
-            val (mode, out) = (p.getString(k, null) ?: return "—").split(":").map { it.toIntOrNull() ?: -1 }
-            val where = when (out) {
-                AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> ctx.getString(R.string.snd_rep_ear)
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 24 /* гучний динамік телефона */ -> ctx.getString(R.string.snd_rep_speaker)
-                -1 -> ctx.getString(R.string.snd_rep_unknown)
-                else -> ctx.getString(R.string.snd_rep_other, out.toString())
-            }
-            return where + ", " + ctx.getString(if (mode == AudioManager.MODE_NORMAL) R.string.snd_rep_normal else R.string.snd_rep_call)
-        }
-        val time = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US).format(java.util.Date(at))
-        return ctx.getString(R.string.snd_rep, time, part("snd_1"), part("snd_6")) +
-            if (p.contains("snd_end")) " " + ctx.getString(R.string.snd_rep_end, part("snd_end"), p.getInt("snd_tries", 0).toString()) else ""
-    }
 
     fun audioState(am: AudioManager?): String {
         am ?: return "немає AudioManager"
@@ -1337,8 +1311,8 @@ class CallActivity : BaseActivity() {
         col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         grid = GridLayout(this).apply { columnCount = 3 }
         col.addView(grid, LinearLayout.LayoutParams(-1, -2))
-        // «Завершити» — окремо внизу на всю ширину, завжди на тому самому місці.
-        endBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // 11.5 (рішення власника): унизу один ряд. Справа наліво: «Завершити», «Динамік», «Мікрофон», «Утримати» або «Перемкнути».
+        endBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         col.addView(endBox, LinearLayout.LayoutParams(-1, -2))
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -1374,7 +1348,7 @@ class CallActivity : BaseActivity() {
         val desc = (spoken ?: text) + when (on) { true -> ", " + getString(R.string.state_on); false -> ", " + getString(R.string.state_off); null -> "" }
         if (c.label.text.toString() != text) c.label.text = text
         if (c.box.contentDescription?.toString() != desc) c.box.contentDescription = desc
-        val color = if (danger) 0xFFC62828.toInt() else if (on == true) 0xFF3D6FB6.toInt() else 0x33FFFFFF
+        val color = if (danger) 0xFFC62828.toInt() else if (on == true && key != "mute" || key == "mute" && on == false) 0xFF3D6FB6.toInt() else 0x33FFFFFF
         if (c.box.getTag(R.id.call_cell_color) != color) { c.box.background = ui.ripple(ui.rounded(color, 18), white); c.box.setTag(R.id.call_cell_color, color) }
     }
 
@@ -1413,22 +1387,24 @@ class CallActivity : BaseActivity() {
                 grid.addView(cell("reply", R.drawable.ic_chat) { replyDialog() })
                 grid.addView(cell("accept", R.drawable.ic_call) { acceptWithPermission() })
             } else {
-                // «Динамік, увімкнено/вимкнено»: подвійний дотик одразу перемикає, без списку.
-                grid.addView(cell("speaker", R.drawable.ic_volume_up) { Calls.toggleSpeaker(this) })
-                grid.addView(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
-                if (head) grid.addView(cell("route", R.drawable.ic_headset) { chooseRoute() })
-                // Зб. 11, пункт 8: утримання і друга лінія.
-                if (sec == null) grid.addView(cell("hold", R.drawable.ic_pause) { Calls.toggleHold(); say(getString(if (Calls.held) R.string.call_held_status else R.string.call_resumed)) })
-                else if (sec.state == Calls.State.RINGING_IN) {
+                // Над рядом — лише те, що буває зрідка: другий виклик, що дзвонить, і камера у відеодзвінку.
+                if (sec != null && sec.state == Calls.State.RINGING_IN) {
                     grid.addView(cell("hold_answer", R.drawable.ic_call) { Calls.holdAndAnswer(this) })
                     grid.addView(cell("end_answer", R.drawable.ic_call) { Calls.endAndAnswer(this) })
                     grid.addView(cell("reject_second", R.drawable.ic_call_end, danger = true) { Calls.rejectSecond() })
-                } else grid.addView(cell("switch", R.drawable.ic_swap) { Calls.switchCalls(); say(getString(R.string.call_switched_to, Calls.name())) })
+                }
                 if (Calls.video) {
                     grid.addView(cell("camera", R.drawable.ic_videocam) { Calls.toggleCamera() })
                     grid.addView(cell("flip", R.drawable.ic_flip_camera) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
                 }
-                endBox.addView(cell("end", R.drawable.ic_call_end, danger = true) { Calls.hangUp() }.apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(96)).apply { setMargins(ui.dp(6), ui.dp(12), ui.dp(6), 0) } })
+                fun inRow(v: View) = endBox.addView(v, LinearLayout.LayoutParams(0, ui.dp(104), 1f).apply { setMargins(ui.dp(4), ui.dp(8), ui.dp(4), 0) })
+                if (sec != null && sec.state != Calls.State.RINGING_IN)
+                    inRow(cell("switch", R.drawable.ic_swap) { Calls.switchCalls(); say(getString(R.string.call_switched_to, Calls.name())) })
+                else inRow(cell("hold", R.drawable.ic_pause) { Calls.toggleHold(); say(getString(if (Calls.held) R.string.call_held_status else R.string.call_resumed)) })
+                inRow(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
+                // Без навушників одразу перемикає слухавку й динамік; з навушниками — вибір, куди йде звук.
+                inRow(cell("speaker", R.drawable.ic_volume_up) { if (Calls.hasHeadset(this)) chooseRoute() else Calls.toggleSpeaker(this) })
+                inRow(cell("end", R.drawable.ic_call_end, danger = true) { Calls.hangUp() })
             }
         }
         if (s == Calls.State.RINGING_IN) {
@@ -1444,9 +1420,10 @@ class CallActivity : BaseActivity() {
                 }
             }
         } else {
-            setCell("speaker", getString(R.string.call_speaker), Calls.speakerOn)
-            setCell("mute", getString(R.string.call_mute), Calls.muted)
-            if (head) setCell("route", if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel))
+            val where = Calls.routeLabel.ifEmpty { getString(if (Calls.speakerOn) R.string.call_route_speaker else R.string.call_route_phone) }
+            if (head) setCell("speaker", getString(R.string.call_speaker), spoken = getString(R.string.call_speaker) + ", " + getString(R.string.call_route_now, where))
+            else setCell("speaker", getString(R.string.call_speaker), Calls.speakerOn)
+            setCell("mute", getString(R.string.call_mic), !Calls.muted)
             setCell("hold", getString(if (Calls.held) R.string.call_unhold else R.string.call_hold))
             if (sec != null) {
                 val who = Calls.nameOf(sec)
@@ -1493,7 +1470,7 @@ class CallActivity : BaseActivity() {
 
     private fun chooseRoute() {
         val r = Calls.routes(this)
-        choose(getString(R.string.call_route), r.map { it.label }) { Calls.setRoute(this, r[it]); say(r[it].label) }
+        choose(getString(R.string.call_route), r.map { it.label + if (it.label == Calls.routeLabel) ", " + getString(R.string.selected) else "" }) { Calls.setRoute(this, r[it]); say(r[it].label) }
     }
 
     private fun replyDialog() {

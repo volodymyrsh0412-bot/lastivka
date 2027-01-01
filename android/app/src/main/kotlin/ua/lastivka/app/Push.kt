@@ -66,18 +66,6 @@ object Push {
 
     fun noteReceived(ctx: Context) = prefs(ctx).edit().putLong("got_at", System.currentTimeMillis()).apply()
 
-    /** Рядок «Сигнал від Google»: чи надсилав його сервер, що відповів Google і чи дійшов він до телефона. */
-    fun lastSignal(ctx: Context, server: JSONObject): String {
-        fun time(t: Long) = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
-        val at = server.optLong("push_at"); val code = server.optInt("push_code"); val got = prefs(ctx).getLong("got_at", 0)
-        val a = when {
-            at == 0L -> ctx.getString(R.string.sig_not_sent)
-            code in 200..299 -> ctx.getString(R.string.sig_sent, time(at))
-            else -> ctx.getString(R.string.sig_refused, time(at), code.toString())
-        }
-        return a + " " + if (got == 0L) ctx.getString(R.string.sig_never) else ctx.getString(R.string.sig_got, time(got))
-    }
-
     /** Отримати (або оновити) адресу і покласти її в усі акаунти. Викликати не з головного потоку. */
     @Synchronized fun refresh(ctx: Context) {
         if (!available(ctx)) return

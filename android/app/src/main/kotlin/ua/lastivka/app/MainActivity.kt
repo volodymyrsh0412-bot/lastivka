@@ -33,6 +33,7 @@ class MainActivity : BaseActivity() {
     private val tabButtons = ArrayList<LinearLayout>()
     private lateinit var status: TextView
     private var chatAdapter: ChatAdapter? = null
+    private var strip: PlayerStrip? = null
     private var friendsView: FriendsView? = null
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
 
@@ -48,6 +49,8 @@ class MainActivity : BaseActivity() {
         root.addView(accountButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         updateAccountButton()
         root.addView(tabBar())
+        // 11.5: плеєр під вкладками, праворуч — під «Налаштуваннями».
+        strip = PlayerStrip(this).also { root.addView(it.view) }
         status = ui.text("", 15, p.onYellow).apply {
             setBackgroundColor(p.yellow); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)); visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -112,6 +115,7 @@ class MainActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
+        strip?.start()
         m.addListener(listener)
         refresh()
         updateAccountButton()
@@ -121,7 +125,7 @@ class MainActivity : BaseActivity() {
         bg { m.refreshContacts(); m.refreshMe() }
     }
 
-    override fun onStop() { super.onStop(); m.removeListener(listener) }
+    override fun onStop() { super.onStop(); strip?.stop(); m.removeListener(listener) }
 
     private fun onEvent(e: Event) {
         when (e) {

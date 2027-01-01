@@ -292,8 +292,7 @@ class GroupActivity : BaseActivity() {
     private fun adminLog() {
         task({ m.groupLog(gid) }, { list ->
             if (list.isEmpty()) { info(getString(R.string.log_row), getString(R.string.log_empty)); return@task }
-            val words = mapOf("added" to "додав", "removed" to "видалив", "banned" to "заблокував", "unbanned" to "розблокував", "approved" to "прийняв", "declined" to "відхилив заявку",
-                "made_admin" to "зробив адміністратором", "removed_admin" to "забрав права адміністратора в", "updated" to "змінив налаштування")
+            val words = listOf("added", "removed", "banned", "unbanned", "approved", "declined", "made_admin", "removed_admin", "updated").zip(getString(R.string.log_words).split("|")).toMap()
             val lines = list.map { e ->
                 val t = android.text.format.DateUtils.formatDateTime(this, e.getLong("ts"), android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)
                 val target = e.optString("target").let { if (e.optString("action") == "updated") "" else m.nameOf(it) }
