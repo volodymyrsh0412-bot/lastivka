@@ -1,7 +1,8 @@
 #!/bin/sh
-# Усі перевірки: шифрування (Rust), сервер (типи), ядро програми проти сервера на цьому комп'ютері.
+# Усі перевірки: переклади, шифрування (Rust), сервер (типи), ядро програми проти сервера на цьому комп'ютері.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+python3 "$ROOT/tools/check_strings.py"
 cd "$ROOT/crypto" && cargo test --release --quiet && cargo build --release --lib --quiet
 cd "$ROOT/server" && npx tsc -p .
 rm -rf /tmp/lastivka-test-db

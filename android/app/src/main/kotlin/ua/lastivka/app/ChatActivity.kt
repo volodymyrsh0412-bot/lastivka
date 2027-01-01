@@ -56,6 +56,8 @@ class ChatActivity : BaseActivity() {
     private var earRecording = false
     private lateinit var recordTime: TextView
     private var replyTo: Message? = null
+    /** 11.6: повідомлення, на якому стоїть фокус диктора. */
+    private var a11yMsg: String? = null
     private var editing: Message? = null
     private val recorder by lazy { VoiceRecorder(this) }
     private val listener: (Event) -> Unit = { e -> runOnUiThread { onEvent(e) } }
@@ -107,6 +109,16 @@ class ChatActivity : BaseActivity() {
         ChatSounds.warm(this)
         adapter = MessageAdapter(this)
         list.adapter = adapter
+        // 11.6: на якому повідомленні стоїть фокус диктора — щоб після «видалити в обох» перейти на сусіднє, а не на початок.
+        list.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: android.view.accessibility.AccessibilityEvent): Boolean {
+                if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
+                    val pos = try { list.getPositionForView(child) } catch (e: Exception) { -1 }
+                    a11yMsg = adapter.items.getOrNull(pos)?.msgId
+                }
+                return super.onRequestSendAccessibilityEvent(host, child, event)
+            }
+        }
         // Подвійний дотик — головна дія (грати, відкрити); подвійний дотик з утриманням — меню дій (1.1).
         list.setOnItemClickListener { _, _, pos, _ -> primaryAction(adapter.items[pos]) }
         list.setOnItemLongClickListener { _, _, pos, _ -> messageMenu(adapter.items[pos]); true }
@@ -242,6 +254,17 @@ class ChatActivity : BaseActivity() {
         when (e) {
             is Event.Typing -> onTypingEvent(e)
             is Event.MessagesChanged -> if (e.chatId == chatId) reload()
+            // 11.6: повідомлення зникло без напису. Якщо фокус диктора стояв на ньому — на сусіднє; диктор сам нічого не каже.
+            is Event.Deleted -> if (e.chatId == chatId) {
+                val idx = adapter.items.indexOfFirst { it.msgId == e.msgId }
+                val focused = a11yMsg == e.msgId
+                if (replyTo?.msgId == e.msgId) clearReply()
+                reload()
+                if (focused && idx >= 0 && adapter.items.isNotEmpty()) {
+                    val n = idx.coerceAtMost(adapter.items.size - 1)
+                    list.postDelayed({ list.getChildAt(n - list.firstVisiblePosition)?.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }, 150)
+                }
+            }
             is Event.Incoming -> if (e.chat.id == chatId) {
                 val what = when (e.message.kind) { MsgKind.VOICE -> getString(R.string.kind_voice); MsgKind.PHOTO -> getString(R.string.kind_photo); MsgKind.FILE -> getString(R.string.kind_file); else -> e.message.text }
                 if (!VoicePlayer.playing) announce(getString(R.string.new_from, e.senderName, what))
@@ -474,7 +497,7 @@ class ChatActivity : BaseActivity() {
             val acts = listOf(getString(R.string.forward), getString(R.string.delete_for_me)) + if (mine.isNotEmpty()) listOf(getString(R.string.delete_for_both)) else emptyList()
             choose(getString(R.string.selected_action, picked.size), acts) { a ->
                 if (a == 0) {
-                    val chats = m.chatList().filter { it.id != chatId }
+                    val chats = m.forwardTargets(chatId)
                     if (chats.isEmpty()) { info(getString(R.string.forward), getString(R.string.no_chats)); return@choose }
                     pickMany(getString(R.string.share_pick), chats.map { it.title }, getString(R.string.send)) { to ->
                         bg { for (t in to) for (msg in picked) try { m.forward(msg, chats[t].id) } catch (e: Exception) { } }
@@ -1193,7 +1216,7 @@ class ChatActivity : BaseActivity() {
     private fun clearReply() { replyTo = null; editing = null; replyBar.visibility = View.GONE; updateAction() }
 
     private fun forward(msg: Message) {
-        val chats = m.chatList().filter { it.id != chatId }
+        val chats = m.forwardTargets(chatId)
         if (chats.isEmpty()) { info(getString(R.string.forward), getString(R.string.no_chats)); return }
         choose(getString(R.string.forward_to), chats.map { it.title }) { i -> bg { m.forward(msg, chats[i].id) }; toast(getString(R.string.forwarded)) }
     }
@@ -1216,7 +1239,7 @@ class ChatActivity : BaseActivity() {
         val who = if (msg.outgoing) getString(R.string.you) else if (msg.kind == MsgKind.SYSTEM) "" else m.nameOf(msg.sender)
         val textParts = mutableListOf<String>()
         if (msg.forwarded) textParts.add(getString(R.string.forwarded_mark))
-        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.let { textParts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
+        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { textParts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
         val parts = textParts
         parts.add(when {
             msg.deleted -> getString(R.string.message_deleted)
@@ -1300,7 +1323,8 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         }
         if (!msg.outgoing && a.intent.let { m.store.group(msg.chatId) != null }) bubble.addView(TextView(a).apply { text = m.nameOf(msg.sender); setTextColor(p.blue); textSize = 14f; setTypeface(null, Typeface.BOLD) })
         if (msg.forwarded) bubble.addView(ui.text(a.getString(R.string.forwarded_mark), 13, p.text2))
-        if (msg.replyTo.isNotEmpty()) m.store.message(msg.chatId, msg.replyTo)?.let { r ->
+        // 11.6: відповідь на видалене — звичайне повідомлення, без цитати.
+        if (msg.replyTo.isNotEmpty()) m.store.message(msg.chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { r ->
             bubble.addView(ui.text("${m.nameOf(r.sender)}: ${m.previewText(r).take(60)}", 13, p.text2).apply { background = ui.rounded(p.surface, 8); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)) })
         }
         when {

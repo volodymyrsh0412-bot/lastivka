@@ -34,6 +34,32 @@ class LastivkaApp : Application() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         Lang.applyToApp(this)
+        // «Як у телефоні»: змінили мову телефона — слова в програмі теж.
+        if (Lang.code(this) == Lang.SYSTEM) languageChanged()
+    }
+
+    /**
+     * 11.6: мову змінено. Для всіх акаунтів на телефоні: назва «Збереженого», останні повідомлення в списку чатів,
+     * назви видів сповіщень у налаштуваннях Android і видимі сповіщення — новою мовою.
+     */
+    fun languageChanged() {
+        val title = getString(R.string.saved_title)
+        val list = synchronized(this) { messengers.toList() }
+        for ((slot, m) in list) {
+            m.savedTitle = title
+            bg {
+                if (m.isRegistered) {
+                    try { m.ensureSaved(title) } catch (e: Exception) { }
+                    m.relocalize()
+                    main.post { try { notifier.refreshVisible(slot) } catch (e: Exception) { } }
+                }
+            }
+        }
+        try { notifier = Notifier(this) } catch (e: Exception) { }
+        try { CallNotifier.channel(this) } catch (e: Exception) { }
+        try { Updates.renameChannel(this) } catch (e: Exception) { }
+        try { for ((_, m) in list) if (m.isRegistered) ChannelBook(this).renameAll(m) } catch (e: Exception) { }
+        try { ConnectionService.update(this) } catch (e: Exception) { }
     }
 
     override fun onCreate() {
@@ -95,6 +121,9 @@ class LastivkaApp : Application() {
         val m = Messenger(SqlStore(this, dbKey, if (slot == 0) "lastivka.db" else "lastivka-$slot.db"),
             Api(System.getProperty("lastivka.test.server") ?: BuildInfo.SERVER), pickleKey, File(filesDir, if (slot == 0) "lastivka" else "lastivka-$slot"))
         m.addListener { e -> onEvent(e, slot) }
+        // 11.6: слова, що залежать від мови: назва «Збереженого» і останнє повідомлення в списку чатів.
+        m.savedTitle = getString(R.string.saved_title)
+        bg { if (m.isRegistered) m.relocalize() }
         m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
         messengers[slot] = m
         Calls.init(this, m)
@@ -169,6 +198,11 @@ class LastivkaApp : Application() {
                 if (notifyOn && (started == 0 || openChat != e.chat.id || slot != current)) notifier.message(e.chat, e.message, e.senderName, slot)
                 // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
                 if (!e.message.silent && _messenger?.settingBool("nika_read_aloud", true) == true) try { Nika.event(this, "new_message", e.chat.title) } catch (x: Exception) { }
+            }
+            // 11.6: видалене в обох — прибрати з плеєра і зі сповіщення (інші нові повідомлення чату лишаються, без звуку).
+            is Event.Deleted -> {
+                main.post { try { VoicePlayer.onDeleted(e.chatId, e.msgId) } catch (x: Exception) { } }
+                if (e.wasUnread) try { notifier.afterDelete(e.chatId, slot) } catch (x: Exception) { }
             }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))

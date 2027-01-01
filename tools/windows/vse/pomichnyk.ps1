@@ -152,7 +152,6 @@ switch ($cmd) {
             Say ''
             Say ('ПРОГРАМА ГОТОВА: ' + $apk + '. Вона вже в цій папці, її можна ставити на телефон.')
             try { [System.Media.SystemSounds]::Asterisk.Play(); Start-Sleep -Milliseconds 900 } catch { }
-            if (-not $done) { Say 'Далі GitHub перевіряє її на віртуальних телефонах. Вікно можна лишити, а можна й закрити: програму це не зіпсує.' }
           }
         }
         if ($apk -eq '') { $tries++; if ($tries -ge 15) { exit 3 } }
@@ -162,7 +161,8 @@ switch ($cmd) {
         [IO.File]::WriteAllLines((Join-Path $a4 'pomylka-zbirky.txt'), [string[]]$log, (New-Object Text.UTF8Encoding $true))
         exit 2
       }
-      if ($done -and $apk -ne '') { break }
+      # 11.6: перевірки на віртуальних телефонах запускаються лише вручну, тож звітів немає — закінчуємо, щойно APK є.
+      if ($apk -ne '') { break }
       if ($done -and $apk -eq '' -and $jobs.Count -gt 0 -and $jobs['build'] -ne 'completed/success') {
         [IO.File]::WriteAllText((Join-Path $a4 'pomylka-zbirky.txt'), ('Збірка ' + $id + ' закінчилася: ' + $run), (New-Object Text.UTF8Encoding $true))
         exit 2
@@ -170,18 +170,12 @@ switch ($cmd) {
       $min = [Math]::Floor(([datetime]::UtcNow - $waitFrom).TotalMinutes)
       if (([datetime]::UtcNow - $lastSaid).TotalMinutes -ge 5) {
         $lastSaid = [datetime]::UtcNow
-        if ($apk -eq '') { Say ('Збираю програму. Минуло ' + $min + ' хвилин.') } else { Say ('Програма вже є, триває перевірка на віртуальних телефонах. Минуло ' + $min + ' хвилин.') }
+        Say ('Збираю програму. Минуло ' + $min + ' хвилин.')
       }
       if ($min -ge 180) { if ($apk -ne '') { break }; exit 4 }
       Start-Sleep -Seconds $tick
     }
-    # Звіти віртуальних телефонів. Якщо їх немає, програма однаково готова.
-    $rep = Join-Path $a5 'zvity'
-    if (Test-Path $rep) { Remove-Item -Recurse -Force $rep }
-    & gh run download $id -R $a1 -p 'perevirka-*' -D $rep 2>>$err | Out-Null
-    foreach ($z in @(Get-ChildItem -Path $rep -Recurse -Filter 'zvit-*.txt' -ErrorAction SilentlyContinue)) {
-      Copy-Item -Force $z.FullName (Join-Path $a4 ('perevirka-telefona-' + $z.Name))
-    }
+    # 11.6: звітів віртуальних телефонів не чекаємо (перевірку на GitHub тепер запускають лише вручну).
     exit 0
   }
   'alive' {

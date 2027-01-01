@@ -31,7 +31,7 @@ object SettingsMenu {
 
     /** Що можна знайти пошуком (Ж): назва налаштування → розділ або окремий екран. */
     private val index: List<Pair<Int, Any>> = listOf(
-        R.string.name_field to 0, R.string.about_field to 0, R.string.handle_field to 0, R.string.photo_choose to 0, R.string.my_link to 0,
+        R.string.saved_title to "saved", R.string.name_field to 0, R.string.about_field to 0, R.string.handle_field to 0, R.string.photo_choose to 0, R.string.my_link to 0,
         R.string.notif_sound to 1, R.string.notif_vibrate to 1, R.string.snd_title to SoundsActivity::class.java, R.string.look_title to 1,
         R.string.chat_snd_title to ChatSoundsActivity::class.java, R.string.notif_show to 1, R.string.quiet_hours to 1, R.string.always_connected to 1,
         R.string.who_sees_online to 2, R.string.who_can_write to 2, R.string.who_can_add_group to 2, R.string.who_can_call to 2, R.string.read_receipts to 2,
@@ -48,7 +48,8 @@ object SettingsMenu {
     )
 
     private fun open(a: BaseActivity, target: Any) {
-        if (target is Int) a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", target))
+        if (target == "saved") a.startActivity(Intent(a, ChatActivity::class.java).putExtra("chat", ua.lastivka.core.model.ChatKind.SAVED_ID))
+        else if (target is Int) a.startActivity(Intent(a, SettingsActivity::class.java).putExtra("section", target))
         else a.startActivity(Intent(a, target as Class<*>))
     }
 
@@ -140,6 +141,12 @@ class SettingsActivity : BaseActivity() {
         val name = ui.input(getString(R.string.name_field)).apply { setText(m.myName); contentDescription = getString(R.string.name_field) }
         val about = ui.input(getString(R.string.about_field), multiline = true).apply { setText(m.serverSettings().optString("about")); contentDescription = getString(R.string.about_field) }
         val handle = ui.input(getString(R.string.handle_field)).apply { setText(m.handle); contentDescription = getString(R.string.handle_field) }
+        // 11.6: «Збережене» завжди тут, навіть порожнє. У списку чатів воно з'являється, коли в ньому щось є.
+        try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
+        body.addView(ui.row(getString(R.string.saved_title), getString(R.string.saved_sub), R.drawable.ic_folder) {
+            startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", ua.lastivka.core.model.ChatKind.SAVED_ID))
+        })
+        body.addView(ui.divider()); body.addView(ui.space(8))
         body.addView(name); body.addView(ui.space(8)); body.addView(about); body.addView(ui.space(8))
         body.addView(ui.text(getString(R.string.handle_explain), 15, p.text2)); body.addView(handle)
         body.addView(ui.button(getString(R.string.save)) {
@@ -354,7 +361,7 @@ class SettingsActivity : BaseActivity() {
     private fun language() {
         // Зб. 11, пункт 6: українська, російська, English або як у телефоні.
         val now = Lang.code(this)
-        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.RU to R.string.lang_ru, Lang.EN to R.string.lang_en, Lang.SYSTEM to R.string.lang_system)
+        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.RU to R.string.lang_ru, Lang.EN to R.string.lang_en, Lang.PL to R.string.lang_pl, Lang.DE to R.string.lang_de, Lang.SYSTEM to R.string.lang_system)
         body.addView(RadioGroup(this).apply {
             for ((c, label) in opts) addView(StateRadio(context).apply {
                 text = getString(label); isChecked = c == now; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48)

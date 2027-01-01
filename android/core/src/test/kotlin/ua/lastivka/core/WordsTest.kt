@@ -1,0 +1,51 @@
+package ua.lastivka.core
+
+import java.util.Calendar
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** 11.6: слова ядра з таблиць мов; нова мова — один файл; без речення — англійське. */
+class WordsTest {
+    private val now = Calendar.getInstance().apply { set(2027, 0, 1, 14, 25, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    private val at1420 = Calendar.getInstance().apply { set(2027, 0, 1, 14, 20, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    private val vals = mapOf("name" to "Anna", "text" to "Hej", "title" to "Rodzina")
+
+    @AfterTest fun back() { Words.lang = "uk" }
+
+    @Test fun allLanguagesHaveTheSameKeys() {
+        val en = Words.table("en")!!.words.keys.map { it.substringBefore('.') }.toSet()
+        for (l in listOf("uk", "ru", "pl", "de")) {
+            val t = Words.table(l)!!
+            assertEquals(en, t.words.keys.map { it.substringBefore('.') }.toSet(), "мова $l")
+            for (n in listOf(1, 2, 5, 12, 21, 22, 25, 101)) for (k in listOf("min_ago", "hour_ago", "ttl_days", "ttl_weeks")) {
+                assertTrue(t.words.containsKey("$k.${t.plural(n)}") || t.words.containsKey("$k.other"), "$l $k $n")
+            }
+        }
+        assertEquals(null, Words.table("xx"))
+    }
+
+    @Test fun polishAndGerman() {
+        Words.lang = "pl"
+        assertEquals("Anna. 5 minut temu", Phrase.compose(ReadOrder(listOf("name" to true, "time" to true)), TimeStyle(relative = true), vals, at1420, now))
+        assertEquals("22 minuty temu", wn("min_ago", 22))
+        assertEquals("1 minutę temu", wn("min_ago", 1))
+        assertEquals("1 stycznia", Phrase.date(at1420, now, false))
+        assertEquals("Wczoraj", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
+        assertEquals("O 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
+        Words.lang = "de"
+        assertEquals("vor 5 Minuten", Phrase.time(at1420, now, true))
+        assertEquals("1. Januar", Phrase.date(at1420, now, false))
+        assertEquals("Von: Anna: Hej", Phrase.compose(ReadOrder(listOf("name" to true, "text" to true)), TimeStyle(fromWord = true), vals, at1420, now))
+    }
+
+    @Test fun missingLanguageOrKeyFallsBackToEnglish() {
+        Words.lang = "fr"
+        assertEquals("yesterday", w("yesterday"))
+        Words.lang = "uk"
+        assertEquals("вчора", w("yesterday"))
+        assertEquals("5 хвилин тому", wn("min_ago", 5))
+        assertEquals("2 тижн.", wn("ttl_weeks", 2))
+    }
+}

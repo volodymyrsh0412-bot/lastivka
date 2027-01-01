@@ -186,7 +186,30 @@ class Notifier(private val ctx: Context) {
     /** Номер сповіщення: окремий для кожного акаунта (зб. 10). */
     fun chatNotifId(chatId: String, slot: Int) = if (slot == 0) chatId.hashCode() else (chatId + "#" + slot).hashCode()
 
-    fun message(chat: Chat, msg: Message, sender: String, slot: Int = ctx.app.current) {
+    /**
+     * 11.6: непрочитане повідомлення видалили в обох. Якщо в чаті лишилися інші нові — сповіщення показує останнє з них,
+     * тихо (без звуку й вібрації, лише якщо воно ще висить); якщо нових немає — сповіщення чату прибирається.
+     */
+    /** 11.6: після зміни мови — видимі сповіщення чатів переписати новою мовою, тихо. */
+    fun refreshVisible(slot: Int) {
+        val m = ctx.app.messengerFor(slot)
+        val active = nm.activeNotifications.map { it.id }.toSet()
+        for (c in m.store.chats()) if (chatNotifId(c.id, slot) in active) {
+            val left = m.messages(c.id).lastOrNull { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM } ?: continue
+            message(c, left, m.nameOf(left.sender), slot, silent = true)
+        }
+    }
+
+    fun afterDelete(chatId: String, slot: Int = ctx.app.current) {
+        val m = ctx.app.messengerFor(slot)
+        val chat = m.store.chat(chatId) ?: return cancelChat(chatId, slot)
+        val left = m.messages(chatId).lastOrNull { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM }
+        val showing = nm.activeNotifications.any { it.id == chatNotifId(chatId, slot) }
+        if (left == null) { cancelChat(chatId, slot); return }
+        if (showing) message(chat, left, m.nameOf(left.sender), slot, silent = true)
+    }
+
+    fun message(chat: Chat, msg: Message, sender: String, slot: Int = ctx.app.current, silent: Boolean = false) {
         val m = ctx.app.messengerFor(slot)
         // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
         val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
@@ -220,7 +243,7 @@ class Notifier(private val ctx: Context) {
             }
         }
         // Без звуку і без вібрації — тихий канал; лише без звуку — звичайний канал, у якого звук вимкнено (ChannelBook).
-        val quiet = msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
+        val quiet = silent || msg.silent || quietNow(m) || (!m.settingBool("notif_sound", true) && !m.settingBool("notif_vibrate", true))
         // Зб. 10: кілька акаунтів — у сповіщенні сказано, на який; дотик відкриває потрібний акаунт і чат.
         val accountName = if (ctx.app.multi) ctx.app.accountName(slot) else ""
         val open = PendingIntent.getActivity(ctx, chatNotifId(chat.id, slot), Intent(ctx, ChatActivity::class.java).putExtra("chat", chat.id).putExtra("account", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -233,7 +256,7 @@ class Notifier(private val ctx: Context) {
             .setShowWhen(false)
             .setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
             .setColor(0xFF1A4FA0.toInt()).setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
-            .setNumber(chat.unread)
+            .setNumber(chat.unread).setOnlyAlertOnce(silent)
         // 7.5: довгий текст розгортається; короткий — без розгорнутого вигляду, щоб диктор не читав його двічі.
         if (text.length > 80) nb.setStyle(Notification.BigTextStyle().bigText(text))
         // Відповідь прямо зі сповіщення, зі швидкими відповідями (Б10). Коли телефон заблоковано Ластівкою — ні.

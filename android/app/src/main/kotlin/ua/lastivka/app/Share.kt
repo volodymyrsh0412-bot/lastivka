@@ -35,7 +35,7 @@ object Share {
     }
 
     private fun inAppFrom(a: BaseActivity, msg: Message, m: ua.lastivka.core.Messenger) {
-        val chats = m.chatList().filter { it.id != msg.chatId }
+        val chats = m.forwardTargets(msg.chatId)
         if (chats.isEmpty()) { a.info(a.getString(R.string.share), a.getString(R.string.no_chats)); return }
         a.pickMany(a.getString(R.string.share_pick), chats.map { it.title }, a.getString(R.string.next)) { picked ->
             if (picked.isEmpty()) return@pickMany

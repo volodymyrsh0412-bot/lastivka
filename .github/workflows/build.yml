@@ -61,6 +61,8 @@ jobs:
           # Оновлення (розділ 11) беруться з публічного репозиторію lastivka-updates того самого власника.
           gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) ${SERVER:+-Plastivka.server=$SERVER} ${GOOGLE_API_KEY:+-Plastivka.googleApiKey=$GOOGLE_API_KEY} $GS -Plastivka.updates=https://github.com/${{ github.repository_owner }}/lastivka-updates/releases/latest/download/
       - name: Збірка для перевірки на віртуальному телефоні
+        # 11.6: власник сам перевіряє кожну збірку на телефонах, тож пробні збірки — лише при ручному запуску.
+        if: github.event_name == 'workflow_dispatch'
         run: |
           cd android
           # Пробну збірку підписує одноразовий ключ: справжній ключ і його пароль тут не потрібні.
@@ -72,6 +74,7 @@ jobs:
           name: lastivka-${{ github.run_number }}
           path: build/lastivka-*.apk
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: dlia-perevirky
           path: |
@@ -82,6 +85,8 @@ jobs:
   # Якщо перевірка не пройшла, програма однаково лишається в збірці, а звіт лежить у perevirka-telefona.
   telefon:
     needs: build
+    # 11.6: лише при ручному запуску (Actions → Run workflow). Самі перевірки в tools/emulator лишаються.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     continue-on-error: true
     # Зб. 11, пункт 7: два віртуальні телефони замість трьох. Повний набір — Android 14; короткий — Android 8
@@ -172,7 +177,7 @@ jobs:
   # Не ламає основну збірку: програма однаково лишається в збірці, звіт — у perevirka-google.
   google:
     needs: build
-    if: needs.build.outputs.fcm == '1'
+    if: github.event_name == 'workflow_dispatch' && needs.build.outputs.fcm == '1'
     runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 30

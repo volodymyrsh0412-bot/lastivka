@@ -65,39 +65,32 @@ data class TimeStyle(val dateWords: Boolean = true, val relative: Boolean = fals
     }
 }
 
-/** Мова слів, які складає саме ядро (вид повідомлення, події групи, дати): uk, ru або en. Ставить програма. */
-object Words { @Volatile var lang = "uk" }
-internal fun T(uk: String, ru: String, en: String): String = when (Words.lang) { "ru" -> ru; "en" -> en; else -> uk }
+// Мова слів ядра — у Words.kt (таблиці в папці words, одна мова — один файл).
 
 /** Складає речення вибраною мовою. Ім'я не відмінюється: «Від: Володимир». */
 object Phrase {
-    private val months = listOf("січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня")
-
-    private val monthsRu = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
-    private val monthsEn = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
     fun date(ts: Long, now: Long, words: Boolean): String {
         val c = Calendar.getInstance().apply { timeInMillis = ts }
         if (words) {
             val today = Calendar.getInstance().apply { timeInMillis = now }
             val dayDiff = daysBetween(c, today)
-            if (dayDiff == 0) return T("сьогодні", "сегодня", "today")
-            if (dayDiff == 1) return T("вчора", "вчера", "yesterday")
+            if (dayDiff == 0) return w("today")
+            if (dayDiff == 1) return w("yesterday")
         }
-        return "${c.get(Calendar.DAY_OF_MONTH)} ${c.get(Calendar.MONTH).let { T(months[it], monthsRu[it], monthsEn[it]) }}"
+        return w("date_dm", "d" to c.get(Calendar.DAY_OF_MONTH), "month" to w("month_" + (c.get(Calendar.MONTH) + 1)))
     }
 
     fun time(ts: Long, now: Long, relative: Boolean): String {
         val diff = now - ts
         if (relative && diff in 0 until 24L * 3600_000) {
             val min = (diff / 60_000).toInt()
-            if (min < 1) return T("щойно", "только что", "just now")
-            if (min < 60) return "$min " + T(plural(min, "хвилину", "хвилини", "хвилин") + " тому", plural(min, "минуту", "минуты", "минут") + " назад", (if (min == 1) "minute" else "minutes") + " ago")
-            val h = min / 60
-            return "$h " + T(plural(h, "годину", "години", "годин") + " тому", plural(h, "час", "часа", "часов") + " назад", (if (h == 1) "hour" else "hours") + " ago")
+            if (min < 1) return w("just_now")
+            if (min < 60) return wn("min_ago", min)
+            return wn("hour_ago", min / 60)
         }
         val c = Calendar.getInstance().apply { timeInMillis = ts }
-        return (T("о", "в", "at") + " %d:%02d").format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE))
+        return w("at_time", "time" to "%d:%02d".format(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE)))
     }
 
     fun plural(n: Int, one: String, few: String, many: String): String {
@@ -134,7 +127,7 @@ object Phrase {
                     else out.add("date" to d)
                 }
                 "time" -> out.add("time" to time(ts, now, style.relative))
-                "name" -> values["name"]?.takeIf { it.isNotBlank() }?.let { out.add("name" to if (style.fromWord) T("від", "от", "from") + ": $it" else it) }
+                "name" -> values["name"]?.takeIf { it.isNotBlank() }?.let { out.add("name" to if (style.fromWord) w("from") + ": $it" else it) }
                 else -> values[p]?.takeIf { it.isNotBlank() }?.let { out.add(p to it) }
             }
             i++

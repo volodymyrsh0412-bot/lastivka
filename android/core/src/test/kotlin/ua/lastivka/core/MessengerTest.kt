@@ -106,6 +106,52 @@ class MessengerTest {
         assertTrue(b.store.message(a.userId, m.msgId)!!.deleted)
     }
 
+    /** 11.6: «Видалити в обох» — повідомлення зникає без напису: прочитане, непрочитане, «видалити» вдруге і раніше за повідомлення. */
+    @Test fun deleteForBothDisappearsWithoutTrace() {
+        val a = phone("А"); val b = phone("Б")
+        friends(a, b)
+        val events = java.util.concurrent.CopyOnWriteArrayList<Event>()
+        b.addListener { events.add(it) }
+        // прочитане
+        val m1 = a.sendText(b.userId, "перше")
+        b.sync(); b.markRead(a.userId)
+        a.deleteForBoth(a.store.message(b.userId, m1.msgId)!!)
+        b.sync()
+        assertTrue(b.store.message(a.userId, m1.msgId)!!.deleted, "позначка в базі лишається")
+        assertTrue(b.messages(a.userId).none { it.msgId == m1.msgId }, "видалене не показується")
+        assertTrue(a.messages(b.userId).none { it.msgId == m1.msgId }, "у того, хто видалив, теж")
+        assertTrue(b.messages(a.userId).none { it.text.contains("видалено") })
+        assertEquals("", b.store.chat(a.userId)!!.lastText, "інших повідомлень немає — рядок порожній")
+        assertNotNull(b.store.chat(a.userId), "чат лишається")
+        // непрочитане
+        a.sendText(b.userId, "друге")
+        val m3 = a.sendText(b.userId, "третє")
+        b.sync()
+        assertEquals(2, b.store.chat(a.userId)!!.unread)
+        events.clear()
+        a.deleteForBoth(a.store.message(b.userId, m3.msgId)!!)
+        b.sync()
+        assertEquals(1, b.store.chat(a.userId)!!.unread, "видалене непрочитане не рахується")
+        assertEquals("друге", b.store.chat(a.userId)!!.lastText, "у списку чатів — попереднє")
+        assertTrue(events.any { it is Event.Deleted && it.msgId == m3.msgId && it.wasUnread })
+        // «видалити» прийшло вдруге
+        val del = org.json.JSONObject().put("k", "delete").put("id", "x-" + m3.msgId).put("target", m3.msgId).put("ts", System.currentTimeMillis())
+        b.handlePayload(a.userId, del, null, System.currentTimeMillis())
+        assertEquals(1, b.store.chat(a.userId)!!.unread)
+        assertTrue(b.messages(a.userId).none { it.msgId == m3.msgId })
+        // «видалити» прийшло раніше за саме повідомлення
+        val early = "early-" + System.nanoTime()
+        b.handlePayload(a.userId, org.json.JSONObject().put("k", "delete").put("id", "d-$early").put("target", early), null, System.currentTimeMillis())
+        b.handlePayload(a.userId, org.json.JSONObject().put("k", "text").put("id", early).put("text", "запізніле").put("ts", System.currentTimeMillis()), null, System.currentTimeMillis())
+        assertTrue(b.messages(a.userId).none { it.msgId == early }, "повідомлення не з'явилося")
+        assertEquals(1, b.store.chat(a.userId)!!.unread)
+        assertEquals("друге", b.store.chat(a.userId)!!.lastText)
+        // «видалити в себе» — як і раніше
+        val m4 = a.sendText(b.userId, "четверте")
+        a.deleteForMe(a.store.message(b.userId, m4.msgId)!!)
+        assertNull(a.store.message(b.userId, m4.msgId))
+    }
+
     @Test fun strangerCannotWriteAndBlockWorks() {
         val a = phone("А"); val b = phone("Б"); val c = phone("Незнайомець")
         friends(a, b)
