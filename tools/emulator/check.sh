@@ -326,6 +326,9 @@ s_small() {
 
 adb logcat -c || true
 if [ "${MALYI:-0}" = "1" ]; then
+  # Малий екран: 480×800 точок, щільність 240 (як старий малий телефон).
+  adb shell wm size 480x800; adb shell wm density 240; sleep 2
+  note "Екран: $(adb shell wm size | tr -d '\r' | tail -1), $(adb shell wm density | tr -d '\r' | tail -1)"
   run "Встановлення" s_install
   run "Запуск" s_launch s_install
   run "Реєстрація за іменем (малий екран)" s_register s_launch

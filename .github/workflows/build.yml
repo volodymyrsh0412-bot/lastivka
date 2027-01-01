@@ -77,11 +77,11 @@ jobs:
       fail-fast: false
       matrix:
         # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34) на звичайному екрані (Pixel 6),
-        # і окремо малий екран (Nexus One, 480×800): до кожної кнопки має бути можливо догорнути.
+        # і окремо малий екран (check.sh сам ставить 480×800, щільність 240): до кожної кнопки має бути можливо догорнути.
         include:
           - { api: 26, profile: pixel_6, name: api26, malyi: "0" }
           - { api: 34, profile: pixel_6, name: api34, malyi: "0" }
-          - { api: 34, profile: "Nexus One", name: api34-malyi, malyi: "1" }
+          - { api: 34, profile: pixel_6, name: api34-malyi, malyi: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
