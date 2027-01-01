@@ -455,6 +455,10 @@ class Messenger(
         return store.contact(chatId)?.name ?: store.group(chatId)?.name ?: ""
     }
 
+    /** 12: у чаті кімнати «Вітальні» люди бачать лише псевдоніми (навіть друзів). */
+    fun senderName(chatId: String, user: String): String =
+        if (user != userId && rooms.isRoom(chatId)) rooms.room(chatId)?.nickOf(user)?.takeIf { it.isNotEmpty() } ?: w("unknown") else nameOf(user)
+
     fun nameOf(user: String): String = when (user) {
         userId -> myName
         else -> store.contact(user)?.name?.takeIf { it.isNotEmpty() }

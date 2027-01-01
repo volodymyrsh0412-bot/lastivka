@@ -78,5 +78,11 @@ class MigrationTest {
         api(s.getString("b_token")).post("/v1/groups/$gid/send", JSONObject().put("id", "mig-1").put("body", "x"))
         val bSettings = api(s.getString("b_token")).get("/v1/me").optJSONObject("settings")
         if (bSettings != null) assertEquals("friends", bSettings.optString("who_can_add_group", "friends"))
+        // 12: стара група після нового сервера лишається групою (не кімнатою), а кімнату «Вітальні» створити можна.
+        val b = api(s.getString("b_token"))
+        assertEquals(0, b.get("/v1/rooms").getJSONArray("rooms").length())
+        val room = b.post("/v1/rooms", JSONObject().put("name", "Після оновлення").put("nick", "Борис")).getJSONObject("info")
+        assertEquals("Після оновлення", room.getString("name"))
+        assertEquals(2, b.get("/v1/groups/$gid").getJSONObject("info").getJSONArray("members").length())
     }
 }

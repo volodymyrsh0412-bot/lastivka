@@ -267,11 +267,19 @@ class Rooms internal constructor(private val m: Messenger) {
             "room_changed" -> {
                 val before = room(id)
                 val r = try { refresh(id) } catch (x: Exception) { null }
-                if (r != null && e.optString("event") == "board" && before != null) m.emitRoom(Event.RoomBoard(id, r.board.firstOrNull()?.text ?: ""))
+                // «Нове оголошення» — лише коли оголошень стало більше (не на виправлення чи видалення).
+                if (r != null && e.optString("event") == "board" && before != null && r.board.size > before.board.size)
+                    m.emitRoom(Event.RoomBoard(id, r.board.maxByOrNull { it.ts }?.text ?: ""))
             }
             "room_presence" -> {
                 val here = e.optJSONArray("here")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-                room(id)?.let { r -> r.members.forEach { it.here = it.id in here }; r.hereCount = here.size; save(r) }
+                room(id)?.let { r ->
+                    r.members.forEach { it.here = it.id in here }; r.hereCount = here.size
+                    // Адміністратор вийшов — його музика зупинилася (сервер теж її прибрав).
+                    val ev = e.optString("event")
+                    if ((ev == "leave" || ev == "gone") && e.optString("user") == r.owner && r.playing?.optString("type") == "music") { r.playing = null; save(r); m.emitRoom(Event.RoomChanged(id)) }
+                    else save(r)
+                }
                 m.emitRoom(Event.RoomsChanged)
                 m.emitRoom(Event.RoomPresence(id, e.optString("user"), e.optString("nick").ifEmpty { room(id)?.nickOf(e.optString("user")) ?: "" }, e.optString("event")))
             }
