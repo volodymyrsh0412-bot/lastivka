@@ -94,11 +94,12 @@ waitfor "Петро" 90; shot chat-u-spysku
 tap "Петро"
 waitfor "Привіт з перевірки" 60; waitfor "Голосове, " 60; shot chat; ok
 
-step "Прослухати голосове (файл навмисно пошкоджений, програма не має впасти)"
+step "Подвійний дотик до голосового одразу грає (файл навмисно пошкоджений, програма не має впасти)"
 tap "Голосове, "
-sleep 2; alive
-if $UI has "Слухати"; then tap "Слухати"; sleep 2; alive; fi
-adb shell input keyevent KEYCODE_BACK; sleep 1
+sleep 3; alive; shot holosove-dotyk
+# Пошкоджений файл: має з'явитися пояснення, а не падіння.
+if $UI has "Добре"; then tap "Добре"; fi
+alive
 ok
 
 step "Меню «Додатково» в чаті"
@@ -122,7 +123,12 @@ tap "Надіслати голосове" 10
 waitfor "Прослухати" 15; shot proslukhaty
 tap "Прослухати"; sleep 2; alive
 tap "Надіслати" 10
-waitpeer got-voice.ok 120; shot holosove; ok
+waitpeer got-voice.ok 120; shot holosove
+# Своє голосове: подвійний дотик грає, угорі з'являється плеєр; «Закрити плеєр» його ховає.
+if $UI has "Ви, Голосове"; then tap "Ви, Голосове"; sleep 2; alive
+  if $UI wait "Закрити плеєр" 15; then shot pleier; tap "Швидкість"; tap "Закрити плеєр"; alive; else echo "плеєр угорі не з'явився" >> "$OUT/zvit.txt"; fi
+fi
+ok
 
 step "Повідомлення, коли програма закрита"
 adb shell input keyevent KEYCODE_HOME; sleep 2

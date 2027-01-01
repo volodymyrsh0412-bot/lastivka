@@ -162,6 +162,7 @@ class Notifier(private val ctx: Context) {
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, ctx.getString(R.string.ch_quiet), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, ctx.getString(R.string.ch_alerts), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CH_PLAYER, ctx.getString(R.string.ch_player), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
     }
 
     private fun quietNow(m: ua.lastivka.core.Messenger): Boolean {
@@ -238,7 +239,7 @@ class Notifier(private val ctx: Context) {
     }
 
     companion object {
-        const val CH_MESSAGES = "messages"; const val CH_QUIET = "quiet"; const val CH_ALERTS = "alerts"; const val CH_SERVICE = "service"
+        const val CH_MESSAGES = "messages"; const val CH_QUIET = "quiet"; const val CH_ALERTS = "alerts"; const val CH_SERVICE = "service"; const val CH_PLAYER = "player"
         const val ID_LOGIN = 5
     }
 }

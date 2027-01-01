@@ -78,6 +78,8 @@ class ChatActivity : BaseActivity() {
             isClickable = true; isFocusable = true; background = ui.ripple(android.graphics.drawable.ColorDrawable(p.surface)); setOnClickListener { showPinned() }
         }
         root.addView(pinnedBar)
+        playerBar = playerPanel()
+        root.addView(playerBar)
         // Озвучення нових повідомлень без перестрибування фокуса диктора.
         announcer = TextView(this).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE; textSize = 1f; setTextColor(0) }
         root.addView(announcer, LinearLayout.LayoutParams(1, 1))
@@ -88,7 +90,9 @@ class ChatActivity : BaseActivity() {
         }
         adapter = MessageAdapter(this)
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> messageMenu(adapter.items[pos]) }
+        // Подвійний дотик — головна дія (грати, відкрити); подвійний дотик з утриманням — меню дій (1.1).
+        list.setOnItemClickListener { _, _, pos, _ -> primaryAction(adapter.items[pos]) }
+        list.setOnItemLongClickListener { _, _, pos, _ -> messageMenu(adapter.items[pos]); true }
         // Порожній чат: напис замість порожнього екрана.
         val listBox = FrameLayout(this)
         listBox.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -133,6 +137,9 @@ class ChatActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
+        VoicePlayer.addListener(playerListener)
+        VoicePlayer.onFinished = { c, id -> if (c == chatId) focusMessage(id) }
+        refreshPlayerBar()
         app.openChat = chatId
         app.notifier.cancelChat(chatId)
         m.addListener(listener)
@@ -175,10 +182,12 @@ class ChatActivity : BaseActivity() {
 
     override fun onStop() {
         super.onStop()
+        VoicePlayer.removeListener(playerListener)
+        VoicePlayer.onFinished = null
         app.openChat = null
         m.removeListener(listener)
         m.setDraft(chatId, input.text.toString())
-        if (recorder.recording) recorder.cancel()
+        if (recorder.recording) { recorder.cancel(); endRecordSession() }
     }
 
     private fun onEvent(e: Event) {
@@ -189,7 +198,7 @@ class ChatActivity : BaseActivity() {
                 announce(getString(R.string.new_from, e.senderName, what))
                 ChatSounds.play(this, "received")
                 bg { m.markRead(chatId) }
-                if (e.message.kind == MsgKind.VOICE && m.settingBool("voice_autoplay", true) && VoicePlayer.playing) { /* дограє чергу */ }
+                VoicePlayer.append(this, e.message)
             }
             is Event.GroupChanged -> if (e.group == chatId) updateSubtitle()
             else -> {}
@@ -197,6 +206,14 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun announce(text: String) { announcer.text = text }
+
+    /** Після запису, коли далі грати нічого, фокус диктора повертається на його повідомлення (1.4). */
+    private fun focusMessage(msgId: String) {
+        val idx = adapter.items.indexOfFirst { it.msgId == msgId }
+        if (idx < 0) return
+        list.setSelection(idx)
+        list.postDelayed({ list.getChildAt(idx - list.firstVisiblePosition)?.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }, 300)
+    }
 
     private fun reload() {
         val keepFocus = currentFocus
@@ -602,6 +619,7 @@ class ChatActivity : BaseActivity() {
                 recordBar.visibility = View.VISIBLE
                 updateAction()
                 tick()
+                startRecordSession()
             }
         }, if (quiet) 200 else 900)
     }
@@ -613,7 +631,58 @@ class ChatActivity : BaseActivity() {
         app.main.postDelayed({ tick() }, 1000)
     }
 
+    // ---------- 1.5: двома пальцями двічі під час запису — зупинити і прослухати
+
+    private var recordSession: android.media.session.MediaSession? = null
+    private var twoFingerTaps = 0L
+
+    /** Диктор віддає жест «двома пальцями двічі» як кнопку медіа: ловимо її, поки йде запис. */
+    private fun startRecordSession() {
+        try {
+            recordSession = android.media.session.MediaSession(this, "lastivka-rec").apply {
+                setCallback(object : android.media.session.MediaSession.Callback() {
+                    override fun onMediaButtonEvent(i: Intent): Boolean {
+                        val e = if (android.os.Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                        if (e?.action == KeyEvent.ACTION_UP && recorder.recording) stopAndListen()
+                        return true
+                    }
+                    override fun onPlay() { if (recorder.recording) stopAndListen() }
+                    override fun onPause() { if (recorder.recording) stopAndListen() }
+                })
+                setPlaybackState(android.media.session.PlaybackState.Builder().setActions(android.media.session.PlaybackState.ACTION_PLAY_PAUSE)
+                    .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f).build())
+                isActive = true
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun endRecordSession() { try { recordSession?.release() } catch (e: Exception) { }; recordSession = null }
+
+    private fun stopAndListen() {
+        if (!recorder.recording) return
+        endRecordSession()
+        recordBar.visibility = View.GONE
+        val r = recorder.stop()
+        ChatSounds.play(this, "rec_end")
+        updateAction()
+        if (r == null) { announce(getString(R.string.recording_too_short)); return }
+        showPreview(r)
+        announce(getString(R.string.record_stop_listen))
+        app.main.postDelayed({ pendingVoice?.let { VoicePlayer.play(this, "preview", it.first, {}) } }, 700)
+    }
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        // Без диктора: два пальці торкнулися двічі за пів секунди.
+        if (recorder.recording && e.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2) {
+            val now = System.currentTimeMillis()
+            if (now - twoFingerTaps < 500) { twoFingerTaps = 0; stopAndListen(); return true }
+            twoFingerTaps = now
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
     private fun stopRecording(send: Boolean) {
+        endRecordSession()
         recordBar.visibility = View.GONE
         if (!send) { recorder.cancel(); announce(getString(R.string.recording_cancelled)); updateAction(); return }
         val r = recorder.stop()
@@ -676,23 +745,103 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    /** Грати або поставити на паузу голосове чи аудіо. Черга — усі голосові й аудіо цього чату (розділ 1). */
     fun playVoice(msg: Message, earpiece: Boolean = false) {
-        if (VoicePlayer.currentId == msg.msgId) { VoicePlayer.pauseOrResume(); adapter.notifyDataSetChanged(); return }
-        task({ m.downloadMedia(msg) }, { f ->
-            m.markHeard(msg)
-            val started = VoicePlayer.play(this, msg.msgId, f, {
-                runOnUiThread {
-                    adapter.notifyDataSetChanged()
-                    // Голосові слухаються одне за одним.
-                    if (m.settingBool("voice_autoplay", true)) {
-                        val idx = adapter.items.indexOfFirst { it.msgId == msg.msgId }
-                        adapter.items.drop(idx + 1).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing }?.let { playVoice(it, earpiece) }
-                    }
-                }
-            }, forceEarpiece = earpiece)
-            if (!started) { ChatSounds.play(this, "error"); info(getString(R.string.voice_message), getString(R.string.voice_play_error)) }
-            adapter.notifyDataSetChanged()
-        })
+        if (VoicePlayer.currentId == msg.msgId && VoicePlayer.active) { VoicePlayer.pauseOrResume(); adapter.notifyDataSetChanged(); return }
+        VoicePlayer.lastError = null
+        VoicePlayer.startFrom(this, m.messages(chatId), msg, earpiece)
+        adapter.notifyDataSetChanged()
+    }
+
+    /** Головна дія повідомлення для меню й дій диктора: грати, пауза, відкрити. */
+    private fun mainAction(msg: Message): Pair<String, () -> Unit>? = when {
+        msg.deleted -> null
+        MediaKind.isPlayable(msg) -> (if (VoicePlayer.currentId == msg.msgId && VoicePlayer.playing) getString(R.string.pause) else getString(R.string.play)) to { playVoice(msg) }
+        MediaKind.isVideo(msg) -> getString(R.string.play) to { primaryAction(msg) }
+        msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.FILE -> getString(R.string.open) to { Attachments.open(this, msg) }
+        else -> null
+    }
+
+    /** Подвійний дотик до повідомлення (1.1): голосове, аудіо й відео грають, фото й файл відкриваються, текст — меню. */
+    private fun primaryAction(msg: Message) {
+        when {
+            msg.deleted || msg.kind == MsgKind.SYSTEM -> messageMenu(msg)
+            MediaKind.isPlayable(msg) -> playVoice(msg)
+            MediaKind.isVideo(msg) -> startActivity(Intent(this, VideoActivity::class.java).putExtra("chat", chatId).putExtra("msg", msg.msgId))
+            msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.FILE -> Attachments.open(this, msg)
+            else -> messageMenu(msg)
+        }
+    }
+
+    // ---------- смужка плеєра під назвою чату (1.2)
+
+    private lateinit var playerBar: LinearLayout
+    private lateinit var playerTitle: TextView
+    private lateinit var playerPlay: android.widget.ImageButton
+    private lateinit var playerSpeed: TextView
+    private lateinit var playerPrev: android.widget.ImageButton
+    private lateinit var playerNext: android.widget.ImageButton
+    private var lastPlayerState = ""
+    private val playerListener: () -> Unit = { refreshPlayerBar() }
+
+    private fun speedText(p: Int): String = if (p % 100 == 0) "${p / 100}×" else "%.1f×".format(p / 100f).replace('.', ',')
+
+    private fun playerPanel(): LinearLayout {
+        val bar = ui.horizontal().apply { setBackgroundColor(p.surface); setPadding(ui.dp(12), 0, ui.dp(4), 0); visibility = View.GONE; minimumHeight = ui.dp(48) }
+        playerTitle = ui.text("", 15, p.text).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        bar.addView(playerTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Невеликі значки, але місце для дотику 48 dp.
+        playerSpeed = TextView(this).apply {
+            textSize = 14f; setTextColor(p.blue); gravity = Gravity.CENTER; minWidth = ui.dp(48); minHeight = ui.dp(48); isClickable = true; isFocusable = true
+            background = ui.ripple(null)
+            setOnClickListener { val s = VoicePlayer.nextSpeed(this@ChatActivity); announce(getString(R.string.player_speed, speedText(s))) }
+            setOnLongClickListener { speedDialog(); true }
+        }
+        bar.addView(playerSpeed)
+        playerPrev = ui.icon(R.drawable.ic_skip_previous, getString(R.string.player_prev), p.text) { VoicePlayer.prev(this) }
+        playerPlay = ui.icon(R.drawable.ic_pause, getString(R.string.pause), p.blue) { VoicePlayer.pauseOrResume() }
+        playerNext = ui.icon(R.drawable.ic_skip_next, getString(R.string.player_next), p.text) { VoicePlayer.next(this) }
+        holdToSeek(playerPrev, -1); holdToSeek(playerNext, 1)
+        for (b in listOf(playerPrev, playerPlay, playerNext)) bar.addView(b, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
+        bar.addView(ui.icon(R.drawable.ic_close, getString(R.string.player_close), p.text) { VoicePlayer.close() }, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
+        val seekActs = listOf<Pair<String, () -> Unit>>(getString(R.string.player_back10) to { VoicePlayer.seekBy(-10_000) }, getString(R.string.player_fwd10) to { VoicePlayer.seekBy(10_000) })
+        playerPrev.accessibilityActions(seekActs); playerNext.accessibilityActions(seekActs); playerPlay.accessibilityActions(seekActs)
+        return bar
+    }
+
+    /** «Попереднє» й «Наступне»: утримання перемотує, доки тримають; відпустили — грає далі з цього місця. */
+    private fun holdToSeek(b: View, dir: Int) {
+        var seeking = false
+        val step = object : Runnable { override fun run() { if (!seeking) return; VoicePlayer.seekBy(dir * 3000); b.postDelayed(this, 300) } }
+        b.setOnLongClickListener { seeking = true; announce(getString(R.string.player_rewinding)); b.post(step); true }
+        b.setOnTouchListener { _, e ->
+            if (e.action == android.view.MotionEvent.ACTION_UP || e.action == android.view.MotionEvent.ACTION_CANCEL) seeking = false
+            false
+        }
+    }
+
+    private fun speedDialog() {
+        val box = ui.vertical(20)
+        box.addView(ui.slider(getString(R.string.player_speed_pick), 30, (VoicePlayer.speedPercent(this) - 50) / 5, { "${50 + it * 5} %" }) { VoicePlayer.setSpeed(this, 50 + it * 5) })
+        AlertDialog.Builder(this).setTitle(R.string.player_speed_pick).setView(box).setPositiveButton(R.string.ok, null).show()
+    }
+
+    private fun refreshPlayerBar() {
+        if (!::playerBar.isInitialized) return
+        val item = VoicePlayer.current
+        VoicePlayer.lastError?.let { VoicePlayer.lastError = null; ChatSounds.play(this, "error"); info(getString(R.string.voice_message), getString(R.string.player_error)) }
+        if (item == null || item.msgId == "preview") { playerBar.visibility = View.GONE; adapter.notifyDataSetChanged(); return }
+        playerBar.visibility = View.VISIBLE
+        playerTitle.text = item.title
+        val playing = VoicePlayer.playing
+        playerPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow)
+        playerPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+        playerSpeed.text = speedText(VoicePlayer.speedPercent(this))
+        playerSpeed.contentDescription = getString(R.string.player_speed, speedText(VoicePlayer.speedPercent(this)))
+        playerPrev.alpha = if (VoicePlayer.hasPrev() || VoicePlayer.position > 3000) 1f else 0.5f
+        playerNext.alpha = if (VoicePlayer.hasNext()) 1f else 0.5f
+        val state = item.msgId + playing
+        if (state != lastPlayerState) { lastPlayerState = state; adapter.notifyDataSetChanged() }
     }
 
     // ---------- вкладення (версія 2)
@@ -726,6 +875,8 @@ class ChatActivity : BaseActivity() {
     }
 
     // ---------- дії з повідомленням
+
+    fun rowActions(msg: Message): List<Pair<String, () -> Unit>> = listOfNotNull(mainAction(msg)) + actionsFor(msg)
 
     fun actionsFor(msg: Message): List<Pair<String, () -> Unit>> {
         val a = mutableListOf<Pair<String, () -> Unit>>()
@@ -773,12 +924,9 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun messageMenu(msg: Message) {
-        if (msg.kind == MsgKind.VOICE && !msg.deleted) {
-            val acts = listOf<Pair<String, () -> Unit>>((if (VoicePlayer.currentId == msg.msgId) getString(R.string.pause) else getString(R.string.play)) to { playVoice(msg) }) + actionsFor(msg)
-            choose(getString(R.string.message_actions), acts.map { it.first }) { acts[it].second() }; return
-        }
-        if ((msg.kind == MsgKind.FILE || msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.VIDEO) && !msg.deleted) {
-            val acts = listOf<Pair<String, () -> Unit>>(getString(R.string.open) to { Attachments.open(this, msg) }) + actionsFor(msg)
+        val main = mainAction(msg)
+        if (main != null) {
+            val acts = listOf(main) + actionsFor(msg)
             choose(getString(R.string.message_actions), acts.map { it.first }) { acts[it].second() }; return
         }
         val acts = actionsFor(msg)
@@ -952,7 +1100,7 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         bubble.importantForAccessibility = if (m.settingBool("share_button_a11y", false)) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         if (m.settingBool("share_button_a11y", false)) hideTextsFromReader(bubble)
         row.contentDescription = a.describe(msg)
-        row.accessibilityActions(a.actionsFor(msg))
+        row.accessibilityActions(a.rowActions(msg))
         return row
     }
 }

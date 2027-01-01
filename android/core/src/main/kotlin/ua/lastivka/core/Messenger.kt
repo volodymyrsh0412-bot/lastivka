@@ -495,7 +495,10 @@ class Messenger(
     }
 
     /** Завантажує і розшифровує вкладення. Повертає файл на телефоні. */
-    fun downloadMedia(m: Message): File {
+    fun downloadMedia(m: Message): File = downloadMedia(m, null)
+
+    /** Те саме, з ходом завантаження: progress(завантажено байтів, усього). */
+    fun downloadMedia(m: Message, progress: ((Long, Long) -> Unit)?): File {
         val media = m.media ?: throw IOException("no_media")
         if (media.local.isNotEmpty() && File(media.local).exists()) return File(media.local)
         val out = File(filesDir, "media/${m.msgId}-${safeName(media.name.ifEmpty { m.kind })}")
@@ -507,7 +510,15 @@ class Messenger(
         }
         input.use { i ->
             javax.crypto.CipherInputStream(i, Crypto.fileCipher(Crypto.unb64(media.key), Crypto.unb64(media.iv), false)).use { ci ->
-                tmp.outputStream().use { ci.copyTo(it) }
+                tmp.outputStream().use { o ->
+                    val buf = ByteArray(64 * 1024); var done = 0L; var last = 0L
+                    while (true) {
+                        val n = ci.read(buf); if (n < 0) break
+                        o.write(buf, 0, n); done += n
+                        if (progress != null && done - last > 256 * 1024) { last = done; progress(done, media.size) }
+                    }
+                    progress?.invoke(done, media.size)
+                }
             }
         }
         if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }

@@ -310,7 +310,9 @@ class ScreensTest {
             for (pos in 0 until list.adapter.count) {
                 val msg = list.adapter.getItem(pos) as Message
                 if (msg.kind == MsgKind.SYSTEM) continue
-                everyItem("$chat: повідомлення ${msg.msgId}") { list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+                everyItem("$chat: повідомлення ${msg.msgId}") { list.onItemLongClickListener.onItemLongClick(list, list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+                // Подвійний дотик: головна дія (грати, відкрити) не кладе програму.
+                closeDialogs(); list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)); idle(); Thread.sleep(50); idle(); closeDialogs()
             }
             a.finish(); idle()
         }
