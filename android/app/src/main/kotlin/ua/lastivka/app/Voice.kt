@@ -88,7 +88,7 @@ class VoiceRecorder(private val ctx: Context) {
                 val v = ctx.getSystemService(android.os.Vibrator::class.java)
                 v?.vibrate(android.os.VibrationEffect.createOneShot(25, 90))
             } catch (e: Exception) { }
-            Handler(Looper.getMainLooper()).postDelayed(after, 160)
+            Handler(Looper.getMainLooper()).postDelayed(after, 260)
         }
     }
 }

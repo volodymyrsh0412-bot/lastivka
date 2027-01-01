@@ -104,6 +104,7 @@ class ChatActivity : BaseActivity() {
             isStackFromBottom = true; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); clipToPadding = false
             if (m.settingBool("pattern", true)) background = EmbroideryDrawable(p, resources.displayMetrics.density)
         }
+        ChatSounds.warm(this)
         adapter = MessageAdapter(this)
         list.adapter = adapter
         // Подвійний дотик — головна дія (грати, відкрити); подвійний дотик з утриманням — меню дій (1.1).

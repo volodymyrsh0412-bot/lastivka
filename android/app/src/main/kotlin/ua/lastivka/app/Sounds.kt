@@ -263,17 +263,41 @@ object ChatSounds {
         "rec_end" -> R.raw.snd_rec_end; "voice_sent" -> R.raw.snd_voice_sent; "typing_peer", "typing_me" -> R.raw.snd_typing; else -> R.raw.snd_error
     }
 
+    private val ready = HashSet<Int>()
+    /** Звук попросили зіграти раніше, ніж він завантажився: зіграє, щойно буде готовий (якщо минуло небагато часу). */
+    private class Late(val until: Long, val v: Float, val rate: Float)
+    private val late = HashMap<Int, Late>()
+
+    /**
+     * Звуки йдуть як медіа: системний потік (звуки дотиків) на багатьох телефонах вимкнено або дуже тихий,
+     * тож їх не було чути зовсім (звіт власника, 1 січня 2027). Гучність — повзунок «Звуки в чаті» і гучність медіа.
+     */
     @Synchronized private fun load(ctx: Context): SoundPool {
         pool?.let { return it }
         val p = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+        p.setOnLoadCompleteListener { sp, id, status ->
+            if (status == 0) synchronized(this) {
+                ready.add(id)
+                late.remove(id)?.let { if (android.os.SystemClock.elapsedRealtime() < it.until) sp.play(id, it.v, it.v, 1, 0, it.rate) }
+            }
+        }
         for (k in KINDS) ids[k] = p.load(ctx.applicationContext, res(k), 1)
         pool = p
         return p
     }
 
+    /** Завантажити звуки наперед (коли відкрито чат), щоб перший теж було чути. */
+    fun warm(ctx: Context) { try { load(ctx) } catch (e: Exception) { } }
+
+    @Synchronized private fun fire(p: SoundPool, k: String, v: Float, rate: Float) {
+        val id = ids[k] ?: return
+        if (id in ready) p.play(id, v, v, 1, 0, rate)
+        else late[id] = Late(android.os.SystemClock.elapsedRealtime() + 700, v, rate)
+    }
+
     fun enabled(ctx: Context, k: String) = ctx.app.messenger.settingBool("cs_$k", k != "typing_me")
-    fun volume(ctx: Context) = (ctx.app.messenger.setting("cs_volume", "60").toIntOrNull() ?: 60).coerceIn(0, 100)
+    fun volume(ctx: Context) = (ctx.app.messenger.setting("cs_volume", "100").toIntOrNull() ?: 100).coerceIn(0, 100)
     /** Окрема гучність машинки (від початку тихо). */
     fun typingVolume(ctx: Context) = (ctx.app.messenger.setting("cs_typing_volume", "30").toIntOrNull() ?: 30).coerceIn(0, 100)
 
@@ -285,7 +309,7 @@ object ChatSounds {
             val p = load(ctx)
             // Машинка трохи різна щоразу: інша висота, як у справжньої.
             val rate = if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f
-            ids[k]?.let { p.play(it, v, v, 1, 0, rate) }
+            fire(p, k, v, rate)
         } catch (e: Exception) { /* звук не обов'язковий */ }
     }
 
@@ -296,7 +320,7 @@ object ChatSounds {
             val v = (if (k.startsWith("typing")) typingVolume(ctx) * volume(ctx) / 100 else volume(ctx)).coerceAtLeast(20) / 100f
             val h = android.os.Handler(android.os.Looper.getMainLooper())
             val times = if (k.startsWith("typing")) listOf(0L, 170L, 300L, 520L, 640L, 900L) else listOf(0L)
-            for (t in times) h.postDelayed({ ids[k]?.let { p.play(it, v, v, 1, 0, 0.9f + (Math.random() * 0.25).toFloat()) } }, t + 150)
+            for (t in times) h.postDelayed({ fire(p, k, v, if (k.startsWith("typing")) 0.9f + (Math.random() * 0.25).toFloat() else 1f) }, t + 150)
         } catch (e: Exception) { }
     }
 }
