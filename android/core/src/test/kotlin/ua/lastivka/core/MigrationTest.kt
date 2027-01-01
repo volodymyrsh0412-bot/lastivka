@@ -38,21 +38,22 @@ class MigrationTest {
             val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync()
             a.sendText(b.userId, "перше до оновлення"); a.sendText(b.userId, "друге до оновлення")
             a.setMasterPassword(password, "квітка")
+            val g = a.createGroup("Стара група", listOf(b.userId))
             val inbox = api(b.store.get("token")!!).get("/v1/inbox").getJSONArray("messages")
             // Вхід на новому телефоні на старому сервері: питання «Це ви?» ще не відповіли.
             val n = phone(); n.login(a.handle, null, password, "Новий до оновлення")
             stateFile.writeText(JSONObject()
                 .put("a", a.userId).put("a_token", a.store.get("token")).put("a_handle", a.handle)
                 .put("b", b.userId).put("b_token", b.store.get("token"))
-                .put("n_token", n.store.get("token")).put("n_device", n.store.get("device_id"))
-                .put("bodies", (0 until inbox.length()).map { inbox.getJSONObject(it).getString("body") }.sorted().joinToString("|"))
+                .put("n_token", n.store.get("token")).put("n_device", n.store.get("device_id")).put("group", g.id)
+                .put("bodies", (0 until inbox.length()).map { inbox.getJSONObject(it).optString("body") }.sorted().joinToString("|"))
                 .toString())
             return
         }
         val s = JSONObject(stateFile.readText())
         // Повідомлення, які Борис ще не забрав, лишилися ті самі.
         val inbox = api(s.getString("b_token")).get("/v1/inbox").getJSONArray("messages")
-        assertEquals(s.getString("bodies"), (0 until inbox.length()).map { inbox.getJSONObject(it).getString("body") }.sorted().joinToString("|"))
+        assertEquals(s.getString("bodies"), (0 until inbox.length()).map { inbox.getJSONObject(it).optString("body") }.sorted().joinToString("|"))
         // Акаунти й дружба на місці.
         val friends = api(s.getString("b_token")).get("/v1/friends").getJSONArray("contacts")
         assertTrue((0 until friends.length()).any { friends.getJSONObject(it).getString("user") == s.getString("a") && friends.getJSONObject(it).getString("state") == "friend" })
@@ -69,5 +70,13 @@ class MigrationTest {
         oldPhone.post("/v1/devices/answer", JSONObject().put("allow", false).put("device_id", s.getString("n_device")))
         assertEquals(401, (runCatching { newPhone.get("/v1/me") }.exceptionOrNull() as ua.lastivka.core.net.ApiException).status)
         oldPhone.get("/v1/me")
+        // 0.3: стара група на місці, нові налаштування мають безпечні значення, а зміни працюють.
+        val gid = s.getString("group")
+        val info = api(s.getString("b_token")).get("/v1/groups/$gid").getJSONObject("info")
+        assertEquals(2, info.getJSONArray("members").length())
+        assertEquals(0, info.optInt("slow")); assertEquals(false, info.optBoolean("approve"))
+        api(s.getString("b_token")).post("/v1/groups/$gid/send", JSONObject().put("id", "mig-1").put("body", "x"))
+        val bSettings = api(s.getString("b_token")).get("/v1/me").optJSONObject("settings")
+        if (bSettings != null) assertEquals("friends", bSettings.optString("who_can_add_group", "friends"))
     }
 }

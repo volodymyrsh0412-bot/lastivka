@@ -212,6 +212,7 @@ class Messenger(
     fun acceptInvite(code: String): JSONObject {
         val hash = Crypto.b64url(Crypto.sha256(code.toByteArray()))
         val r = api.post("/v1/invites/accept", JSONObject().put("hash", hash))
+        if (r.optString("kind") == "group_request") return r // заявка; учасником стане після схвалення
         if (r.optString("kind") == "group") onGroupInfo(r.getString("group"), r.getJSONObject("info"), null)
         else refreshContacts()
         return r
@@ -785,7 +786,7 @@ class Messenger(
     /** Закріпити або відкріпити повідомлення в чаті. У групі — лише адміністратор. */
     fun pinMessage(m: Message, on: Boolean) {
         val g = store.group(m.chatId)
-        if (g != null && !g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        if (g != null && !g.isAdmin(userId) && !g.membersPin) throw IllegalStateException("not_admin")
         applyPin(m.chatId, m.msgId, on)
         sendToChat(m.chatId, basePayload("pin", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("on", on))
     }
@@ -1081,7 +1082,7 @@ class Messenger(
             }
             "pin" -> {
                 val g = group?.let { store.group(it) }
-                if (g != null && !g.isAdmin(sender)) return
+                if (g != null && !g.isAdmin(sender) && !g.membersPin) return
                 applyPin(chatId, p.getString("target"), p.optBoolean("on", true))
             }
             "ping" -> { /* нова сесія встановлена */ }
@@ -1178,7 +1179,11 @@ class Messenger(
             "left" -> "${if (user == userId) "Ви вийшли" else nameOf(user) + " вийшов"} з групи"
             "removed" -> "$byName ${if (by == userId) "видалили" else "видалив"} $userName з групи"
             "role" -> if (e.optString("role") == "admin") "$userName тепер адміністратор" else "$userName більше не адміністратор"
-            "updated" -> "$byName ${if (by == userId) "змінили" else "змінив"} опис групи"
+            "updated" -> "$byName ${if (by == userId) "змінили" else "змінив"} налаштування групи"
+            "request" -> "${nameOf(user)} просить приєднатися. Відповісти можна в «Додатково» → «Налаштування групи»."
+            "approved" -> if (user == userId) "Вас прийняли в групу" else "$byName ${if (by == userId) "прийняли" else "прийняв"} ${nameOf(user)}"
+            "banned" -> "$byName ${if (by == userId) "заблокували" else "заблокував"} $userName у групі"
+            "unbanned" -> null
             else -> null
         }
     }
@@ -1234,6 +1239,30 @@ class Messenger(
     fun groupRemove(id: String, user: String) = onGroupInfo(id, api.post("/v1/groups/$id/remove", JSONObject().put("user", user)).getJSONObject("info"), null)
     fun groupLeave(id: String) { api.post("/v1/groups/$id/remove", JSONObject().put("user", userId)); store.group(id)?.let { it.left = true; store.saveGroup(it) }; emit(Event.GroupChanged(id)) }
     fun groupSetRole(id: String, user: String, admin: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/role", JSONObject().put("user", user).put("role", if (admin) "admin" else "member")).getJSONObject("info"), null)
+    // ---------------------------------------------------------------- права й порядок у групі (Є)
+
+    fun groupRequests(id: String): List<JSONObject> = api.get("/v1/groups/$id/requests").getJSONArray("requests").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun groupAnswer(id: String, user: String, ok: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/answer", JSONObject().put("user", user).put("ok", ok)).getJSONObject("info"), null)
+    fun groupBan(id: String, user: String, on: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on)).getJSONObject("info"), null)
+    fun groupBans(id: String): List<JSONObject> = api.get("/v1/groups/$id/bans").getJSONArray("bans").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    fun groupLog(id: String): List<JSONObject> = api.get("/v1/groups/$id/log").getJSONArray("log").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+
+    /** Повільний режим: скільки секунд ще чекати, перш ніж писати (0 — можна). Адміністраторів не стосується. */
+    fun slowWait(chatId: String): Int {
+        val g = store.group(chatId) ?: return 0
+        if (g.slow <= 0 || g.isAdmin(userId)) return 0
+        val last = store.messages(chatId, 50).lastOrNull { it.outgoing && it.kind != MsgKind.SYSTEM }?.ts ?: return 0
+        val left = g.slow * 1000L - (System.currentTimeMillis() - last)
+        return if (left > 0) ((left + 999) / 1000).toInt() else 0
+    }
+
+    /** Чи згадано мене в тексті (@ім'я або @нікнейм). Згадка приходить зі звуком, навіть коли звук групи вимкнено. */
+    fun mentionsMe(text: String): Boolean {
+        val t = text.lowercase()
+        val names = listOf(myName, handle).map { it.trim().lowercase() }.filter { it.length >= 2 }
+        return names.any { n -> Regex("(^|\\s)@" + Regex.escape(n) + "(\\b|$)").containsMatchIn(t) || t.contains("@" + n.replace(" ", "")) }
+    }
+
     fun groupUpdate(id: String, p: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/update", p).getJSONObject("info"), null)
 
     /** Посилання-запрошення в групу. Багаторазове, поки адміністратор його не скасує. */

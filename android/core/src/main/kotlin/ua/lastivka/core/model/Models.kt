@@ -175,6 +175,14 @@ data class GroupInfo(
     var outCount: Int = 0,
     var left: Boolean = false,
     var inviteCode: String = "",
+    /** Повільний режим: секунд між повідомленнями учасника (0 — вимкнено). */
+    var slow: Int = 0,
+    /** Нових учасників за посиланням схвалює адміністратор. */
+    var approve: Boolean = false,
+    var membersAdd: Boolean = false,
+    var membersPin: Boolean = false,
+    /** Скільки заявок чекає (бачать адміністратори). */
+    var requests: Int = 0,
 ) {
     fun role(user: String) = members.firstOrNull { it.id == user }?.role
     fun isAdmin(user: String) = role(user).let { it == "owner" || it == "admin" }
@@ -184,6 +192,7 @@ data class GroupInfo(
         for (m in members) arr.put(JSONObject().put("id", m.id).put("name", m.name).put("role", m.role))
         return JSONObject().put("id", id).put("name", name).put("about", about).put("members", arr).put("oaw", onlyAdminsWrite)
             .put("op", outPickle).put("os", outSession).put("om", outMembers).put("oc", outCount).put("left", left).put("inv", inviteCode)
+            .put("slow", slow).put("appr", approve).put("madd", membersAdd).put("mpin", membersPin).put("req", requests)
     }
 
     companion object {
@@ -193,6 +202,7 @@ data class GroupInfo(
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("id"), it.optString("name"), it.optString("role", "member"))) }
             g.onlyAdminsWrite = o.optBoolean("oaw"); g.outPickle = o.optString("op"); g.outSession = o.optString("os")
             g.outMembers = o.optString("om"); g.outCount = o.optInt("oc"); g.left = o.optBoolean("left"); g.inviteCode = o.optString("inv")
+            g.slow = o.optInt("slow"); g.approve = o.optBoolean("appr"); g.membersAdd = o.optBoolean("madd"); g.membersPin = o.optBoolean("mpin"); g.requests = o.optInt("req")
             return g
         }
 
@@ -202,6 +212,9 @@ data class GroupInfo(
             g.name = o.optString("name", g.name)
             g.about = o.optString("about", g.about)
             g.onlyAdminsWrite = o.optBoolean("only_admins_write", g.onlyAdminsWrite)
+            g.slow = o.optInt("slow", g.slow); g.approve = o.optBoolean("approve", g.approve)
+            g.membersAdd = o.optBoolean("members_add", g.membersAdd); g.membersPin = o.optBoolean("members_pin", g.membersPin)
+            g.requests = o.optInt("requests", g.requests)
             g.members.clear()
             val arr = o.optJSONArray("members") ?: JSONArray()
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"))) }

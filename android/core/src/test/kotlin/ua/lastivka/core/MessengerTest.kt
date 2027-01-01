@@ -279,6 +279,32 @@ class MessengerTest {
         assertTrue(a.messages(b.userId).last { it.text == "не пересилати" }.extra.optBoolean("nofwd"))
     }
 
+    /** Є: схвалення заявок, заборона (бан), повільний режим, журнал дій, згадка. */
+    @Test fun groupModeration() {
+        val a = phone("Адмін"); val b = phone("Богдан"); val c = phone("Віра")
+        friends(a, b)
+        val g = a.createGroup("Порядок", listOf(b.userId))
+        a.groupUpdate(g.id, org.json.JSONObject().put("approve", true).put("slow", 30))
+        val link = a.groupInvite(g.id)
+        val code = link.substringAfter("#")
+        val r = c.acceptInvite(code)
+        assertEquals("group_request", r.getString("kind"))
+        assertEquals(listOf(c.userId), a.groupRequests(g.id).map { it.getString("user") })
+        a.groupAnswer(g.id, c.userId, true)
+        assertTrue(a.store.group(g.id)!!.members.any { it.id == c.userId })
+        // повільний режим: друге повідомлення одразу — сервер не приймає
+        b.sync(); b.refreshGroup(g.id)
+        b.sendText(g.id, "перше"); b.flushOutbox()
+        assertTrue(b.slowWait(g.id) > 0)
+        a.groupBan(g.id, c.userId, true)
+        assertFalse(a.store.group(g.id)!!.members.any { it.id == c.userId })
+        assertFailsWith<ApiException> { c.acceptInvite(code) }
+        assertEquals(listOf(c.userId), a.groupBans(g.id).map { it.getString("user") })
+        assertTrue(a.groupLog(g.id).any { it.getString("action") == "banned" })
+        assertTrue(b.mentionsMe("привіт @Богдан, як ти?"))
+        assertFalse(b.mentionsMe("привіт Богдане"))
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

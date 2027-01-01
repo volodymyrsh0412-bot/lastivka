@@ -394,7 +394,15 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (i.kind === "group") {
       const g = grp(env, i.target!);
       if (await g.isMember(me)) return json({ kind: "group", group: i.target, info: await g.info() });
-      await g.add(null, [{ id: me, name: await publicName(env, me) }]);
+      const r = await g.join(me, await publicName(env, me));
+      if (r === "banned") throw new HttpError(403, "banned");
+      if (r === "requested") {
+        // Заявку бачать адміністратори; учасником людина стане після схвалення.
+        const info = await g.info();
+        const admins = ((info?.members ?? []) as { user: string; role: string }[]).filter((x) => x.role !== "member").map((x) => x.user);
+        await Promise.all(admins.map((u) => sys(env, u, { kind: "group", group: i.target, info, event: "request", user: me })));
+        return json({ kind: "group_request", group: i.target, name: info?.name ?? "" });
+      }
       await groupEvent(env, i.target!, { event: "joined", user: me });
       return json({ kind: "group", group: i.target, info: await g.info() });
     }
@@ -503,6 +511,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     const b = m === "GET" ? {} : await body(req);
     if (action === "/send" && m === "POST") {
       if (!(await g.canWrite(me))) throw new HttpError(403, "read_only");
+      await g.checkSend(me);
       if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
       const ids = (await g.memberIds()).filter((u) => u !== me);
       await Promise.all(ids.map((u) => mb(env, u).deliver({ id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming)));
@@ -535,11 +544,32 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       await groupEvent(env, gid, { event: "role", by: me, user: b.user, role: b.role });
       return json({ info: await g.info() });
     }
+    if (action === "/requests" && m === "GET") return json({ requests: await g.requestList(me) });
+    if (action === "/answer" && m === "POST") {
+      const user = String(b.user ?? "");
+      const ok = await g.answerRequest(me, user, !!b.ok);
+      if (ok) await groupEvent(env, gid, { event: "approved", by: me, user }, [user]);
+      else await groupEvent(env, gid, { event: "declined_silent", by: me }, []);
+      return json({ info: await g.info() });
+    }
+    if (action === "/ban" && m === "POST") {
+      const user = String(b.user ?? "");
+      const on = b.on !== false;
+      await g.ban(me, user, on);
+      await groupEvent(env, gid, { event: on ? "banned" : "unbanned", by: me, user }, on ? [user] : []);
+      return json({ info: await g.info() });
+    }
+    if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
+    if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
-      const p: { name?: string; about?: string; only_admins_write?: boolean } = {};
+      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean } = {};
       if (b.name !== undefined) p.name = cleanName(b.name, 100);
       if (b.about !== undefined) p.about = String(b.about);
       if (b.only_admins_write !== undefined) p.only_admins_write = !!b.only_admins_write;
+      if (b.slow !== undefined) p.slow = Number(b.slow) || 0;
+      if (b.approve !== undefined) p.approve = !!b.approve;
+      if (b.members_add !== undefined) p.members_add = !!b.members_add;
+      if (b.members_pin !== undefined) p.members_pin = !!b.members_pin;
       await g.update(me, p);
       await groupEvent(env, gid, { event: "updated", by: me });
       return json({ info: await g.info() });
