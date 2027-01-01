@@ -162,9 +162,10 @@ class Notifier(private val ctx: Context) {
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, ctx.getString(R.string.ch_quiet), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, ctx.getString(R.string.ch_alerts), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CH_PLAYER, ctx.getString(R.string.ch_player), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
     }
 
-    private fun quietNow(m: ua.lastivka.core.Messenger): Boolean {
+    fun quietNow(m: ua.lastivka.core.Messenger): Boolean {
         if (!m.settingBool("quiet_on", false)) return false
         val c = Calendar.getInstance()
         val now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
@@ -177,6 +178,13 @@ class Notifier(private val ctx: Context) {
         // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
         val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
         if (chat.isMuted() && !mentioned) return
+        // 4.8: коментарі й гілки — усі, лише відповіді мені (на мій допис або моє повідомлення), або жодних.
+        if (msg.commentOf.isNotEmpty() && !mentioned) {
+            val mine = m.store.message(chat.id, msg.commentOf)?.outgoing == true || (msg.replyTo.isNotEmpty() && m.store.message(chat.id, msg.replyTo)?.outgoing == true)
+            when (m.setting("cmt_notif", "mine")) { "none" -> return; "mine" -> if (!mine) return }
+        }
+        // Тема без звуку (3.3): сповіщення не показуємо, крім згадки.
+        if (chat.kind == "group" && m.topicMuted(chat.id, msg.topic) && !mentioned) return
         val locked = ctx.app.lock.enabled
         val show = m.setting("notif_show", "text")
         val title: String
@@ -203,10 +211,13 @@ class Notifier(private val ctx: Context) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val channel = if (quiet) CH_QUIET else ChannelBook(ctx).channelFor(SoundTypes.of(chat, msg), chat)
         val nb = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_notify).setContentTitle(title.ifEmpty { null }).setContentText(text)
-            .setShowWhen(!showsTime) // якщо час уже в тексті, Android його не показує вдруге
-            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
+            // 7.5: час — лише так, як людина вибрала у «Вигляді сповіщення» (у тексті); свого Android не додає.
+            .setShowWhen(false)
+            .setAutoCancel(true).setContentIntent(open).setCategory(Notification.CATEGORY_MESSAGE)
             .setColor(0xFF1A4FA0.toInt()).setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
             .setNumber(chat.unread)
+        // 7.5: довгий текст розгортається; короткий — без розгорнутого вигляду, щоб диктор не читав його двічі.
+        if (text.length > 80) nb.setStyle(Notification.BigTextStyle().bigText(text))
         // Відповідь прямо зі сповіщення, зі швидкими відповідями (Б10). Коли телефон заблоковано Ластівкою — ні.
         if (!locked && chat.id != ua.lastivka.core.model.ChatKind.SAVED_ID) {
             val input = android.app.RemoteInput.Builder(ReplyReceiver.KEY).setLabel(ctx.getString(R.string.reply_in_notif))
@@ -238,7 +249,7 @@ class Notifier(private val ctx: Context) {
     }
 
     companion object {
-        const val CH_MESSAGES = "messages"; const val CH_QUIET = "quiet"; const val CH_ALERTS = "alerts"; const val CH_SERVICE = "service"
+        const val CH_MESSAGES = "messages"; const val CH_QUIET = "quiet"; const val CH_ALERTS = "alerts"; const val CH_SERVICE = "service"; const val CH_PLAYER = "player"
         const val ID_LOGIN = 5
     }
 }

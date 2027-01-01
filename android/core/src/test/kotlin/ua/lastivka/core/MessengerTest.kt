@@ -326,6 +326,108 @@ class MessengerTest {
         assertEquals(listOf("мій коментар"), a.comments(ch.id, post.msgId).map { it.text })
     }
 
+    /** 2.8: дзвінок через сигнали ядра — прийняти, завершити, відхилити, пропущений, «ніхто не дзвонить». */
+    @Test fun callsSignaling() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val events = java.util.concurrent.CopyOnWriteArrayList<Event>()
+        b.addListener { events.add(it) }; a.addListener { events.add(it) }
+        assertTrue(a.iceServers().getJSONArray("ice_servers").length() >= 1)
+        // 1. Дзвінок, прийняли, мікрофон вимикає сама програма (локально), завершили.
+        val id = a.startCall(b.userId, "v=0 offer", video = false); b.sync()
+        val offer = events.filterIsInstance<Event.CallOffer>().single { it.callId == id }
+        assertEquals("v=0 offer", offer.sdp)
+        b.answerCall(a.userId, id, "v=0 answer"); a.sync()
+        assertEquals("v=0 answer", events.filterIsInstance<Event.CallAnswer>().single { it.callId == id }.sdp)
+        a.callConnected(id); b.callConnected(id)
+        Thread.sleep(50)
+        a.endCall(b.userId, id, "ended"); b.sync()
+        assertTrue(events.filterIsInstance<Event.CallEnded>().any { it.callId == id })
+        assertEquals("answered", a.callLog().first { it.id == id }.result)
+        assertEquals("answered", b.callLog().first { it.id == id }.result)
+        assertTrue(a.callLog().first { it.id == id }.duration > 0)
+        // 2. Відхилили.
+        val id2 = a.startCall(b.userId, "offer2", video = true); b.sync()
+        b.endCall(a.userId, id2, "rejected"); a.sync()
+        assertEquals("rejected", a.callLog().first { it.id == id2 }.result)
+        assertEquals("rejected", b.callLog().first { it.id == id2 }.result)
+        // 3. Ніхто не відповів — у друга «пропущений».
+        val id3 = a.startCall(b.userId, "offer3", video = false); b.sync()
+        a.endCall(b.userId, id3, "timeout"); b.sync()
+        assertEquals("missed", b.callLog().first { it.id == id3 }.result)
+        assertEquals("no_answer", a.callLog().first { it.id == id3 }.result)
+        // 4. «Хто може мені дзвонити: ніхто» — дзвінок не дзвонить, відповідь «не дозволено».
+        b.updateProfile(org.json.JSONObject().put("who_can_call", "nobody"))
+        val before = events.filterIsInstance<Event.CallOffer>().size
+        val id4 = a.startCall(b.userId, "offer4", video = false); b.sync(); a.sync()
+        assertEquals(before, events.filterIsInstance<Event.CallOffer>().size)
+        assertEquals("not_allowed", a.callLog().first { it.id == id4 }.result)
+    }
+
+    /** 3.2, 3.3, 6.1: пошук, теми з лічильниками і правкою, дозволи групи на сервері. */
+    @Test fun topicsSearchAndPerms() {
+        val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)
+        val g = a.createGroup("Родина", listOf(b.userId)); b.sync()
+        // Окремий дозвіл створювати теми: від початку лише адміністратор.
+        assertFalse(b.canCreateTopic(g.id))
+        a.groupUpdate(g.id, org.json.JSONObject().put("perms", org.json.JSONObject().put("m_topics", true).put("m_voice", false)))
+        b.refreshGroup(g.id)
+        assertTrue(b.canCreateTopic(g.id))
+        assertFalse(b.store.group(g.id)!!.memberMay(b.userId, "voice"))
+        assertTrue(b.store.group(g.id)!!.memberMay(b.userId, "text"))
+        // Дозволи дописуються: новий ключ не стирає старі.
+        a.groupUpdate(g.id, org.json.JSONObject().put("perms", org.json.JSONObject().put("views", false)))
+        b.refreshGroup(g.id)
+        assertFalse(b.store.group(g.id)!!.perm("m_voice"))
+        val t = a.createTopic(g.id, "Свята"); b.sync()
+        a.sendText(g.id, "Де святкуємо?", topic = t.id); a.sendText(g.id, "Привіт усім"); b.sync()
+        assertEquals(1, b.topicUnread(g.id, t.id)); assertEquals(1, b.topicUnread(g.id, ""))
+        assertEquals(2, b.topicsUnread(g.id))
+        assertEquals(t.id, b.nextUnreadTopic(g.id, ""))
+        b.markTopicRead(g.id, t.id)
+        assertEquals(0, b.topicUnread(g.id, t.id))
+        // Правка теми: лише адміністратор; доходить до інших.
+        a.editTopic(g.id, t.id, title = "Новий рік", closed = true, pinned = true); b.sync()
+        val bt = b.topics(g.id).first { it.id == t.id }
+        assertEquals("Новий рік", bt.title); assertTrue(bt.closed); assertTrue(bt.pinned)
+        assertFailsWith<IllegalStateException> { b.editTopic(g.id, t.id, title = "Ні") }
+        a.editTopic(g.id, t.id, delete = true); b.sync()
+        assertTrue(b.topics(g.id).none { it.id == t.id })
+        // Пошук: слово, людина, дні.
+        assertEquals(1, b.search(g.id, "святкуємо").size)
+        assertEquals(2, b.search(g.id, "", sender = a.userId).size)
+        assertEquals(0, b.search(g.id, "", sender = b.userId).size)
+        assertEquals(0, b.search(g.id, "Привіт", fromTs = System.currentTimeMillis() + 60_000).size)
+    }
+
+    /** 5.1, 6.3, 6.4, 6.5: перегляди, кілька посилань, згадки, заборона на час і видалення повідомлень учасника. */
+    @Test fun moderationLinksViews() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val g = a.createGroup("Двір", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        // Кілька посилань зі строком і кількістю.
+        val url = a.groupAddLink(g.id, "Для сусідів", 7, 10)
+        assertTrue(url.contains("/g#"))
+        val links = a.groupLinks(g.id)
+        assertEquals(1, links.size); assertEquals("Для сусідів", links[0].getString("name")); assertEquals(10, links[0].getInt("max"))
+        assertNotNull(a.groupLinkUrl(links[0].getString("hash")))
+        a.groupRemoveLink(g.id, links[0].getString("hash"))
+        assertEquals(0, a.groupLinks(g.id).size)
+        // Згадка і відповідь мені.
+        b.sendText(g.id, "@Аня глянь"); c.sendText(g.id, "просто так"); a.sync()
+        assertEquals(1, a.mentionsOfMe(g.id).size)
+        // Видалити всі повідомлення учасника — в усіх.
+        a.purgeMember(g.id, c.userId); b.sync()
+        assertTrue(a.messages(g.id).none { it.sender == c.userId })
+        assertTrue(b.messages(g.id).none { it.sender == c.userId })
+        // Заборона на годину: у списку заборон зі строком.
+        a.groupBan(g.id, c.userId, true, 1)
+        val ban = a.groupBans(g.id).first { it.getString("user") == c.userId }
+        assertTrue(ban.getLong("until") > System.currentTimeMillis())
+        // Перегляди: кожен учасник рахується один раз.
+        val post = a.sendText(g.id, "Новина")
+        b.markPostsSeen(g.id, listOf(post.msgId)); b.markPostsSeen(g.id, listOf(post.msgId)); a.markPostsSeen(g.id, listOf(post.msgId))
+        assertEquals(2, a.viewCounts(g.id, listOf(post.msgId))[post.msgId])
+    }
+
     @Test fun newPhoneWithPasswordAndBackup() {
         val a = phone("Марія"); val b = phone("Тарас")
         friends(a, b)

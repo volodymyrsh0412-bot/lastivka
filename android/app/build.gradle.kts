@@ -35,14 +35,29 @@ val serverUrl: String = run {
     url
 }
 val googleApiKey = (findProperty("lastivka.googleApiKey") as String?) ?: ""
+// Оновлення (розділ 11): адреса, де лежать version.json і APK. На GitHub — останній випуск
+// публічного репозиторію lastivka-updates власника. Порожньо — програма не показує оновлень.
+val updatesUrl: String = run {
+    val u = ((findProperty("lastivka.updates") as String?) ?: "").trim()
+    if (u.isNotEmpty() && !Regex("^https://github\\.com/[A-Za-z0-9-]+/lastivka-updates/releases/latest/download/$").matches(u) && !Regex("^http://10\\.0\\.2\\.2:[0-9]+/$").matches(u))
+        throw GradleException("Адреса оновлень «$u» неправильна.")
+    u
+}
 val nikaCert = (findProperty("lastivka.nikaCert") as String?) ?: ""
 val frameworkRes = (findProperty("lastivka.frameworkRes") as String?) ?: "/usr/share/android-framework-res/framework-res.apk"
 fun tool(name: String, def: String) = (findProperty("lastivka.$name") as String?) ?: def
 
 val androidPlatform by configurations.creating
+/** WebRTC для дзвінків (розділ 2): бібліотека aar з Maven Central, ліцензія BSD. Розпаковуємо самі, без Android Gradle Plugin. */
+val webrtcAar by configurations.creating
+val webrtcDir = layout.buildDirectory.dir("lastivka/webrtc")
+val webrtcJar = webrtcDir.map { it.file("classes.jar") }
 dependencies {
+    webrtcAar("io.github.webrtc-sdk:android:137.7151.05@aar")
     androidPlatform("org.robolectric:android-all:15-robolectric-12650502")
     compileOnly(files(androidPlatform))
+    compileOnly(files(webrtcJar).builtBy("webrtcUnpack"))
+    testRuntimeOnly(files(webrtcJar).builtBy("webrtcUnpack"))
     implementation(project(":core"))
     // Перевірка екранів без телефона: Robolectric запускає справжній код Android на комп'ютері.
     testCompileOnly(files(androidPlatform))
@@ -54,6 +69,29 @@ dependencies {
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8); freeCompilerArgs.addAll("-Xlambdas=class", "-Xsam-conversions=class", "-Xstring-concat=inline") } }
 java { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }
+
+/** Розпаковує WebRTC: classes.jar для коду, .so лише для тих процесорів, для яких є бібліотека шифрування. */
+val webrtcUnpack by tasks.registering {
+    inputs.files(webrtcAar)
+    outputs.dir(webrtcDir)
+    doLast {
+        val dir = webrtcDir.get().asFile
+        dir.deleteRecursively(); dir.mkdirs()
+        val abis = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        ZipFile(webrtcAar.singleFile).use { z ->
+            for (e in z.entries()) {
+                if (e.isDirectory) continue
+                val target = when {
+                    e.name == "classes.jar" -> File(dir, "classes.jar")
+                    e.name.startsWith("jni/") && e.name.endsWith(".so") && e.name.split("/")[1] in abis -> File(dir, e.name)
+                    else -> null
+                } ?: continue
+                target.parentFile.mkdirs()
+                z.getInputStream(e).use { i -> target.outputStream().use { i.copyTo(it) } }
+            }
+        }
+    }
+}
 
 val gen = layout.buildDirectory.dir("generated/lastivka")
 val work = layout.buildDirectory.dir("lastivka")
@@ -87,7 +125,7 @@ tasks.withType<Test>().configureEach {
 
 val buildInfo by tasks.registering {
     val out = gen.map { it.dir("info") }
-    inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert)
+    inputs.property("build", buildNumber); inputs.property("level", featureLevel); inputs.property("server", serverUrl); inputs.property("key", googleApiKey); inputs.property("nika", nikaCert); inputs.property("updates", updatesUrl)
     outputs.dir(out)
     doLast {
         val f = out.get().file("ua/lastivka/app/BuildInfo.kt").asFile
@@ -101,6 +139,8 @@ val buildInfo by tasks.registering {
                 const val SERVER = "$serverUrl"
                 const val GOOGLE_API_KEY = "$googleApiKey"
                 const val NIKA_CERT = "$nikaCert"
+                /** Звідки брати оновлення (розділ 11). Порожньо — оновлень немає. */
+                const val UPDATES = "$updatesUrl"
                 /** Firebase у програмі поки немає: миттєві сповіщення — через «Завжди на зв'язку». */
                 const val FCM = false
             }
@@ -147,19 +187,20 @@ val linkRes by tasks.registering(Exec::class) {
 
 sourceSets["main"].java.srcDir(gen.map { it.dir("r") })
 sourceSets["main"].kotlin.srcDir(gen.map { it.dir("info") })
-tasks.named("compileKotlin") { dependsOn(linkRes, buildInfo) }
+tasks.named("compileKotlin") { dependsOn(linkRes, buildInfo, webrtcUnpack) }
 tasks.named("compileJava") { dependsOn(linkRes) }
 
 /** Бібліотеки для d8: без module-info і META-INF/versions. */
 val dexInputs by tasks.registering {
-    dependsOn("classes", ":core:jar")
+    dependsOn("classes", ":core:jar", webrtcUnpack)
     val out = work.map { it.dir("dexin") }
     inputs.files(configurations.runtimeClasspath)
+    inputs.files(webrtcJar)
     outputs.dir(out)
     doLast {
         val dir = out.get().asFile
         dir.deleteRecursively(); dir.mkdirs()
-        val jars = configurations.runtimeClasspath.get().files.filter { it.name.endsWith(".jar") && !it.name.startsWith("json-") }
+        val jars = configurations.runtimeClasspath.get().files.filter { it.name.endsWith(".jar") && !it.name.startsWith("json-") } + webrtcJar.get().asFile
         for ((i, jar) in jars.withIndex()) {
             val target = File(dir, "lib$i.jar")
             ZipFile(jar).use { zin ->
@@ -247,9 +288,10 @@ fun patchServiceType(bin: ByteArray): ByteArray {
 
 /** Складає APK: ресурси, код, бібліотека шифрування для трьох видів процесорів. */
 val packageApk by tasks.registering {
-    dependsOn(linkRes, dex)
+    dependsOn(linkRes, dex, webrtcUnpack)
     val unsigned = work.map { it.file("unsigned.apk") }
     val jni = file("jniLibs")
+    val webrtcJni = webrtcDir.map { it.dir("jni") }
     inputs.files(work.map { it.file("base.apk") }, work.map { it.dir("dex") }); inputs.dir(jni).optional()
     outputs.file(unsigned)
     doLast {
@@ -266,7 +308,12 @@ val packageApk by tasks.registering {
                 add(e.name, bytes, e.name in stored || e.name.endsWith(".png"))
             } }
             work.get().dir("dex").asFile.listFiles()!!.sortedBy { it.name }.forEach { add(it.name, it.readBytes(), false) }
-            if (jni.exists()) jni.walkTopDown().filter { it.isFile && it.name.endsWith(".so") }.forEach { add("lib/" + it.relativeTo(jni).invariantSeparatorsPath, it.readBytes(), true) }
+            // Бібліотеки стиснуті (у маніфесті extractNativeLibs="true"), щоб програма менше важила.
+            val abis = if (jni.exists()) jni.listFiles()!!.filter { it.isDirectory }.map { it.name }.toSet() else emptySet()
+            if (jni.exists()) jni.walkTopDown().filter { it.isFile && it.name.endsWith(".so") }.forEach { add("lib/" + it.relativeTo(jni).invariantSeparatorsPath, it.readBytes(), false) }
+            // WebRTC лише для тих процесорів, для яких є бібліотека шифрування: інакше телефон узяв би чужу папку.
+            val wj = webrtcJni.get().asFile
+            if (wj.exists()) wj.walkTopDown().filter { it.isFile && it.name.endsWith(".so") && it.parentFile.name in abis }.forEach { add("lib/" + it.relativeTo(wj).invariantSeparatorsPath, it.readBytes(), false) }
         }
     }
 }
@@ -275,7 +322,8 @@ val apk by tasks.registering {
     dependsOn(packageApk)
     group = "lastivka"
     description = "Збирає lastivka-N.apk"
-    val outFile = rootProject.layout.projectDirectory.file(if (testServer.isNotEmpty()) "../build/perevirka/lastivka-perevirka.apk" else "../build/lastivka-$buildNumber.apk")
+    val testName = (findProperty("lastivka.testApkName") as String?) ?: "lastivka-perevirka.apk"
+    val outFile = rootProject.layout.projectDirectory.file(if (testServer.isNotEmpty()) "../build/perevirka/$testName" else "../build/lastivka-$buildNumber.apk")
     outputs.file(outFile)
     doLast {
         val aligned = work.get().file("aligned.apk").asFile

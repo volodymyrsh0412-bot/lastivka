@@ -28,6 +28,7 @@ import java.util.Locale
 /** Головний екран: вкладки зверху — Чати, Дзвінки, Друзі, Налаштування. */
 class MainActivity : BaseActivity() {
     private var tab = 0
+    private var started = false
     private lateinit var content: FrameLayout
     private val tabButtons = ArrayList<LinearLayout>()
     private lateinit var status: TextView
@@ -99,6 +100,9 @@ class MainActivity : BaseActivity() {
         super.onStart()
         m.addListener(listener)
         refresh()
+        // Повернулися з налаштувань або дзвінка: вкладка одразу показує нові значення (ім'я, журнал дзвінків).
+        if (started && (tab == 3 || tab == 1)) showTab(tab)
+        started = true
         bg { m.refreshContacts(); m.refreshMe() }
     }
 
@@ -109,6 +113,7 @@ class MainActivity : BaseActivity() {
             is Event.ChatsChanged, is Event.MessagesChanged, is Event.GroupChanged -> chatAdapter?.reload()
             is Event.ContactsChanged -> { friendsView?.reload(); chatAdapter?.reload() }
             is Event.Connection -> updateStatus()
+            is Event.CallsChanged -> callsList?.let { fillCalls(it) }
             is Event.DeviceReplaced -> updateStatus()
             is Event.LoginAlert -> startActivity(Intent(this, DevicesActivity::class.java))
             else -> {}
@@ -162,7 +167,7 @@ class MainActivity : BaseActivity() {
             (b.getChildAt(1) as TextView).setTypeface(null, if (j == i) Typeface.BOLD else Typeface.NORMAL)
         }
         content.removeAllViews()
-        chatAdapter = null; friendsView = null
+        chatAdapter = null; friendsView = null; callsList = null
         when (i) {
             0 -> content.addView(chatsView())
             1 -> content.addView(callsView())
@@ -258,9 +263,65 @@ class MainActivity : BaseActivity() {
 
     // ---------------- Дзвінки
 
-    private fun callsView(): View = ui.vertical(24).apply {
-        addView(ui.title(getString(R.string.tab_calls)))
-        addView(ui.text(getString(R.string.calls_later)))
+    private var callsList: LinearLayout? = null
+
+    /** Вкладка «Дзвінки»: вхідні, вихідні, пропущені. Один дотик — передзвонити тим самим видом дзвінка. */
+    private fun callsView(): View {
+        val col = ui.vertical(16)
+        col.addView(ui.title(getString(R.string.tab_calls)))
+        // Без Firebase дзвінок доходить лише тоді, коли програма на зв'язку (2.7): кажемо про це чесно.
+        if (!m.settingBool("always_connected", false))
+            col.addView(ui.text(getString(R.string.calls_need_always), 16, p.text2))
+        col.addView(ui.button(getString(R.string.calls_new), quiet = true) {
+            pickFriend(getString(R.string.calls_new)) { f -> choose(f.name, listOf(getString(R.string.voice_call), getString(R.string.video_call))) { CallActivity.start(this, f.id, it == 1) } }
+        })
+        val list = ui.vertical().also { callsList = it }
+        col.addView(list)
+        fillCalls(list)
+        return ui.scroll(col)
+    }
+
+    private fun callTime(ts: Long): String = if (DateUtils.isToday(ts)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+        else SimpleDateFormat("d MMMM, HH:mm", Locale("uk")).format(Date(ts))
+
+    private fun fillCalls(list: LinearLayout) {
+        list.removeAllViews()
+        val log = m.callLog()
+        if (log.isEmpty()) { list.addView(ui.text(getString(R.string.calls_empty), 17, p.text2)); return }
+        for (c in log) {
+            val name = m.chatTitle(c.peer)
+            val kind = getString(if (c.video) R.string.video_call else R.string.voice_call)
+            val res = when (c.result) {
+                "answered" -> getString(if (c.outgoing) R.string.call_log_out else R.string.call_log_in) + (if (c.duration > 0) ", " + CallActivity.formatDuration(c.duration) else "")
+                "missed" -> getString(R.string.call_log_missed)
+                "rejected" -> getString(if (c.outgoing) R.string.call_log_declined_by else R.string.call_log_declined)
+                "no_answer" -> getString(R.string.call_log_no_answer)
+                "busy" -> getString(R.string.call_log_busy)
+                "not_allowed" -> getString(R.string.call_log_not_allowed)
+                "cancelled" -> getString(R.string.call_log_cancelled)
+                else -> getString(R.string.call_log_failed)
+            }
+            val missed = c.result == "missed"
+            val row = ui.horizontal().apply {
+                setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10)); minimumHeight = ui.dp(64); background = ui.ripple(null); isClickable = true; isFocusable = true
+                contentDescription = "$name, $res, $kind, ${callTime(c.ts)}. " + getString(R.string.call_back_hint)
+                setOnClickListener { CallActivity.start(this@MainActivity, c.peer, c.video) }
+                setOnLongClickListener {
+                    choose(name, listOf(getString(R.string.voice_call), getString(R.string.video_call), getString(R.string.write_message))) { i ->
+                        when (i) { 0 -> CallActivity.start(this@MainActivity, c.peer, false); 1 -> CallActivity.start(this@MainActivity, c.peer, true)
+                            else -> startActivity(Intent(this@MainActivity, ChatActivity::class.java).putExtra("chat", c.peer)) }
+                    }; true
+                }
+            }
+            row.addView(ui.avatar(name, c.peer, photo = m.avatarFile(c.peer)))
+            val mid = ui.vertical().apply { setPadding(ui.dp(14), 0, ui.dp(8), 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+            mid.addView(TextView(this).apply { text = name; textSize = 18f; setTextColor(if (missed) p.danger else p.text); setTypeface(null, Typeface.BOLD) })
+            mid.addView(TextView(this).apply { text = "$res · $kind · ${callTime(c.ts)}"; textSize = 15f; setTextColor(p.text2) })
+            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(android.widget.ImageView(this).apply { setImageResource(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call); imageTintList = android.content.res.ColorStateList.valueOf(p.blue); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)))
+            list.addView(row)
+        }
+        list.addView(ui.button(getString(R.string.calls_clear), quiet = true) { confirm(getString(R.string.calls_clear), getString(R.string.calls_clear_q), getString(R.string.delete)) { m.clearCallLog() } })
     }
 }
 

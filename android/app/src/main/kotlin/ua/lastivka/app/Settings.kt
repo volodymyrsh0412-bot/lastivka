@@ -85,6 +85,8 @@ object SettingsMenu {
             })
             sectionBox.addView(a.ui.divider())
         }
+        // «Про програму» — останній рядок налаштувань: автор, авторське право, ліцензії бібліотек.
+        sectionBox.addView(a.ui.row(a.getString(R.string.about), a.getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_info) { a.startActivity(Intent(a, AboutActivity::class.java)) })
         return a.ui.scroll(col)
     }
 }
@@ -98,6 +100,7 @@ class SettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         section = intent.getIntExtra("section", 0)
         body = screen(getString(SettingsMenu.sections[section].first)) {}
+        if (intent.getBooleanExtra("check_update", false) && Updates.available) Updates.checkNow(this)
     }
 
     override fun onResume() { super.onResume(); build() }
@@ -175,6 +178,7 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
         body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
         body.addView(ui.row(getString(R.string.chat_snd_title), getString(R.string.chat_snd_sub)) { startActivity(Intent(this, ChatSoundsActivity::class.java)) })
+        radio(R.string.cmt_notif, "cmt_notif", "mine", listOf("all" to R.string.cmt_notif_all, "mine" to R.string.cmt_notif_mine, "none" to R.string.cmt_notif_none))
         radio(R.string.notif_show, "notif_show", "text", listOf("text" to R.string.notif_show_text, "name" to R.string.notif_show_name, "none" to R.string.notif_show_none))
         check("quiet_on", false, R.string.quiet_hours) { build() }
         if (m.settingBool("quiet_on", false)) {
@@ -226,6 +230,14 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.msg_look_title), getString(R.string.msg_look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "msg")) })
         body.addView(ui.row(getString(R.string.quick_replies), getString(R.string.quick_replies_sub)) { editQuickReplies() })
         radio(R.string.link_open_title, "link_open", "system", listOf("system" to R.string.link_system, "browser" to R.string.link_browser, "ask" to R.string.link_ask))
+        // 7.1: який саме браузер і чи відкривати посилання в програмі (YouTube, карти), якщо вона є.
+        val bs = Links.browsers(this)
+        val cur = m.setting("browser_pkg", "")
+        body.addView(ui.row(getString(R.string.browser_pick), bs.firstOrNull { it.first == cur }?.second ?: getString(R.string.browser_default)) {
+            val names = listOf(getString(R.string.browser_default)) + bs.map { it.second }
+            choose(getString(R.string.browser_pick), names) { i -> m.setSetting("browser_pkg", if (i == 0) "" else bs[i - 1].first); build() }
+        })
+        check("open_in_app", true, R.string.open_in_app)
         check("share_button_a11y", false, R.string.share_button_a11y)
         body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
     }
@@ -245,7 +257,9 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.slider(getString(R.string.voice_speed), 30, m.setting("voice_speed", "10").toInt(), { "${50 + it * 5} %" }) { m.setSetting("voice_speed", it.toString()) })
         body.addView(ui.slider(getString(R.string.voice_volume), 20, m.setting("voice_volume", "20").toInt(), { "${it * 5} %" }) { m.setSetting("voice_volume", it.toString()) })
         check("voice_autoplay", true, R.string.voice_autoplay)
-        check("voice_earpiece", false, R.string.voice_earpiece)
+        check("music_autoplay", true, R.string.music_autoplay)
+        check("video_autoplay", false, R.string.video_autoplay)
+        check("voice_earpiece", true, R.string.voice_earpiece)
         check("voice_send_now", false, R.string.voice_send_now)
         check("raise_to_record", false, R.string.raise_to_record)
         body.addView(ui.text(getString(R.string.raise_to_record_explain), 15, p.text2))
@@ -292,9 +306,14 @@ class SettingsActivity : BaseActivity() {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))
         })
         body.addView(ui.row(getString(R.string.privacy_policy), "") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildInfo.SERVER + "/privacy"))) })
-        body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) {
-            info(getString(R.string.about), getString(R.string.about_text, BuildInfo.BUILD))
-        })
+        body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) { startActivity(Intent(this, AboutActivity::class.java)) })
+        // Оновлення (розділ 11): лише в збірці з адресою випусків.
+        if (Updates.available) {
+            body.addView(ui.text(getString(R.string.upd_section), 18).apply { setPadding(0, ui.dp(16), 0, ui.dp(4)) })
+            body.addView(ui.row(getString(R.string.upd_check), getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_system_update) { Updates.checkNow(this) })
+            check("upd_auto", false, R.string.upd_auto)
+            check("upd_wifi", true, R.string.upd_wifi)
+        }
     }
 }
 

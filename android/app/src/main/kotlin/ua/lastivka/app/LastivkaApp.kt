@@ -23,6 +23,7 @@ class LastivkaApp : Application() {
     val main = Handler(Looper.getMainLooper())
     var started = 0
         private set
+    val inForeground get() = started > 0
     /** Відкритий зараз чат: у ньому нові повідомлення озвучуються, а не приходять сповіщенням. */
     @Volatile var openChat: String? = null
     lateinit var lock: AppLock
@@ -46,6 +47,10 @@ class LastivkaApp : Application() {
             override fun onActivityDestroyed(a: Activity) {}
         })
         scheduleSync(this)
+        try { Updates.schedule(this) } catch (e: Exception) { }
+        // Розділ 9: Ніка знає, коли грає голосове чи аудіо, щоб не говорити поверх нього.
+        var wasPlaying = false
+        VoicePlayer.addListener { val now = VoicePlayer.playing; if (now != wasPlaying) { wasPlaying = now; try { Nika.event(this, "playing", now) } catch (e: Exception) { } } }
     }
 
     val messenger: Messenger
@@ -57,6 +62,7 @@ class LastivkaApp : Application() {
             m.addListener { e -> onEvent(e) }
             m.onDriveDone = { id -> bg { DriveFiles.onDone(this, id) } }
             _messenger = m
+            Calls.init(this, m)
             return m
         }
 
@@ -78,7 +84,11 @@ class LastivkaApp : Application() {
 
     private fun onEvent(e: Event) {
         when (e) {
-            is Event.Incoming -> if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+            is Event.Incoming -> {
+                if (started == 0 || openChat != e.chat.id) notifier.message(e.chat, e.message, e.senderName)
+                // Розділ 9: подія для Ніки про нове повідомлення (лише ім'я і чат, без тексту), якщо людина дозволила.
+                if (!e.message.silent && _messenger?.settingBool("nika_read_aloud", true) == true) try { Nika.event(this, "new_message", e.chat.title) } catch (x: Exception) { }
+            }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))
@@ -99,7 +109,8 @@ class LastivkaApp : Application() {
     private fun onBackground() {
         lock.wentBackground()
         try { if (_messenger != null) DataUsage.sample(this) } catch (e: Exception) { }
-        main.postDelayed({ if (started == 0) _messenger?.disconnect() }, 30_000)
+        // Під час дзвінка зв'язок не рвемо: по ньому йде «завершити».
+        main.postDelayed({ if (started == 0 && !Calls.active) _messenger?.disconnect() }, 30_000)
     }
 
     fun connect() {

@@ -72,6 +72,16 @@ switch ($cmd) {
     }
     exit 1
   }
+  'relinfo' {
+    # Опис випуску для оновлення (розділ 11): номер, розмір, SHA-256 і що нового. Пише version.json поруч з APK.
+    $f = Get-Item $a1
+    $sha = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
+    $notes = ''
+    if ($a3 -and (Test-Path $a3)) { $notes = ([IO.File]::ReadAllText($a3)).Trim() }
+    $o = [ordered]@{ version = [int]$a2; name = "$a2"; size = $f.Length; sha256 = $sha; apk = 'lastivka.apk'; notes = $notes }
+    $json = $o | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $f.DirectoryName 'version.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+  }
   'sound' {
     if ($a1 -eq 'ok') { [System.Media.SystemSounds]::Asterisk.Play() } else { [System.Media.SystemSounds]::Hand.Play() }
     Start-Sleep -Milliseconds 900

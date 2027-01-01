@@ -93,6 +93,22 @@ class NikaService : Service() {
                     startActivity(Intent(ctx, NikaActionActivity::class.java).putExtra("command", cmd).putExtra("chat", msg.data.getString("chat")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     answer(true)
                 }
+                // Розділ 9: плеєр, дзвінок, теми.
+                "player_toggle" -> { VoicePlayer.pauseOrResume(); answer(VoicePlayer.active) }
+                "player_next" -> answer(VoicePlayer.hasNext().also { if (it) VoicePlayer.next(ctx) })
+                "player_prev" -> { VoicePlayer.prev(ctx); answer(VoicePlayer.active) }
+                "player_back10" -> { VoicePlayer.seekBy(-10_000); answer(VoicePlayer.active) }
+                "player_forward10" -> { VoicePlayer.seekBy(10_000); answer(VoicePlayer.active) }
+                "player_close" -> { VoicePlayer.close(); answer(true) }
+                "call_answer" -> { if (Calls.state == Calls.State.RINGING_IN) { startActivity(Intent(ctx, CallActivity::class.java).putExtra("accept", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); answer(true) } else answer(false, "no_call") }
+                "call_end" -> { val a = Calls.active; if (Calls.state == Calls.State.RINGING_IN) Calls.reject() else Calls.hangUp(); answer(a) }
+                "call_mute" -> { if (Calls.active) Calls.toggleMute(); answer(Calls.active, if (Calls.muted) "muted" else "unmuted") }
+                "call_speaker" -> { if (Calls.active) Calls.toggleSpeaker(ctx); answer(Calls.active, if (Calls.speakerOn) "speaker" else "earpiece") }
+                "call_state" -> answer(true, Calls.state.name.lowercase() + (if (Calls.active) ":" + Calls.name() else ""))
+                "open_topics" -> {
+                    val id = msg.data.getString("chat")
+                    if (id != null && ctx.app.messenger.store.group(id) != null) { startActivity(Intent(ctx, TopicsActivity::class.java).putExtra("group", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); answer(true) } else answer(false, "no_group")
+                }
                 "last_message" -> {
                     val m = ctx.app.messenger
                     val chat = m.chatList().firstOrNull()

@@ -16,6 +16,8 @@ export interface Env {
   REGISTER_PER_IP?: string;
   /** Посилання на сторінку завантаження програми. */
   DOWNLOAD_URL?: string;
+  /** Публічний репозиторій з випусками (власник/lastivka-updates). Кнопка «Завантажити» веде на останній випуск. */
+  UPDATES_REPO?: string;
   /** Відбиток ключа підпису програми для assetlinks.json (SHA-256, через двокрапку). */
   APK_CERT_SHA256?: string;
   /** Секрети (задаються через wrangler secret, у код не кладуться). */
@@ -23,6 +25,9 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   ADMIN_TOKEN?: string;
+  /** Cloudflare Realtime TURN для дзвінків (розділ 2). Ключ лише на сервері; програма отримує тимчасовий доступ на добу. */
+  CF_TURN_KEY_ID?: string;
+  CF_TURN_API_TOKEN?: string;
   /** "1" лише для автоматичних перевірок на комп'ютері: підміна адреси й часу. У справжньому сервері не задається. */
   TEST_HOOKS?: string;
 }

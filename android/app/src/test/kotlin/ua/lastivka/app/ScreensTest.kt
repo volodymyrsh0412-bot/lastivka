@@ -50,6 +50,11 @@ class ScreensTest {
         val now = System.currentTimeMillis()
         s.put("token", "demo1234.secret"); s.put("user_id", "demo1234"); s.put("name", "Володимир"); s.put("handle", "volodymyr4821")
         s.put("account", m.crypto.newAccount().pickle)
+        // Журнал дзвінків (розділ 2): вхідний, пропущений, вихідний відео.
+        s.put("calls", org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", "c1").put("peer", "irynaaaa").put("out", false).put("video", false).put("ts", now - 600_000).put("dur", 245_000).put("res", "answered"))
+            .put(org.json.JSONObject().put("id", "c2").put("peer", "petroooo").put("out", false).put("video", false).put("ts", now - 3_600_000).put("dur", 0).put("res", "missed"))
+            .put(org.json.JSONObject().put("id", "c3").put("peer", "irynaaaa").put("out", true).put("video", true).put("ts", now - 86_400_000).put("dur", 61_000).put("res", "answered")).toString())
         m.setSetting("theme", if (dark) "dark" else "light")
         m.setSetting("instant_asked", true)
         s.saveContact(Contact("irynaaaa", "Ірина", "friend", verified = true, lastSeen = now - 60_000))
@@ -58,6 +63,8 @@ class ScreensTest {
         s.saveChat(Chat("irynaaaa", ChatKind.DIRECT, "Ірина", "голосове", MsgKind.VOICE, now - 5 * 60_000, 2))
         s.saveChat(Chat("petroooo", ChatKind.DIRECT, "Петро", "До зустрічі!", MsgKind.TEXT, now - 3 * 3600_000, 0, pinned = true))
         s.saveChat(Chat("grouprodyna", ChatKind.GROUP, "Родина", "Мама: Обід о другій", MsgKind.TEXT, now - 26 * 3600_000, 0))
+        s.put("topics_grouprodyna", org.json.JSONArray().put(org.json.JSONObject().put("id", "tsviata").put("title", "Свята").put("pin", true)).put(org.json.JSONObject().put("id", "tlikar").put("title", "Лікарі").put("closed", true)).toString())
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "gt1", sender = "irynaaaa", ts = now - 20 * 60_000, kind = MsgKind.TEXT, text = "Де зустрічаємо Новий рік?", status = MsgStatus.RECEIVED).apply { topic = "tsviata" })
         val g = GroupInfo("grouprodyna", "Родина")
         g.members.addAll(listOf(GroupMember("demo1234", "Володимир", "owner"), GroupMember("irynaaaa", "Ірина", "admin"), GroupMember("petroooo", "Петро", "member")))
         s.saveGroup(g)
@@ -169,6 +176,16 @@ class ScreensTest {
         app().messenger.setSetting("help_on", true)
         shot(open(MainActivity::class.java), "${p}30-chaty-z-knopkoiu-dopomohy")
         app().messenger.setSetting("help_on", false)
+        // Розділ 2: екран дзвінка (без справжнього з'єднання).
+        Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}40-vkhidnyi-dzvinok")
+        Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}41-rozmova")
+        Calls.preview(Calls.State.RINGING_OUT, "petroooo", false, app()); shot(open(CallActivity::class.java), "${p}42-dzvoniu")
+        Calls.preview(Calls.State.IDLE, "", false, app())
+        // Розділи 3, 4 і екран «Про програму».
+        shot(open(TopicsActivity::class.java, Intent().putExtra("group", "grouprodyna")), "${p}43-temy")
+        shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna").putExtra("show", "members")), "${p}44-hrupa-uchasnyky")
+        shot(open(AboutActivity::class.java), "${p}45-pro-prohramu")
+        shot(open(LicensesActivity::class.java), "${p}46-litsenzii")
     }
 
     private fun clickTab(a: MainActivity, i: Int) {
@@ -185,6 +202,20 @@ class ScreensTest {
             if (c is ViewGroup) findTabBar(c)?.let { return it }
         }
         return null
+    }
+
+    /** Виправлення: вибрана мелодія одразу видна в списку видів після повернення назад (onResume). */
+    @Test fun soundNameShownAfterReturn() {
+        demoData(false)
+        val c = Robolectric.buildActivity(SoundsActivity::class.java, Intent().setClass(app(), SoundsActivity::class.java)).setup()
+        idle()
+        fun rowText(): String = (c.get().window.decorView.findViewWithTag<View>("row:" + SoundTypes.label(app(), "direct"))?.contentDescription ?: "").toString()
+        assertTrue("спершу стандартний: ${rowText()}", rowText().contains("Стандартний"))
+        // Людина пішла на екран виду, вибрала «Без звуку» і повернулася.
+        c.pause()
+        ChannelBook(app()).setTypeSound("direct", "none")
+        c.resume(); c.postResume(); idle()
+        assertTrue("після повернення: ${rowText()}", rowText().contains("Без звуку"))
     }
 
     @Test fun firstScreensLight() {
@@ -310,7 +341,9 @@ class ScreensTest {
             for (pos in 0 until list.adapter.count) {
                 val msg = list.adapter.getItem(pos) as Message
                 if (msg.kind == MsgKind.SYSTEM) continue
-                everyItem("$chat: повідомлення ${msg.msgId}") { list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+                everyItem("$chat: повідомлення ${msg.msgId}") { list.onItemLongClickListener.onItemLongClick(list, list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)) }
+                // Подвійний дотик: головна дія (грати, відкрити) не кладе програму.
+                closeDialogs(); list.performItemClick(list.adapter.getView(pos, null, list), pos, list.adapter.getItemId(pos)); idle(); Thread.sleep(50); idle(); closeDialogs()
             }
             a.finish(); idle()
         }

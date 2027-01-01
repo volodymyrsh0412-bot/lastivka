@@ -125,6 +125,17 @@ export class Directory extends DurableObject<Env> {
     return i;
   }
 
+  async inviteUses(hash: string) {
+    const r = this.sql.exec("SELECT expires, uses, max_uses FROM invites WHERE hash = ?", hash).toArray();
+    if (!r.length) return null;
+    return { uses: r[0].uses as number, valid: (r[0].expires as number) > now() && (r[0].uses as number) < (r[0].max_uses as number) };
+  }
+
+  /** Скасувати посилання групи (його міг створити інший адміністратор). Права перевіряє група. */
+  async removeInviteAny(hash: string) {
+    this.sql.exec("DELETE FROM invites WHERE hash = ? AND kind = 'group'", hash);
+  }
+
   async removeInvite(hash: string, by: string) {
     this.sql.exec("DELETE FROM invites WHERE hash = ? AND inviter = ?", hash, by);
   }

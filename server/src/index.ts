@@ -8,7 +8,7 @@ import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
 import { Group, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
 import { DAY, HttpError, checkHandle, checkPow, cleanName, json, randomId, sha256b64, verifyEd25519 } from "./util";
-import { landingPage, homePage, privacyPage } from "./pages";
+import { landingPage, homePage, privacyPage, downloadUrl } from "./pages";
 
 export { Directory, Mailbox, Group, Blob };
 
@@ -32,7 +32,7 @@ function userLimit(path: string, m: string): RateLimit | undefined {
   if (path === "/v1/send" || /^\/v1\/groups\/[a-z0-9]+\/send$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
   const table: Record<string, [number, number]> = {
     "/v1/keys/claim": [300, HOUR], "/v1/invites/accept": [30, HOUR], "/v1/friends/request": [50, DAY],
-    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY],
+    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY],
   };
   const t = table[path];
   return t ? { key: path, n: t[0], windowMs: t[1] } : undefined;
@@ -127,10 +127,11 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       version: SERVER_VERSION,
       google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
       push: !!env.FCM_SERVICE_ACCOUNT,
-      calls: false,
+      calls: true,
+      turn: !!(env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN),
       pow_bits: Number(env.POW_BITS ?? 18),
       max_blob: MAX_BLOB,
-      download: env.DOWNLOAD_URL ?? "",
+      download: downloadUrl(env),
     });
   }
 
@@ -278,6 +279,24 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   // Новий телефон, вхід ще не підтверджено: писати й читати можна, змінювати акаунт — ні.
   const guarded = ["/v1/devices/remove", "/v1/password", "/v1/me/keys", "/v1/google/link", "/v1/login/unlock"].includes(path) && m !== "GET";
   if (guarded || (path === "/v1/me" && m === "DELETE")) requireConfirmed(auth);
+
+  // Сервери для дзвінків: STUN завжди; TURN — якщо власник поклав ключ Cloudflare (кроки в server/windows/turn-kroky.txt).
+  if (path === "/v1/turn" && m === "GET") {
+    const stun = { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:443"] };
+    if (!env.CF_TURN_KEY_ID || !env.CF_TURN_API_TOKEN) return json({ ice_servers: [stun], turn: false });
+    try {
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.CF_TURN_API_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ttl: 86400 }),
+      });
+      if (!r.ok) return json({ ice_servers: [stun], turn: false, turn_error: r.status });
+      const j = (await r.json()) as { iceServers?: unknown[] };
+      return json({ ice_servers: j.iceServers ?? [stun], turn: true });
+    } catch {
+      return json({ ice_servers: [stun], turn: false, turn_error: "network" });
+    }
+  }
 
   if (path === "/v1/me" && m === "PUT") {
     const b = await body(req);
@@ -481,6 +500,13 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   if (path === "/v1/inbox" && m === "GET") return json({ messages: await box.inbox(Number(url.searchParams.get("limit") ?? 100)) });
+  // 7.4: один запит замість двох — підтвердити отримане минулого разу і забрати нове.
+  if (path === "/v1/inbox" && m === "POST") {
+    const b = await body(req);
+    const seqs = (Array.isArray(b.ack) ? b.ack : []).map(Number).filter((x: number) => Number.isFinite(x));
+    if (seqs.length) await box.ack(seqs);
+    return json({ messages: await box.inbox(Number(b.limit ?? 100)), acked: seqs.length });
+  }
 
   if (path === "/v1/ack" && m === "POST") {
     const b = await body(req);
@@ -556,14 +582,37 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/ban" && m === "POST") {
       const user = String(b.user ?? "");
       const on = b.on !== false;
-      await g.ban(me, user, on);
+      await g.ban(me, user, on, Math.max(0, Math.min(24 * 365, Number(b.hours) || 0)));
       await groupEvent(env, gid, { event: on ? "banned" : "unbanned", by: me, user }, on ? [user] : []);
       return json({ info: await g.info() });
     }
     if (action === "/bans" && m === "GET") return json({ bans: await g.banList(me) });
+    if (action === "/links" && m === "GET") {
+      const list = await g.links(me);
+      const out = [];
+      for (const l of list) { const i = await dir(env).inviteUses(l.hash); out.push({ hash: l.hash, name: l.name, expires: l.expires, max: l.max, by: l.by, uses: i?.uses ?? 0, valid: i?.valid ?? false }); }
+      return json({ links: out });
+    }
+    if (action === "/links" && m === "POST") {
+      if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
+      const days = Math.max(1, Math.min(365, Number(b.days) || 7));
+      const max = Math.max(1, Math.min(100000, Number(b.max) || 100000));
+      await g.addLink(me, b.hash, cleanName(String(b.name ?? ""), 40) || "Посилання", Date.now() + days * 86400_000, max);
+      await dir(env).addInvite(b.hash, me, "group", gid, days, max);
+      return json({ ok: true });
+    }
+    if (action === "/unlink" && m === "POST") {
+      const hash = String(b.hash ?? "");
+      await g.removeLink(me, hash);
+      await dir(env).removeInviteAny(hash);
+      return json({ ok: true });
+    }
+    if (action === "/seen" && m === "POST") { await g.seen(me, Array.isArray(b.posts) ? b.posts.map(String) : []); return json({ ok: true }); }
+    if (action === "/views" && m === "POST") return json({ views: await g.viewCounts(me, Array.isArray(b.posts) ? b.posts.map(String) : []) });
     if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
-      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean } = {};
+      const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string } = {};
+      if (b.perms !== undefined) p.perms = cleanPerms(b.perms);
       if (b.comments !== undefined) p.comments = !!b.comments;
       if (b.name !== undefined) p.name = cleanName(b.name, 100);
       if (b.about !== undefined) p.about = String(b.about);
@@ -616,6 +665,28 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   }
 
   throw new HttpError(404, "not_found");
+}
+
+/**
+ * Дозволи групи й каналу (розділи 4–6): що можна учасникам і в коментарях. Лише відомі ключі і прості значення.
+ * Вміст повідомлень зашифрований, тож сервер дозволи лише зберігає; ховають кнопки і не показують заборонене програми.
+ */
+const PERM_KEYS = new Set([
+  "m_text", "m_voice", "m_media", "m_files", "m_links", "m_polls", "m_react", "m_topics", "m_share",
+  "c_text", "c_voice", "c_media", "c_files", "c_links", "c_react", "c_who",
+  "views", "sign", "new_links_h", "history",
+]);
+function cleanPerms(v: unknown): string {
+  const out: Record<string, boolean | number | string> = {};
+  if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (!PERM_KEYS.has(k)) continue;
+      if (typeof x === "boolean") out[k] = x;
+      else if (typeof x === "number" && Number.isFinite(x)) out[k] = Math.max(0, Math.min(10000, Math.floor(x)));
+      else if (typeof x === "string" && /^[a-z_]{1,20}$/.test(x)) out[k] = x;
+    }
+  }
+  return JSON.stringify(out);
 }
 
 export default {

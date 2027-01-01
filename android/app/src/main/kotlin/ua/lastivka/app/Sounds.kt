@@ -116,8 +116,10 @@ class SoundsActivity : BaseActivity() {
         type = intent.getStringExtra("type") ?: ""
         chatId = intent.getStringExtra("chat") ?: ""
         body = screen(getString(if (chatId.isNotEmpty()) R.string.chat_sound else R.string.snd_title)) {}
-        build()
     }
+
+    // Список перебудовується щоразу, коли людина повертається: біля кожного виду одразу нова мелодія.
+    override fun onResume() { super.onResume(); build() }
 
     private fun current(): String = if (chatId.isNotEmpty()) m.store.chat(chatId)?.sound.orEmpty() else book.typeSound(type)
 
@@ -142,7 +144,8 @@ class SoundsActivity : BaseActivity() {
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, title)
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, if (cur.isEmpty() || cur == "none") null else Uri.parse(cur))
+                // Стандартний звук — передаємо стандартну мелодію телефона; null означав би «Без звуку».
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, when { cur == "none" -> null; cur.isEmpty() -> RingtoneManager.getDefaultUri(ringtoneType); else -> Uri.parse(cur) })
             try { startActivityForResult(i, REQ_RINGTONE) } catch (e: Exception) { showError(e) }
         })
         body.addView(ui.text(getString(R.string.snd_explain), 15, p.text2))

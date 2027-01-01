@@ -44,7 +44,7 @@ class VoiceRecorder(private val ctx: Context) {
             r.setAudioEncodingBitRate(32000)
             r.setOutputFile(f.absolutePath)
             r.prepare(); r.start()
-            rec = r; file = f; startedAt = System.currentTimeMillis()
+            rec = r; file = f; startedAt = System.currentTimeMillis(); active = true
             Nika.event(ctx, "recording", true)
             true
         } catch (e: Exception) {
@@ -56,7 +56,7 @@ class VoiceRecorder(private val ctx: Context) {
     fun stop(): Pair<File, Long>? {
         val r = rec ?: return null
         val dur = elapsed
-        rec = null
+        rec = null; active = false
         try { r.stop() } catch (e: Exception) { r.release(); release(); file?.delete(); return null }
         r.release(); release()
         return if (dur < 700) { file?.delete(); null } else file!! to dur
@@ -64,7 +64,7 @@ class VoiceRecorder(private val ctx: Context) {
 
     fun cancel() {
         rec?.let { try { it.stop() } catch (e: Exception) { }; it.release() }
-        rec = null
+        rec = null; active = false
         file?.delete()
         release()
     }
@@ -77,6 +77,8 @@ class VoiceRecorder(private val ctx: Context) {
     }
 
     companion object {
+        /** Чи йде запис зараз (для оновлення і Ніки). */
+        @Volatile var active = false
         /** Короткий сигнал перед записом, щоб людина знала, що можна говорити. */
         /** Звук «початок запису» (свій, з перемикачем у «Звуках у чаті»), потім запис. */
         fun beep(ctx: android.content.Context, after: () -> Unit) {
@@ -85,92 +87,6 @@ class VoiceRecorder(private val ctx: Context) {
         }
     }
 }
-
-/** Програвання голосових: швидкість і гучність із налаштувань, підряд одне за одним, біля вуха. */
-object VoicePlayer : SensorEventListener {
-    private var player: MediaPlayer? = null
-    var currentId: String? = null
-        private set
-    private var onDone: (() -> Unit)? = null
-    private var sensorOn = false
-    private var near = false
-    private var ctxRef: Context? = null
-    private var lastFile: File? = null
-
-    val playing: Boolean get() = player?.isPlaying == true
-
-    /** false — файл не відтворюється (пошкоджений або невідомий формат). Програма при цьому не падає. */
-    fun play(ctx: Context, id: String, f: File, done: () -> Unit, forceEarpiece: Boolean = false): Boolean {
-        stop()
-        ctxRef = ctx.applicationContext
-        val m = ctx.app.messenger
-        val speed = (50 + m.setting("voice_speed", "10").toInt() * 5) / 100f
-        val vol = m.setting("voice_volume", "20").toInt() / 20f
-        val earpiece = forceEarpiece || (m.settingBool("voice_earpiece", false) && near)
-        val mp = MediaPlayer()
-        mp.setAudioAttributes(AudioAttributes.Builder()
-            .setUsage(if (earpiece) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        try {
-            mp.setDataSource(f.absolutePath)
-            mp.prepare()
-        } catch (e: Exception) {
-            mp.release()
-            return false
-        }
-        mp.setVolume(vol, vol)
-        try { mp.playbackParams = mp.playbackParams.setSpeed(speed) } catch (e: Exception) { }
-        mp.setOnCompletionListener { stop(); done() }
-        mp.start()
-        player = mp; currentId = id; onDone = done; lastFile = f
-        if (m.settingBool("voice_earpiece", false)) startSensor(ctx)
-        return true
-    }
-
-    fun stop() {
-        player?.let { try { it.stop() } catch (e: Exception) { }; it.release() }
-        player = null; currentId = null
-        stopSensor()
-    }
-
-    fun pauseOrResume(): Boolean {
-        val p = player ?: return false
-        if (p.isPlaying) p.pause() else p.start()
-        return p.isPlaying
-    }
-
-    private fun startSensor(ctx: Context) {
-        if (sensorOn) return
-        val sm = ctx.getSystemService(SensorManager::class.java)!!
-        val s = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY) ?: return
-        sm.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL)
-        sensorOn = true
-    }
-
-    private fun stopSensor() {
-        if (!sensorOn) return
-        ctxRef?.getSystemService(SensorManager::class.java)!!?.unregisterListener(this)
-        sensorOn = false
-    }
-
-    override fun onSensorChanged(e: SensorEvent) {
-        val nowNear = e.values[0] < (e.sensor.maximumRange.coerceAtMost(5f))
-        if (nowNear != near) {
-            near = nowNear
-            // Біля вуха: перемкнути звук на розмовний динамік з того ж місця.
-            val p = player ?: return
-            val pos = p.currentPosition
-            val id = currentId ?: return
-            val f = lastFile ?: return
-            val done = onDone ?: {}
-            val ctx = ctxRef ?: return
-            if (play(ctx, id, f, done)) player?.seekTo(pos)
-        }
-    }
-
-    override fun onAccuracyChanged(s: Sensor, a: Int) {}
-}
-
 
 /**
  * Запис біля вуха (Б1). Слухає датчик наближення і положення телефона, лише поки відкритий чат.
