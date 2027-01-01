@@ -17,6 +17,16 @@ fun main(args: Array<String>) {
     val server = args[0]
     val dir = File(args[1]).also { it.mkdirs() }
     fun mark(name: String, text: String = "") { File(dir, name).writeText(text); println("peer: $name $text") }
+    /** Як until, але не падає: повертає null, якщо вийшов час або телефон пропустив крок (файл skip-<крок>). */
+    fun <T> softUntil(step: String, sec: Int, f: () -> T?): T? {
+        val end = System.currentTimeMillis() + sec * 1000L
+        while (System.currentTimeMillis() < end) {
+            if (File(dir, "skip-$step").exists()) return null
+            try { f()?.let { return it } } catch (e: Exception) { }
+            Thread.sleep(1500)
+        }
+        println("не дочекався: $step"); return null
+    }
     fun waitFile(name: String, sec: Int) { val end = System.currentTimeMillis() + sec * 1000L; while (!File(dir, name).exists()) { if (System.currentTimeMillis() > end) fail("не дочекався $name"); Thread.sleep(500) } }
     fun <T> until(what: String, sec: Int, check: () -> T?): T {
         val end = System.currentTimeMillis() + sec * 1000L
@@ -39,23 +49,23 @@ fun main(args: Array<String>) {
     mark("sent.ok")
 
     // Відповіді з телефона: текст і голосове.
-    until("текст з телефона", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("telefona") } }
-    mark("got-text.ok")
-    until("голосове з телефона", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing } }
-    mark("got-voice.ok")
+    // Якщо крок на телефоні не вийшов, скрипт пише skip-<крок>, і другий телефон іде далі, а не чекає марно.
+    softUntil("s_send", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("telefona") } }?.let { mark("got-text.ok") }
+    softUntil("s_voice", 300) { p.sync(); p.messages(phone).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing } }?.let { mark("got-voice.ok") }
 
     // Програма закрита: повідомлення має прийти сповіщенням.
-    waitFile("closed.ok", 300)
-    p.sendText(phone, "Коли програма закрита")
-    mark("sent-closed.ok")
+    if (softUntil("s_closed", 400) { if (File(dir, "closed.ok").exists()) true else null } != null) {
+        p.sendText(phone, "Коли програма закрита")
+        mark("sent-closed.ok")
+    }
 
     // Група.
-    waitFile("reopened.ok", 300)
-    val g = p.createGroup("Перевірна група", listOf(phone))
-    p.sendText(g.id, "Всім привіт у групі")
-    mark("group.ok", g.id)
-    until("відповідь у групі", 300) { p.sync(); p.messages(g.id).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("grupi") } }
-    mark("got-group.ok")
+    if (softUntil("s_group", 400) { if (File(dir, "reopened.ok").exists()) true else null } != null) {
+        val g = p.createGroup("Перевірна група", listOf(phone))
+        p.sendText(g.id, "Всім привіт у групі")
+        mark("group.ok", g.id)
+        softUntil("s_group", 300) { p.sync(); p.messages(g.id).firstOrNull { it.kind == MsgKind.TEXT && !it.outgoing && it.text.contains("grupi") } }?.let { mark("got-group.ok") }
+    }
     mark("peer-done.ok")
 }
 

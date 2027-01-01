@@ -71,8 +71,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34).
-        api: [26, 34]
+        # Найстаріший підтримуваний Android 8 (API 26) і Android 14 (API 34) на звичайному екрані (Pixel 6),
+        # і окремо малий екран (Nexus One, 480×800): до кожної кнопки має бути можливо догорнути.
+        include:
+          - { api: 26, profile: pixel_6, name: api26, malyi: "0" }
+          - { api: 34, profile: pixel_6, name: api34, malyi: "0" }
+          - { api: 34, profile: "Nexus One", name: api34-malyi, malyi: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -97,29 +101,30 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Перевірка на віртуальному телефоні (API ${{ matrix.api }})
+      - name: Перевірка на віртуальному телефоні (${{ matrix.name }})
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          profile: ${{ matrix.profile }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
-          script: bash tools/emulator/check.sh
+          script: MALYI=${{ matrix.malyi }} bash tools/emulator/check.sh
       - name: Якщо віртуальний телефон не запустився — так і записати у звіт
         if: always()
         run: |
           mkdir -p build/perevirka
           if [ ! -s build/perevirka/zvit.txt ]; then
-            echo "НЕ ВИЙШЛО: віртуальний телефон (API ${{ matrix.api }}) не запустився або перевірка не почалася." > build/perevirka/zvit.txt
+            echo "НЕ ВИЙШЛО: віртуальний телефон (${{ matrix.name }}) не запустився або перевірка не почалася." > build/perevirka/zvit.txt
             echo "RESULT: FAIL" >> build/perevirka/zvit.txt
           fi
-          sed -i "1i Віртуальний телефон: Android API ${{ matrix.api }}" build/perevirka/zvit.txt
-          cp build/perevirka/zvit.txt "build/perevirka/zvit-api${{ matrix.api }}.txt"
+          sed -i "1i Віртуальний телефон: Android API ${{ matrix.api }}, екран ${{ matrix.profile }}" build/perevirka/zvit.txt
+          cp build/perevirka/zvit.txt "build/perevirka/zvit-${{ matrix.name }}.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: perevirka-telefona-api${{ matrix.api }}
+          name: perevirka-telefona-${{ matrix.name }}
           path: |
             build/perevirka
             !build/perevirka/lastivka-perevirka.apk
