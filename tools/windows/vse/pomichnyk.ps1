@@ -19,6 +19,12 @@ switch ($cmd) {
     $sha = [Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)
     [IO.File]::WriteAllText((Join-Path $a1 'vidbytok-sha256.txt'), (($sha | ForEach-Object { $_.ToString('X2') }) -join ':'))
   }
+  'random' {
+    # 48 випадкових знаків для секрету сервера; лише в канал, не на екран.
+    $bytes = New-Object byte[] 36
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    [Console]::Out.Write([Convert]::ToBase64String($bytes))
+  }
   'b64' { [Console]::Out.Write([Convert]::ToBase64String([IO.File]::ReadAllBytes($a1))) }
   'text' { [Console]::Out.Write(([IO.File]::ReadAllText($a1)).Trim()) }
   'url' {
