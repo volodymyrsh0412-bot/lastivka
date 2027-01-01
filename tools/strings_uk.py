@@ -383,7 +383,7 @@ S = {
     "call_back": "Задня камера",
     "call_connected": "З’єднано",
     "call_preparing": "Готую дзвінок",
-    "call_ringing": "Дзвоню",
+    "call_ringing": "Дзвонить",
     "call_connecting": "З’єдную",
     "state_on": "увімкнено",
     "state_off": "вимкнено",

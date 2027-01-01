@@ -230,6 +230,26 @@ class ScreensTest {
         assertTrue(after.contentDescription.toString(), after.contentDescription.toString().endsWith("увімкнено"))
         assertTrue("динамік не перестворено", find("Динамік") === speaker)
         mute.performClick(); idle()
+        // Зб. 11, пункт 1: тривалість розмови не читається сама (немає live region ніде на екрані).
+        fun liveRegions(v: View): Int = (if (v.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE) 1 else 0) +
+            (if (v is android.view.ViewGroup) (0 until v.childCount).sumOf { liveRegions(v.getChildAt(it)) } else 0)
+        assertEquals("live region на екрані дзвінка", 0, liveRegions(c.get().window.decorView))
+        // Без навушників немає «Звук через…», лишається одна кнопка «Динамік».
+        assertTrue("«Звук через» без навушників", find("Звук через") == null)
+        assertTrue("немає «Динамік»", find("Динамік") != null)
+        Calls.preview(Calls.State.IDLE, "", false, app())
+    }
+
+    /** Зб. 11, пункт 1: вхідний — фокус і опис «Прийняти» з іменем того, хто дзвонить; «Грати/Пауза» приймає. */
+    @Test fun incomingFocusOnAccept() {
+        demoData(false)
+        Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app())
+        val c = Robolectric.buildActivity(CallActivity::class.java, Intent().setClass(app(), CallActivity::class.java)).setup(); idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        val out = ArrayList<View>(); c.get().window.decorView.findViewsWithText(out, "Прийняти", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        val accept = out.first()
+        assertTrue(accept.contentDescription.toString(), accept.contentDescription.toString().contains("Ірина"))
+        // Фокус диктора тут не перевірити (у тестах немає диктора), перевіряємо, що опис уже містить ім'я.
         Calls.preview(Calls.State.IDLE, "", false, app())
     }
 

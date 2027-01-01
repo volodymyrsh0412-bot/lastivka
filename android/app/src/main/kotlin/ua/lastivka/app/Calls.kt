@@ -235,6 +235,7 @@ object Calls {
         CallNotifier.incoming(app, quiet)
         // Програма відкрита — одразу екран дзвінка (сповіщення на весь екран Android показує лише при вимкненому екрані).
         if (app.inForeground) try { app.startActivity(Intent(app, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+        startSession()
         if (!quiet) startRinging()
         // Зб. 10, 14А: знак «дзвоню» тому, хто дзвонить (навіть у «Не турбувати»: дзвінок показано, хоч і без звуку).
         app.bg { try { m.callRinging(e.peer, e.callId) } catch (ex: Exception) { } }
@@ -431,6 +432,8 @@ object Calls {
     private var near = false
 
     private fun headsetRoute(ctx: Context): Route? = routes(ctx).firstOrNull { it.id >= 0 }
+    /** Зб. 11: «Звук через…» потрібен лише з навушниками чи Bluetooth. */
+    fun hasHeadset(ctx: Context) = headsetRoute(ctx) != null
 
     private fun setupAudio(ctx: Context) {
         val am = ctx.getSystemService(AudioManager::class.java) ?: return
@@ -630,10 +633,59 @@ object Calls {
 
     private fun fail(text: String) = main.post { if (active) finish("failed", text) }
 
+    // ------------------------------------------------------------ MediaSession: подвійний дотик двома пальцями, кнопка навушників
+
+    private var session: android.media.session.MediaSession? = null
+
+    /**
+     * Зб. 11: поки дзвонить або триває розмова, активна сесія «грає». Диктор (подвійний дотик двома пальцями — «Грати/Пауза»)
+     * і кнопка навушників приходять сюди: дзвонить — прийняти, розмова — завершити.
+     */
+    private fun startSession() {
+        if (session != null) return
+        try {
+            session = android.media.session.MediaSession(app, "lastivka-call").apply {
+                setCallback(object : android.media.session.MediaSession.Callback() {
+                    override fun onMediaButtonEvent(i: Intent): Boolean {
+                        val k = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                        if (k == null || k.action != android.view.KeyEvent.ACTION_DOWN || k.repeatCount > 0) return true
+                        when (k.keyCode) {
+                            android.view.KeyEvent.KEYCODE_HEADSETHOOK, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                            android.view.KeyEvent.KEYCODE_MEDIA_PLAY, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> mediaKey()
+                        }
+                        return true
+                    }
+                    override fun onPlay() { mediaKey() }
+                    override fun onPause() { mediaKey() }
+                })
+                setPlaybackState(android.media.session.PlaybackState.Builder()
+                    .setActions(android.media.session.PlaybackState.ACTION_PLAY_PAUSE or android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE)
+                    .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f).build())
+                isActive = true
+            }
+        } catch (e: Exception) { session = null }
+    }
+
+    /** Те, що робить «Грати/Пауза» під час дзвінка. Для перевірок теж кличеться напряму. */
+    fun mediaKey() {
+        main.post {
+            when {
+                state == State.RINGING_IN -> {
+                    if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && (!video || app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)) accept(app)
+                    else try { app.startActivity(Intent(app, CallActivity::class.java).putExtra("accept", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+                }
+                active -> hangUp()
+            }
+        }
+    }
+
+    private fun stopSession() { try { session?.isActive = false; session?.release() } catch (e: Exception) { }; session = null }
+
     // ------------------------------------------------------------ початок і кінець
 
     private fun started(ctx: Context) {
         VoicePlayer.pause()
+        startSession()
         try { Nika.event(ctx, "call", true) } catch (e: Exception) { }
         CallService.start(ctx)
     }
@@ -660,7 +712,7 @@ object Calls {
         endText = text
         state = State.ENDED
         main.removeCallbacks(timeoutOut); main.removeCallbacks(timeoutIn); main.removeCallbacks(connectTimeout); main.removeCallbacks(disconnectTimeout)
-        stopRinging(); CallNotifier.cancel(app)
+        stopRinging(); CallNotifier.cancel(app); stopSession()
         gatherDone = null
         try { capturer?.stopCapture() } catch (e: Exception) { }
         try { capturer?.dispose() } catch (e: Exception) { }
@@ -896,8 +948,8 @@ class CallActivity : BaseActivity() {
         if (intent.getBooleanExtra("accept", false)) acceptWithPermission()
     }
 
-    override fun onStart() { super.onStart(); Calls.addListener(listener); render(); status.post(tick) }
-    override fun onStop() { super.onStop(); Calls.removeListener(listener); status.removeCallbacks(tick) }
+    override fun onStart() { super.onStart(); Calls.addListener(listener); render(); status.post(tick); try { getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(devices, null) } catch (e: Exception) { } }
+    override fun onStop() { super.onStop(); Calls.removeListener(listener); status.removeCallbacks(tick); try { getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(devices) } catch (e: Exception) { } }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -921,7 +973,8 @@ class CallActivity : BaseActivity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(20), ui.dp(32), ui.dp(20), ui.dp(24)) }
         nameView = TextView(this).apply { text = Calls.name(); textSize = 28f; setTextColor(white); setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }
-        status = TextView(this).apply { textSize = 19f; setTextColor(0xFFDDE7F5.toInt()); gravity = Gravity.CENTER; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        // Зб. 11: без live region — інакше диктор щосекунди читає хвилини розмови. Час каже, лише коли наведуть палець.
+        status = TextView(this).apply { textSize = 19f; setTextColor(0xFFDDE7F5.toInt()); gravity = Gravity.CENTER; isFocusable = true }
         col.addView(nameView); col.addView(status)
         col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         grid = GridLayout(this).apply { columnCount = 3 }
@@ -984,7 +1037,8 @@ class CallActivity : BaseActivity() {
         }
         // Склад кнопок будується лише тоді, коли міняється вид: «дзвонить» або «розмова» (з відео чи без).
         // Далі міняється тільки стан кнопок на тих самих місцях.
-        val key = if (s == Calls.State.RINGING_IN) "in" else if (Calls.video) "talk-video" else "talk"
+        val head = Calls.hasHeadset(this)
+        val key = if (s == Calls.State.RINGING_IN) "in" else (if (Calls.video) "talk-video" else "talk") + if (head) "-head" else ""
         if (key != layoutKey) {
             grid.removeAllViews(); endBox.removeAllViews(); cells.clear(); layoutKey = key
             if (s == Calls.State.RINGING_IN) {
@@ -992,9 +1046,10 @@ class CallActivity : BaseActivity() {
                 grid.addView(cell("reply", R.drawable.ic_chat) { replyDialog() })
                 grid.addView(cell("accept", R.drawable.ic_call) { acceptWithPermission() })
             } else {
+                // «Динамік, увімкнено/вимкнено»: подвійний дотик одразу перемикає, без списку.
                 grid.addView(cell("speaker", R.drawable.ic_volume_up) { Calls.toggleSpeaker(this) })
                 grid.addView(cell("mute", R.drawable.ic_mic_off) { Calls.toggleMute(); say(getString(if (Calls.muted) R.string.call_mic_off else R.string.call_mic_on)) })
-                grid.addView(cell("route", R.drawable.ic_headset) { chooseRoute() })
+                if (head) grid.addView(cell("route", R.drawable.ic_headset) { chooseRoute() })
                 if (Calls.video) {
                     grid.addView(cell("camera", R.drawable.ic_videocam) { Calls.toggleCamera() })
                     grid.addView(cell("flip", R.drawable.ic_flip_camera) { Calls.flipCamera(); say(getString(if (Calls.frontCamera) R.string.call_front else R.string.call_back)) })
@@ -1003,17 +1058,38 @@ class CallActivity : BaseActivity() {
             }
         }
         if (s == Calls.State.RINGING_IN) {
-            setCell("reject", getString(R.string.call_reject)); setCell("reply", getString(R.string.call_reply_message)); setCell("accept", getString(R.string.call_accept))
-            if (shownState != s) say(getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, Calls.name()))
+            setCell("reject", getString(R.string.call_reject)); setCell("reply", getString(R.string.call_reply_message))
+            // Зб. 11: фокус на «Прийняти», і в тому самому реченні один раз — хто дзвонить.
+            val who = getString(if (Calls.video) R.string.call_incoming_video else R.string.call_incoming_voice, Calls.name())
+            if (shownState != s) {
+                setCell("accept", getString(R.string.call_accept))
+                cells["accept"]?.box?.let { b ->
+                    b.contentDescription = who + ". " + getString(R.string.call_accept)
+                    b.postDelayed({ b.requestFocus(); b.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }, 300)
+                    b.postDelayed({ if (Calls.state == Calls.State.RINGING_IN) b.contentDescription = getString(R.string.call_accept) }, 6000)
+                }
+            }
         } else {
             setCell("speaker", getString(R.string.call_speaker), Calls.speakerOn)
             setCell("mute", getString(R.string.call_mute), Calls.muted)
-            setCell("route", if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel))
+            if (head) setCell("route", if (Calls.routeLabel.isEmpty()) getString(R.string.call_route) else getString(R.string.call_route_now, Calls.routeLabel))
             if (Calls.video) { setCell("camera", getString(R.string.call_camera), Calls.cameraOn); setCell("flip", getString(R.string.call_flip)) }
             setCell("end", getString(R.string.call_end))
         }
-        if (shownState != s && s == Calls.State.CONNECTED) say(getString(R.string.call_connected))
+        // Самі оголошуються лише зміни стану: «З'єдную», «Дзвонить», «Телефон співрозмовника поки не відповідає», «З'єднано».
+        val stage = when (s) {
+            Calls.State.PREPARING, Calls.State.CONNECTING -> getString(R.string.call_connecting)
+            Calls.State.RINGING_OUT -> getString(when (Calls.ringStage) { 1 -> R.string.call_ringing; 2 -> R.string.call_no_ring_sign; else -> R.string.call_connecting })
+            Calls.State.CONNECTED -> getString(R.string.call_connected)
+            else -> ""
+        }
+        if (stage.isNotEmpty() && stage != spoken) { spoken = stage; say(stage) }
         shownState = s
+    }
+    private var spoken = ""
+    private val devices = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(a: Array<out android.media.AudioDeviceInfo>?) { render() }
+        override fun onAudioDevicesRemoved(a: Array<out android.media.AudioDeviceInfo>?) { render() }
     }
 
     private fun updateStatus() {

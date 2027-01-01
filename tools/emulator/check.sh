@@ -533,7 +533,7 @@ s_call_sound() {
   echo reject > "$PEER/ring-a.go"
   tap "Голосовий виклик"; call_explain_ok
   waitpeer ring-a.ok 60
-  waitfor "Дзвоню" 15 || die "Після знака «дзвоню» на екрані немає «Дзвоню»."
+  waitfor "Дзвонить" 15 || die "Після знака «дзвоню» на екрані немає «Дзвонить»."
   shot dzvinok-dzvoniu-hudky
   waitpeer ring-a-rejected.ok 30
   waitfor "відхиляє дзвінок" 20
@@ -566,7 +566,7 @@ s_call_sound() {
   echo none > "$PEER/ring-b.go"
   tap "Голосовий виклик"; call_explain_ok
   waitpeer ring-b.ok 60
-  waitfor "Дзвоню" 15
+  waitfor "Дзвонить" 15
   waitfor "Не відповідає" 70 || die "За 45 с дзвінок без відповіді не завершився."
   audio_normal "виклик без відповіді"
   # 6. Миттєве завершення: «Голосовий виклик» і одразу «Завершити».

@@ -383,7 +383,7 @@
     <string name="call_back">Задня камера</string>
     <string name="call_connected">З’єднано</string>
     <string name="call_preparing">Готую дзвінок</string>
-    <string name="call_ringing">Дзвоню</string>
+    <string name="call_ringing">Дзвонить</string>
     <string name="call_connecting">З’єдную</string>
     <string name="state_on">увімкнено</string>
     <string name="state_off">вимкнено</string>
