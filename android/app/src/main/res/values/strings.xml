@@ -30,6 +30,16 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="admin_rights">Права адміністратора</string>
+    <string name="admin_rights_title">Що може %1$s</string>
+    <string name="right_info">Міняти назву, опис і налаштування</string>
+    <string name="right_members">Додавати, вилучати й блокувати учасників</string>
+    <string name="right_links">Керувати посиланнями-запрошеннями</string>
+    <string name="right_admins">Призначати адміністраторів</string>
+    <string name="right_delete">Видаляти всі повідомлення учасника</string>
+    <string name="right_pin">Закріплювати повідомлення</string>
+    <string name="member_limits">Що можна цьому учасникові</string>
+    <string name="member_limits_title">Що може надсилати %1$s</string>
     <string name="diag_fullscreen">Дзвінки на заблокованому екрані</string>
     <string name="voice_choice_title">Голосове, %1$d с</string>
     <string name="battery_title">Працювати без обмежень батареї</string>

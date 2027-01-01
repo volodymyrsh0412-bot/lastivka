@@ -428,6 +428,36 @@ class MessengerTest {
         assertEquals(2, a.viewCounts(g.id, listOf(post.msgId))[post.msgId])
     }
 
+    /** 6.2 (зб. 10): окремі права адміністратора і обмеження окремого учасника. */
+    @Test fun adminRightsAndMemberLimits() {
+        val a = phone("Аня"); val b = phone("Богдан"); val c = phone("Вірко"); friends(a, b); friends(a, c)
+        val g = a.createGroup("Правила", listOf(b.userId, c.userId)); b.sync(); c.sync()
+        a.groupSetRole(g.id, b.userId, true); b.refreshGroup(g.id)
+        // Новий адміністратор має всі права, як раніше.
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        // Власник забирає право блокувати і вилучати.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject().put("members", false)); b.refreshGroup(g.id)
+        assertFalse(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "info"))
+        assertFailsWith<Exception> { b.groupBan(g.id, c.userId, true) }
+        assertFailsWith<Exception> { b.groupRemove(g.id, c.userId) }
+        b.groupUpdate(g.id, org.json.JSONObject().put("about", "можна"))   // назва й опис — можна
+        // Лише власник міняє права.
+        assertFailsWith<Exception> { b.groupSetRights(g.id, b.userId, org.json.JSONObject()) }
+        // Обмеження учасника: Вірко не може надсилати голосові, текст — може.
+        a.groupSetMemberPerms(g.id, c.userId, org.json.JSONObject().put("m_voice", false)); c.refreshGroup(g.id)
+        val gc = c.store.group(g.id)!!
+        assertFalse(gc.memberMay(c.userId, "voice")); assertTrue(gc.memberMay(c.userId, "text"))
+        // Адміністратор без права «учасники» не може обмежувати учасників.
+        assertFailsWith<Exception> { b.groupSetMemberPerms(g.id, c.userId, org.json.JSONObject()) }
+        // Права повернули — знову можна.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject()); b.refreshGroup(g.id)
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "members"))
+        // Зняли адміністратора — його права забуто.
+        a.groupSetRights(g.id, b.userId, org.json.JSONObject().put("pin", false)); a.groupSetRole(g.id, b.userId, false); a.groupSetRole(g.id, b.userId, true); b.refreshGroup(g.id)
+        assertTrue(b.store.group(g.id)!!.adminMay(b.userId, "pin"))
+    }
+
     /** Зб. 10, розділ 1: після обриву зв'язок відновлюється сам, і все, що прийшло за цей час, забирається. */
     @Test fun reconnectsAfterDropAndSyncs() {
         val a = phone("Аня"); val b = phone("Богдан"); friends(a, b)

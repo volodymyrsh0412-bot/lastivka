@@ -46,6 +46,51 @@ export class Group extends DurableObject<Env> {
     if (r !== "owner" && r !== "admin") throw new HttpError(403, "not_admin");
   }
 
+  /**
+   * 6.2 (зб. 10): окремі права кожного адміністратора. Зберігаються в meta як rights_<user>.
+   * Чого немає — дозволено, тож адміністратори старих груп мають усі права, як і раніше.
+   * info — назва, опис і налаштування; members — додавати, вилучати, блокувати, заявки, обмеження учасників;
+   * links — посилання-запрошення; admins — призначати адміністраторів; delete — видаляти чужі повідомлення; pin — закріплювати.
+   */
+  private rights(user: string): Record<string, boolean> {
+    try { return JSON.parse(this.get("rights_" + user) ?? "{}"); } catch { return {}; }
+  }
+
+  private requireRight(user: string, right: string) {
+    const r = this.role(user);
+    if (r === "owner") return;
+    if (r !== "admin") throw new HttpError(403, "not_admin");
+    if (this.rights(user)[right] === false) throw new HttpError(403, "no_right");
+  }
+
+  private forget(user: string) { this.set("rights_" + user, null); this.set("mperm_" + user, null); }
+
+  private mapOf(prefix: string): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const row of this.sql.exec("SELECT k, v FROM meta WHERE k LIKE ?", prefix + "%").toArray()) {
+      try { out[(row.k as string).slice(prefix.length)] = JSON.parse(row.v as string); } catch { /* пропустити зіпсоване */ }
+    }
+    return out;
+  }
+
+  /** Лише власник міняє права адміністратора. */
+  async setRights(by: string, user: string, rights: string) {
+    if (this.role(by) !== "owner") throw new HttpError(403, "not_owner");
+    if (this.role(user) !== "admin") throw new HttpError(400, "not_admin_target");
+    this.set("rights_" + user, rights === "{}" ? null : rights);
+    this.log(by, "rights", user);
+    return this.info();
+  }
+
+  /** Обмеження окремого учасника (ключі m_*): false — не можна, незалежно від загальних дозволів групи. */
+  async setMemberPerms(by: string, user: string, perms: string) {
+    this.requireRight(by, "members");
+    if (this.role(user) !== "member") throw new HttpError(400, "not_member_target");
+    this.set("mperm_" + user, perms === "{}" ? null : perms);
+    this.log(by, "member_perms", user);
+    return this.info();
+  }
+
   async create(id: string, owner: string, ownerName: string, name: string) {
     if (this.get("id")) throw new HttpError(409, "exists");
     this.set("id", id);
@@ -75,6 +120,9 @@ export class Group extends DurableObject<Env> {
       comments: this.get("comments") !== "0",
       /** Дозволи як текст JSON (програма розбирає сама). */
       perms: this.get("perms") ?? "{}",
+      /** 6.2: права адміністраторів і обмеження учасників, як текст JSON {користувач: {...}}. */
+      rights: JSON.stringify(this.mapOf("rights_")),
+      mperms: JSON.stringify(this.mapOf("mperm_")),
       requests: this.sql.exec("SELECT COUNT(*) AS n FROM requests").one().n as number,
       members: this.sql.exec("SELECT user, role, name, joined FROM members ORDER BY joined").toArray(),
     };
@@ -125,7 +173,7 @@ export class Group extends DurableObject<Env> {
 
   async canAdd(user: string) {
     const r = this.role(user);
-    return r === "owner" || r === "admin" || (r === "member" && this.get("members_add") === "1");
+    return r === "owner" || (r === "admin" && this.rights(user).members !== false) || (r === "member" && this.get("members_add") === "1");
   }
 
   async isBanned(user: string) {
@@ -148,12 +196,12 @@ export class Group extends DurableObject<Env> {
   }
 
   async requestList(by: string) {
-    this.requireAdmin(by);
+    this.requireRight(by, "members");
     return this.sql.exec("SELECT user, name, ts FROM requests ORDER BY ts").toArray();
   }
 
   async answerRequest(by: string, user: string, ok: boolean) {
-    this.requireAdmin(by);
+    this.requireRight(by, "members");
     const r = this.sql.exec("SELECT name FROM requests WHERE user = ?", user).toArray();
     if (!r.length) return false;
     this.sql.exec("DELETE FROM requests WHERE user = ?", user);
@@ -163,7 +211,7 @@ export class Group extends DurableObject<Env> {
   }
 
   async ban(by: string, user: string, on: boolean, hours = 0) {
-    this.requireAdmin(by);
+    this.requireRight(by, "members");
     this.set("ban_until_" + user, on && hours > 0 ? String(now() + hours * 3600_000) : null);
     if (on) {
       if (this.role(user) === "owner") throw new HttpError(403, "owner");
@@ -171,20 +219,21 @@ export class Group extends DurableObject<Env> {
       this.sql.exec("INSERT OR REPLACE INTO bans VALUES (?, ?, ?)", user, by, now());
       this.sql.exec("DELETE FROM members WHERE user = ?", user);
       this.sql.exec("DELETE FROM requests WHERE user = ?", user);
+      this.forget(user);
       this.log(by, "banned", user);
     } else { this.sql.exec("DELETE FROM bans WHERE user = ?", user); this.log(by, "unbanned", user); }
     return this.info();
   }
 
   async banList(by: string) {
-    this.requireAdmin(by);
+    this.requireRight(by, "members");
     const list = this.sql.exec("SELECT user, by, ts FROM bans ORDER BY ts DESC").toArray();
     return list.map((b) => ({ ...b, until: Number(this.get("ban_until_" + String(b.user)) ?? 0) }));
   }
 
   /** Кілька посилань-запрошень (6.3): назва, строк, скільки разів. Самі коди лише в того, хто створив. */
   async addLink(by: string, hash: string, name: string, expires: number, max: number) {
-    this.requireAdmin(by);
+    this.requireRight(by, "links");
     const list = JSON.parse(this.get("links") ?? "[]") as { hash: string; name: string; expires: number; max: number; by: string }[];
     if (list.length >= 30) throw new HttpError(429, "too_many_links");
     list.push({ hash, name: name.slice(0, 40), expires, max, by });
@@ -193,13 +242,13 @@ export class Group extends DurableObject<Env> {
   }
 
   async links(by: string) {
-    this.requireAdmin(by);
+    this.requireRight(by, "links");
     const list = JSON.parse(this.get("links") ?? "[]") as { hash: string; name: string; expires: number; max: number; by: string }[];
     return list.filter((l) => l.expires > now() - 7 * 24 * 3600_000);
   }
 
   async removeLink(by: string, hash: string) {
-    this.requireAdmin(by);
+    this.requireRight(by, "links");
     const list = JSON.parse(this.get("links") ?? "[]") as { hash: string }[];
     this.set("links", JSON.stringify(list.filter((l) => l.hash !== hash)));
     this.log(by, "link_removed", "");
@@ -244,11 +293,12 @@ export class Group extends DurableObject<Env> {
     const target = this.role(user);
     if (!target) return this.info();
     if (by !== user) {
-      this.requireAdmin(by);
+      this.requireRight(by, "members");
       if (target === "owner") throw new HttpError(403, "owner");
       if (target === "admin" && this.role(by) !== "owner") throw new HttpError(403, "not_owner");
     }
     this.sql.exec("DELETE FROM members WHERE user = ?", user);
+    this.forget(user);
     if (by !== user) this.log(by, "removed", user);
     if (target === "owner") {
       // Власник вийшов: власником стає найстаріший адміністратор або учасник.
@@ -261,15 +311,16 @@ export class Group extends DurableObject<Env> {
   async setRole(by: string, user: string, role: Role) {
     if (role === "owner") throw new HttpError(400, "bad_role");
     const byRole = this.role(by);
-    if (byRole !== "owner" && !(byRole === "admin" && role === "admin")) throw new HttpError(403, "not_owner");
+    if (byRole !== "owner" && !(byRole === "admin" && role === "admin" && this.rights(by).admins !== false)) throw new HttpError(403, "not_owner");
     if (this.role(user) === "owner") throw new HttpError(403, "owner");
     this.sql.exec("UPDATE members SET role = ? WHERE user = ?", role, user);
+    this.forget(user);
     this.log(by, role === "admin" ? "made_admin" : "removed_admin", user);
     return this.info();
   }
 
   async update(by: string, p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string }) {
-    this.requireAdmin(by);
+    this.requireRight(by, "info");
     if (p.name) this.set("name", p.name);
     if (p.about !== undefined) this.set("about", p.about.slice(0, 300));
     if (p.only_admins_write !== undefined) this.set("only_admins_write", p.only_admins_write ? "1" : "0");
@@ -288,7 +339,7 @@ export class Group extends DurableObject<Env> {
   }
 
   async setInvite(by: string, hash: string | null) {
-    this.requireAdmin(by);
+    this.requireRight(by, "links");
     const old = this.get("invite");
     this.set("invite", hash);
     return { old };

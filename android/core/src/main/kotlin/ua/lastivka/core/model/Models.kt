@@ -192,14 +192,27 @@ data class GroupInfo(
     var comments: Boolean = true,
     /** Дозволи учасникам і в коментарях (розділи 4–6). Ключі: m_text, m_voice, … c_who, views, sign, new_links_h, history. */
     var perms: JSONObject = JSONObject(),
+    /** 6.2 (зб. 10): права адміністраторів {користувач: {info, members, links, admins, delete, pin: false}}. Чого немає — дозволено. */
+    var rights: JSONObject = JSONObject(),
+    /** 6.2: обмеження окремих учасників {користувач: {m_text, m_voice, …: false}}. */
+    var mperms: JSONObject = JSONObject(),
 ) {
+    /** Чи має адміністратор це право. Власник — усі права, учасник — жодного. */
+    fun adminMay(user: String, right: String): Boolean = when (role(user)) {
+        "owner" -> true
+        "admin" -> rights.optJSONObject(user)?.optBoolean(right, true) ?: true
+        else -> false
+    }
+    /** Обмеження одного учасника: false — не можна, навіть якщо в групі можна. */
+    fun memberLimit(user: String, key: String): Boolean = mperms.optJSONObject(user)?.optBoolean(key, true) ?: true
+
     /** Дозвіл: якщо ключа немає — значення від початку. */
     fun perm(key: String, def: Boolean = true): Boolean = perms.optBoolean(key, def)
     fun permNum(key: String, def: Int): Int = if (perms.has(key)) perms.optInt(key, def) else def
     fun permStr(key: String, def: String): String = perms.optString(key, def).ifEmpty { def }
 
     /** Чи може учасник user надіслати таке в групу (адміністраторам можна все). kind: text, voice, media, files, links, polls, react, share. */
-    fun memberMay(user: String, kind: String): Boolean = isAdmin(user) || perm("m_$kind")
+    fun memberMay(user: String, kind: String): Boolean = isAdmin(user) || (perm("m_$kind") && memberLimit(user, "m_$kind"))
 
     /** Новачок (6.6): перші new_links_h годин (від початку 24) після вступу не може надсилати посилання. */
     fun linksBlocked(user: String, now: Long): Boolean {
@@ -217,7 +230,7 @@ data class GroupInfo(
         return JSONObject().put("id", id).put("name", name).put("about", about).put("members", arr).put("oaw", onlyAdminsWrite)
             .put("op", outPickle).put("os", outSession).put("om", outMembers).put("oc", outCount).put("left", left).put("inv", inviteCode)
             .put("slow", slow).put("appr", approve).put("madd", membersAdd).put("mpin", membersPin).put("req", requests).put("chan", channel).put("cmts", comments)
-            .put("perms", perms)
+            .put("perms", perms).put("rights", rights).put("mperms", mperms)
     }
 
     companion object {
@@ -230,6 +243,8 @@ data class GroupInfo(
             g.slow = o.optInt("slow"); g.approve = o.optBoolean("appr"); g.membersAdd = o.optBoolean("madd"); g.membersPin = o.optBoolean("mpin"); g.requests = o.optInt("req")
             g.channel = o.optBoolean("chan"); g.comments = o.optBoolean("cmts", true)
             g.perms = o.optJSONObject("perms") ?: JSONObject()
+            g.rights = o.optJSONObject("rights") ?: JSONObject()
+            g.mperms = o.optJSONObject("mperms") ?: JSONObject()
             return g
         }
 
@@ -245,6 +260,8 @@ data class GroupInfo(
             g.channel = o.optBoolean("channel", g.channel); g.comments = o.optBoolean("comments", g.comments)
             // Старий сервер дозволів не надсилає: лишаємо, що було. Новий — текст JSON.
             when (val pv = o.opt("perms")) { is String -> try { g.perms = JSONObject(pv) } catch (e: Exception) { }; is JSONObject -> g.perms = pv }
+            when (val pv = o.opt("rights")) { is String -> try { g.rights = JSONObject(pv) } catch (e: Exception) { }; is JSONObject -> g.rights = pv }
+            when (val pv = o.opt("mperms")) { is String -> try { g.mperms = JSONObject(pv) } catch (e: Exception) { }; is JSONObject -> g.mperms = pv }
             g.members.clear()
             val arr = o.optJSONArray("members") ?: JSONArray()
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { g.members.add(GroupMember(it.getString("user"), it.optString("name"), it.optString("role", "member"), it.optLong("joined"))) }

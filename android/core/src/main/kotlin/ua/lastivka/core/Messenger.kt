@@ -781,7 +781,7 @@ class Messenger(
     /** Вмикає або вимикає автовидалення для чату. У групі — лише адміністратор. */
     fun setChatTtl(chatId: String, ttl: Long) {
         val g = store.group(chatId)
-        if (g != null && !g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        if (g != null && !g.adminMay(userId, "info")) throw IllegalStateException("not_admin")
         val chat = store.chat(chatId) ?: return
         chat.ttl = ttl.coerceAtLeast(0); store.saveChat(chat)
         addSystemMessage(chatId, ttlLine("Ви", chat.ttl).replace("Ви вимкнув", "Ви вимкнули").replace("Ви увімкнув", "Ви увімкнули"))
@@ -818,7 +818,7 @@ class Messenger(
     /** Закріпити або відкріпити повідомлення в чаті. У групі — лише адміністратор. */
     fun pinMessage(m: Message, on: Boolean) {
         val g = store.group(m.chatId)
-        if (g != null && !g.isAdmin(userId) && !g.membersPin) throw IllegalStateException("not_admin")
+        if (g != null && !g.adminMay(userId, "pin") && !g.membersPin) throw IllegalStateException("not_admin")
         applyPin(m.chatId, m.msgId, on)
         sendToChat(m.chatId, basePayload("pin", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("on", on))
     }
@@ -1368,7 +1368,7 @@ class Messenger(
             "purge" -> if (group != null) {
                 val g = store.group(group) ?: return
                 val target = p.optString("user")
-                if (!g.isAdmin(sender) || target == userId || (g.isAdmin(target) && g.role(sender) != "owner")) return
+                if (!g.adminMay(sender, "delete") || target == userId || (g.isAdmin(target) && g.role(sender) != "owner")) return
                 applyPurge(group, target)
             }
             "cmt_off" -> if (group != null) {
@@ -1385,7 +1385,7 @@ class Messenger(
             "call_offer", "call_answer", "call_end" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
-                if (g != null && !g.isAdmin(sender) && !g.membersPin) return
+                if (g != null && !g.adminMay(sender, "pin") && !g.membersPin) return
                 applyPin(chatId, p.getString("target"), p.optBoolean("on", true))
             }
             "ping" -> { /* нова сесія встановлена */ }
@@ -1548,12 +1548,15 @@ class Messenger(
     fun groupRequests(id: String): List<JSONObject> = api.get("/v1/groups/$id/requests").getJSONArray("requests").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     fun groupAnswer(id: String, user: String, ok: Boolean) = onGroupInfo(id, api.post("/v1/groups/$id/answer", JSONObject().put("user", user).put("ok", ok)).getJSONObject("info"), null)
     /** Заборона (6.5): hours = 0 — назавжди, інакше на стільки годин. */
+    /** 6.2: права адміністратора (власник) і обмеження учасника. false — заборонено. */
+    fun groupSetRights(id: String, user: String, rights: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/rights", JSONObject().put("user", user).put("rights", rights)).getJSONObject("info"), null)
+    fun groupSetMemberPerms(id: String, user: String, perms: JSONObject) = onGroupInfo(id, api.post("/v1/groups/$id/mperms", JSONObject().put("user", user).put("perms", perms)).getJSONObject("info"), null)
     fun groupBan(id: String, user: String, on: Boolean, hours: Int = 0) = onGroupInfo(id, api.post("/v1/groups/$id/ban", JSONObject().put("user", user).put("on", on).put("hours", hours)).getJSONObject("info"), null)
 
     /** 6.5: видалити в усіх усі повідомлення учасника в групі (лише адміністратор). */
     fun purgeMember(groupId: String, user: String) {
         val g = store.group(groupId) ?: throw IllegalStateException("no_group")
-        if (!g.isAdmin(userId) || g.isAdmin(user) && g.role(userId) != "owner") throw IllegalStateException("not_admin")
+        if (!g.adminMay(userId, "delete") || g.isAdmin(user) && g.role(userId) != "owner") throw IllegalStateException("not_admin")
         applyPurge(groupId, user)
         sendToChat(groupId, basePayload("purge", newMsgId(), System.currentTimeMillis()).put("user", user))
     }

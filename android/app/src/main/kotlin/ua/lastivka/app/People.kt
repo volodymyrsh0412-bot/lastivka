@@ -125,13 +125,17 @@ class GroupActivity : BaseActivity() {
         body.addView(ui.title(g.name))
         if (g.about.isNotEmpty()) body.addView(ui.text(g.about))
         if (g.left) { body.addView(ui.text(getString(R.string.group_left_status), 16, p.danger)); return }
+        // 6.2 (зб. 10): адміністратор бачить лише те, на що має право; власник — усе.
+        val mayInfo = g.adminMay(m.userId, "info"); val mayLinks = g.adminMay(m.userId, "links"); val mayMembers = g.adminMay(m.userId, "members")
         if (admin) {
             body.addView(ui.title(getString(R.string.extra_group_settings), 20).also { anchors["settings"] = it; it.isFocusable = true })
-            body.addView(ui.row(getString(R.string.group_rename), "") { rename(g.name, g.about) })
-            body.addView(ui.check(getString(R.string.only_admins_write_option), g.onlyAdminsWrite) { v -> task({ m.groupUpdate(gid, JSONObject().put("only_admins_write", v)) }, { build() }) })
-            body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) }.also { anchors["invite"] = it })
-            body.addView(ui.row(getString(R.string.links_more), getString(R.string.links_more_sub)) { extraLinks() })
-            body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
+            if (mayInfo) body.addView(ui.row(getString(R.string.group_rename), "") { rename(g.name, g.about) })
+            if (mayInfo) body.addView(ui.check(getString(R.string.only_admins_write_option), g.onlyAdminsWrite) { v -> task({ m.groupUpdate(gid, JSONObject().put("only_admins_write", v)) }, { build() }) })
+            if (mayLinks) body.addView(ui.row(getString(R.string.group_invite_link), getString(if (g.inviteCode.isNotEmpty()) R.string.link_active else R.string.link_none)) { inviteLink(g.inviteCode) }.also { anchors["invite"] = it })
+            if (mayLinks) body.addView(ui.row(getString(R.string.links_more), getString(R.string.links_more_sub)) { extraLinks() })
+            if (mayMembers) body.addView(ui.row(getString(R.string.group_add_members), "") { addMembers() })
+        }
+        if (admin && mayInfo) {
             // Порядок у групі (Є)
             val slowText = when { g.slow <= 0 -> getString(R.string.slow_off); g.slow < 60 -> getString(R.string.slow_sec, g.slow); else -> getString(R.string.slow_min, g.slow / 60) }
             body.addView(ui.row(getString(R.string.slow_title, slowText), "") {
@@ -145,8 +149,10 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.check(getString(R.string.members_pin_option), g.membersPin) { v -> task({ m.groupUpdate(gid, JSONObject().put("members_pin", v)) }, { build() }) })
             if (g.channel) body.addView(ui.check(getString(R.string.comments_option), g.comments) { v -> task({ m.groupUpdate(gid, JSONObject().put("comments", v)) }, { build() }) })
             permissions(g)
-            body.addView(ui.row(getString(R.string.requests_row), getString(R.string.requests_count, g.requests)) { requests() })
-            body.addView(ui.row(getString(R.string.bans_row), "") { bans() })
+        }
+        if (admin) {
+            if (mayMembers) body.addView(ui.row(getString(R.string.requests_row), getString(R.string.requests_count, g.requests)) { requests() })
+            if (mayMembers) body.addView(ui.row(getString(R.string.bans_row), "") { bans() })
             body.addView(ui.row(getString(R.string.log_row), "") { adminLog() })
             body.addView(ui.text(getString(R.string.group_load_note), 14, p.text2))
         } else if (g.membersAdd) {
@@ -159,8 +165,14 @@ class GroupActivity : BaseActivity() {
             body.addView(ui.row(if (me) getString(R.string.you) else mem.name, role) {
                 if (me) return@row
                 val acts = mutableListOf<Pair<String, () -> Unit>>(getString(R.string.write) to { m.ensureDirectChat(mem.id); startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", mem.id)) })
-                if (g.role(m.userId) == "owner" && mem.role != "owner") acts.add(getString(if (mem.role == "admin") R.string.remove_admin else R.string.make_admin) to { task({ m.groupSetRole(gid, mem.id, mem.role != "admin") }, { build() }) })
-                if (admin && mem.role == "member" || g.role(m.userId) == "owner" && mem.role != "owner") {
+                val owner = g.role(m.userId) == "owner"
+                if (owner && mem.role != "owner") acts.add(getString(if (mem.role == "admin") R.string.remove_admin else R.string.make_admin) to { task({ m.groupSetRole(gid, mem.id, mem.role != "admin") }, { build() }) })
+                else if (g.adminMay(m.userId, "admins") && mem.role == "member") acts.add(getString(R.string.make_admin) to { task({ m.groupSetRole(gid, mem.id, true) }, { build() }) })
+                // 6.2: власник задає кожному адміністраторові окремі права.
+                if (owner && mem.role == "admin") acts.add(getString(R.string.admin_rights) to { adminRights(g, mem) })
+                // 6.2: обмеження окремого учасника (що саме йому не можна надсилати).
+                if (mayMembers && mem.role == "member") acts.add(getString(R.string.member_limits) to { memberLimits(g, mem) })
+                if (admin && mayMembers && mem.role == "member" || owner && mem.role != "owner") {
                     acts.add(getString(R.string.remove_from_group) to {
                         confirm(getString(R.string.remove_from_group), getString(R.string.remove_from_group_q, mem.name), getString(R.string.remove)) { task({ m.groupRemove(gid, mem.id) }, { build() }) }
                     })
@@ -169,7 +181,7 @@ class GroupActivity : BaseActivity() {
                         val opts = listOf(1 to R.string.ban_hour, 24 to R.string.ban_day, 168 to R.string.ban_week, 0 to R.string.ban_forever)
                         choose(getString(R.string.ban_member_q, mem.name), opts.map { getString(it.second) }) { i -> task({ m.groupBan(gid, mem.id, true, opts[i].first) }, { build() }) }
                     })
-                    acts.add(getString(R.string.purge_member) to {
+                    if (g.adminMay(m.userId, "delete")) acts.add(getString(R.string.purge_member) to {
                         confirm(getString(R.string.purge_member), getString(R.string.purge_member_q, mem.name), getString(R.string.delete)) { task({ m.purgeMember(gid, mem.id) }, { toast(getString(R.string.purge_done)) }) }
                     })
                 }
@@ -285,6 +297,30 @@ class GroupActivity : BaseActivity() {
             }
             info(getString(R.string.log_row), lines.joinToString("\n"))
         })
+    }
+
+    /** 6.2: права адміністратора — позначені дозволено, зняті заборонено. */
+    private fun adminRights(g: ua.lastivka.core.model.GroupInfo, mem: ua.lastivka.core.model.GroupMember) {
+        val keys = listOf("info" to R.string.right_info, "members" to R.string.right_members, "links" to R.string.right_links, "admins" to R.string.right_admins, "delete" to R.string.right_delete, "pin" to R.string.right_pin)
+        val checked = BooleanArray(keys.size) { g.adminMay(mem.id, keys[it].first) }
+        AlertDialog.Builder(this).setTitle(getString(R.string.admin_rights_title, mem.name))
+            .setMultiChoiceItems(keys.map { getString(it.second) }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+            .setPositiveButton(R.string.save) { _, _ ->
+                val o = JSONObject(); keys.forEachIndexed { i, k -> if (!checked[i]) o.put(k.first, false) }
+                task({ m.groupSetRights(gid, mem.id, o) }, { build(); say(getString(R.string.saved)) })
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** 6.2: що окремому учасникові можна надсилати. Загальні дозволи групи діють і далі: тут можна лише обмежити. */
+    private fun memberLimits(g: ua.lastivka.core.model.GroupInfo, mem: ua.lastivka.core.model.GroupMember) {
+        val keys = listOf("text" to R.string.perm_m_text, "voice" to R.string.perm_m_voice, "media" to R.string.perm_m_media, "files" to R.string.perm_m_files, "links" to R.string.perm_m_links, "polls" to R.string.perm_m_polls, "react" to R.string.perm_m_react)
+        val checked = BooleanArray(keys.size) { g.memberLimit(mem.id, "m_" + keys[it].first) }
+        AlertDialog.Builder(this).setTitle(getString(R.string.member_limits_title, mem.name))
+            .setMultiChoiceItems(keys.map { getString(it.second) }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+            .setPositiveButton(R.string.save) { _, _ ->
+                val o = JSONObject(); keys.forEachIndexed { i, k -> if (!checked[i]) o.put("m_" + k.first, false) }
+                task({ m.groupSetMemberPerms(gid, mem.id, o) }, { build(); say(getString(R.string.saved)) })
+            }.setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun rename(name: String, about: String) {

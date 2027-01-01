@@ -571,6 +571,18 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       await groupEvent(env, gid, { event: "role", by: me, user: b.user, role: b.role });
       return json({ info: await g.info() });
     }
+    if (action === "/rights" && m === "POST") {
+      // 6.2: права адміністратора (лише власник).
+      await g.setRights(me, String(b.user ?? ""), cleanFlags(b.rights, ["info", "members", "links", "admins", "delete", "pin"]));
+      await groupEvent(env, gid, { event: "updated", by: me });
+      return json({ info: await g.info() });
+    }
+    if (action === "/mperms" && m === "POST") {
+      // 6.2: обмеження окремого учасника.
+      await g.setMemberPerms(me, String(b.user ?? ""), cleanFlags(b.perms, ["m_text", "m_voice", "m_media", "m_files", "m_links", "m_polls", "m_react"]));
+      await groupEvent(env, gid, { event: "updated", by: me });
+      return json({ info: await g.info() });
+    }
     if (action === "/requests" && m === "GET") return json({ requests: await g.requestList(me) });
     if (action === "/answer" && m === "POST") {
       const user = String(b.user ?? "");
@@ -676,6 +688,15 @@ const PERM_KEYS = new Set([
   "c_text", "c_voice", "c_media", "c_files", "c_links", "c_react", "c_who",
   "views", "sign", "new_links_h", "history",
 ]);
+/** 6.2: лише відомі ключі і лише false (заборонено); true не зберігаємо — це і так типово. */
+function cleanFlags(v: unknown, keys: string[]): string {
+  let o: unknown = v;
+  if (typeof v === "string") { try { o = JSON.parse(v); } catch { o = {}; } }
+  const out: Record<string, boolean> = {};
+  if (o && typeof o === "object") for (const k of keys) if ((o as Record<string, unknown>)[k] === false) out[k] = false;
+  return JSON.stringify(out);
+}
+
 function cleanPerms(v: unknown): string {
   const out: Record<string, boolean | number | string> = {};
   if (v && typeof v === "object") {
