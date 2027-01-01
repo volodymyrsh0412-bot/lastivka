@@ -93,6 +93,7 @@
         <receiver android:name=".LoginAnswerReceiver" android:exported="false"/>
         <receiver android:name=".ReplyReceiver" android:exported="false"/>
         <activity android:name=".StorageActivity" android:exported="false"/>
+        <activity android:name=".HelpSettingsActivity" android:exported="false"/>
         <receiver android:name=".ScheduleReceiver" android:exported="false"/>
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>

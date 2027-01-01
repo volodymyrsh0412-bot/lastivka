@@ -170,6 +170,7 @@ class SettingsActivity : BaseActivity() {
             choose(getString(R.string.unblock_q), blocked.map { it.name.ifEmpty { it.id } }) { i -> task({ m.block(blocked[i].id, false) }, { build() }) }
         })
         body.addView(ui.row(getString(R.string.app_lock), getString(if (app.lock.enabled) R.string.on else R.string.off)) { startActivity(Intent(this, LockSettingsActivity::class.java)) })
+        body.addView(ui.row(getString(R.string.help_title), getString(if (Help.enabled(this)) R.string.on else R.string.off)) { startActivity(Intent(this, HelpSettingsActivity::class.java)) })
     }
 
     // 4. Чати

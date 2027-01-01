@@ -179,6 +179,8 @@ class MainActivity : BaseActivity() {
         // Папки й архів (Б12): одна кнопка, щоб не гортати зайвого.
         val folderBtn = ui.button(getString(R.string.folder_button, folderName(adapter.folder)), quiet = true) { }
         folderBtn.setOnClickListener { pickFolder(adapter) { folderBtn.text = getString(R.string.folder_button, folderName(adapter.folder)) } }
+        if (Help.enabled(this)) col.addView(ui.button(getString(R.string.help_title), danger = true) { Help.press(this) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
         col.addView(folderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(4)) })
         list.setOnItemLongClickListener { _, _, pos, _ -> val acts = adapter.actions(adapter.items[pos]); choose(getString(R.string.chat_actions), acts.map { it.first }) { acts[it].second() }; true }
         chatAdapter = adapter
@@ -329,6 +331,8 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
             m.setArchived(c.id, !c.archived); reload()
             if (!c.archived) a.say(a.getString(R.string.archived_done))
         })
+        // «Додатково» (Ґ) прямо з рядка: відкриває чат і одразу його меню.
+        l.add(0, a.getString(R.string.extra_menu) to { a.startActivity(android.content.Intent(a, ChatActivity::class.java).putExtra("chat", c.id).putExtra("extra_menu", true)) })
         l.add(a.getString(R.string.folder_move) to {
             val fs = m.folders()
             a.choose(a.getString(R.string.folder_move), listOf(a.getString(R.string.folder_none)) + fs + a.getString(R.string.folder_new)) { i ->

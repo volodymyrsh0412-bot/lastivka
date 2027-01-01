@@ -103,6 +103,7 @@ class ChatActivity : BaseActivity() {
         setContentView(root)
         input.setText(m.store.chat(chatId)?.draft ?: "")
         app.main.postDelayed({ handleNika(intent) }, 600)
+        if (intent.getBooleanExtra("extra_menu", false)) app.main.postDelayed({ if (!isFinishing) moreMenu() }, 400)
     }
 
     override fun onNewIntent(i: Intent) {
@@ -219,11 +220,11 @@ class ChatActivity : BaseActivity() {
         subtitle = TextView(this).apply { setTextColor(0xFFDDE7F5.toInt()); textSize = 14f; maxLines = 1 }
         col.addView(subtitle)
         bar.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(ui.icon(R.drawable.ic_more_vert, getString(R.string.extra_menu), white) { moreMenu() })
         if (!isSaved) {
             bar.addView(ui.icon(R.drawable.ic_call, getString(R.string.voice_call), white) { info(getString(R.string.voice_call), getString(R.string.calls_later)) })
             bar.addView(ui.icon(R.drawable.ic_videocam, getString(R.string.video_call), white) { info(getString(R.string.video_call), getString(R.string.calls_later)) })
         }
-        bar.addView(ui.icon(R.drawable.ic_more_vert, getString(R.string.more), white) { moreMenu() })
         return bar
     }
 
@@ -255,32 +256,74 @@ class ChatActivity : BaseActivity() {
         else startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId))
     }
 
+    /**
+     * «Додатково» (Ґ): одна кнопка біля назви чату. Те саме є дією в рядку списку чатів.
+     * У групі — з учасниками й налаштуваннями групи (лише адміністратор), у чаті на двох — без них.
+     */
     private fun moreMenu() {
         val chat = m.store.chat(chatId) ?: return
-        val items = mutableListOf<Pair<String, () -> Unit>>(
-            getString(R.string.search_in_chat) to { searchInChat() },
-            getString(R.string.quick_replies) to { quickReply() },
-            getString(R.string.send_later) to { sendLater() },
-            getString(R.string.send_silent) to { sendSilent() },
-            getString(R.string.pinned_list) to { showPinned() },
-            getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
-            getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) },
-            getString(R.string.autodelete_state, m.ttlText(chat.ttl)) to { autoDelete() },
-            getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) },
-            getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } },
-        )
+        val g = m.store.group(chatId)
+        val admin = g?.isAdmin(m.userId) == true
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        items.add(getString(R.string.search_in_chat) to { searchInChat() })
+        items.add(getString(R.string.extra_notifications) to {
+            val acts = listOf<Pair<String, () -> Unit>>(
+                getString(if (chat.isMuted()) R.string.unmute else R.string.mute) to { muteChat(chatId) },
+                getString(R.string.chat_sound) to { startActivity(Intent(this, SoundsActivity::class.java).putExtra("chat", chatId)) })
+            choose(getString(R.string.extra_notifications), acts.map { it.first }) { acts[it].second() }
+        })
+        if (isGroup) items.add(getString(R.string.extra_members) to { openInfo() })
+        items.add(getString(R.string.extra_media) to { mediaBrowser() })
+        items.add(getString(R.string.pinned_list) to { showPinned() })
         val planned = m.scheduled(chatId)
-        if (planned.isNotEmpty()) items.add(2, getString(R.string.scheduled_list, planned.size) to { showScheduled() })
-        if (isSaved) { /* «Збережене»: без блокування і коду безпеки */ }
-        else if (!isGroup) {
+        if (planned.isNotEmpty()) items.add(getString(R.string.scheduled_list, planned.size) to { showScheduled() })
+        if (!isSaved) items.add(getString(R.string.autodelete_state, m.ttlText(chat.ttl)) to { autoDelete() })
+        if (isGroup && admin) {
+            items.add(getString(R.string.extra_invite) to { openInfo() })
+            items.add(getString(R.string.extra_group_settings) to { openInfo() })
+        } else if (!isGroup && !isSaved) items.add(getString(R.string.extra_invite) to { Invite.show(this) })
+        items.add(getString(if (chat.pinned) R.string.unpin else R.string.pin) to { m.setPinned(chatId, !chat.pinned) })
+        items.add(getString(R.string.clear_chat) to { confirm(getString(R.string.clear_chat), getString(R.string.clear_chat_q), getString(R.string.clear)) { m.clearChat(chatId) } })
+        if (!isSaved) items.add(getString(R.string.extra_report) to { reportChat() })
+        if (isGroup && g?.left == false) items.add(getString(R.string.extra_leave) to {
+            confirm(getString(R.string.leave_group), getString(R.string.leave_group_q, g.name), getString(R.string.leave)) { task({ m.groupLeave(chatId) }, { finish() }) }
+        })
+        if (!isGroup && !isSaved) {
             val blocked = m.store.contact(chatId)?.state == "blocked"
             items.add(getString(if (blocked) R.string.unblock else R.string.block) to {
                 if (blocked) task({ m.block(chatId, false) }, { toast(getString(R.string.unblocked)) })
                 else confirm(getString(R.string.block), getString(R.string.block_q, m.chatTitle(chatId)), getString(R.string.block)) { task({ m.block(chatId, true) }, { toast(getString(R.string.blocked_done)) }) }
             })
             items.add(getString(R.string.safety_code) to { startActivity(Intent(this, ContactActivity::class.java).putExtra("user", chatId).putExtra("code", true)) })
-        } else items.add(getString(R.string.group_info) to { openInfo() })
-        choose(getString(R.string.more), items.map { it.first }) { items[it].second() }
+        }
+        choose(getString(R.string.extra_menu), items.map { it.first }) { items[it].second() }
+    }
+
+    private fun reportChat() {
+        val title = if (isGroup) getString(R.string.report_group_title, m.chatTitle(chatId)) else getString(R.string.report_chat_title, m.chatTitle(chatId))
+        val e = ui.input(getString(R.string.report_reason), multiline = true)
+        AlertDialog.Builder(this).setTitle(title).setView(ui.vertical(20).apply { addView(ui.text(getString(R.string.report_explain), 15, p.text2)); addView(e) })
+            .setPositiveButton(R.string.send) { _, _ ->
+                val reason = (if (isGroup) "група «${m.chatTitle(chatId)}»: " else "") + e.text.toString()
+                task({ m.report(chatId, reason) }, { toast(getString(R.string.report_sent)) })
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Файли, фото, голосові й посилання з цього чату, найновіші зверху. */
+    private fun mediaBrowser() {
+        val all = m.messages(chatId).filter { !it.deleted }.reversed()
+        val groups = listOf(
+            getString(R.string.media_voice, 0) to all.filter { it.kind == MsgKind.VOICE },
+            getString(R.string.media_photo, 0) to all.filter { it.kind == MsgKind.PHOTO },
+            getString(R.string.media_files, 0) to all.filter { it.kind == MsgKind.FILE || it.kind == MsgKind.VIDEO },
+            getString(R.string.media_links, 0) to all.filter { it.kind == MsgKind.TEXT && Links.find(it.text).isNotEmpty() })
+        val labels = listOf(getString(R.string.media_voice, groups[0].second.size), getString(R.string.media_photo, groups[1].second.size),
+            getString(R.string.media_files, groups[2].second.size), getString(R.string.media_links, groups[3].second.size))
+        choose(getString(R.string.extra_media), labels) { i ->
+            val list = groups[i].second
+            if (list.isEmpty()) { info(labels[i], getString(R.string.media_empty)); return@choose }
+            choose(labels[i], list.map { describe(it) }) { k -> messageMenu(list[k]) }
+        }
     }
 
     // ---------- закріплені, кілька повідомлень, пізніше, без звуку, автовидалення (Б4, Б6, Б7)
@@ -590,13 +633,16 @@ class ChatActivity : BaseActivity() {
     private fun attach() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite()) return
-        val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location))
+        val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
+            getString(R.string.send_later), getString(R.string.send_silent))
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
                 3 -> { Extras.newPoll(this, chatId); return@choose }
                 4 -> { Extras.pickContact(this); return@choose }
                 5 -> { Extras.sendLocation(this, chatId); return@choose }
+                6 -> { sendLater(); return@choose }
+                7 -> { sendSilent(); return@choose }
             }
             val type = if (i == 0) "image/*" else "*/*"
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), if (i == 0) 10 else 11)
