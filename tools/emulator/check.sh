@@ -346,7 +346,7 @@ notif_sound() {
   done
   [ -n "$rec" ] || die "Сповіщення «$text» не прийшло за ${2:-120} с."
   echo "$rec" > "$OUT/spovishchennia-$N.txt"
-  if echo "$rec" | grep -qE "mSound=(content|file|android\.resource)|sound=(content|file|android\.resource)"; then note "сповіщення «$text» прийшло, канал зі звуком"
+  if echo "$rec" | grep -qiE "sound= ?(content|file|android\.resource)"; then note "сповіщення «$text» прийшло, канал зі звуком"
   else die "Сповіщення «$text» прийшло, але без звуку (див. spovishchennia-$N.txt)."; fi
 }
 clear_notifs() { adb shell cmd notification cancel_all ua.lastivka.app >/dev/null 2>&1 || adb shell service call notification 1 >/dev/null 2>&1 || true; }
