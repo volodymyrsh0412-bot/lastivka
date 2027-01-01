@@ -50,7 +50,8 @@ jobs:
       - name: Збірка для перевірки на віртуальному телефоні
         run: |
           cd android
-          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) -Plastivka.testServer=http://10.0.2.2:8799
+          # Пробну збірку підписує одноразовий ключ: справжній ключ і його пароль тут не потрібні.
+          gradle :app:apk -Plastivka.build=$(( ${{ github.run_number }} + 4 )) -Plastivka.testServer=http://10.0.2.2:8799 -Plastivka.keystore=$HOME/.lastivka/test-key.jks
       - uses: actions/upload-artifact@v4
         with:
           name: lastivka-${{ github.run_number }}
