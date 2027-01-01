@@ -162,6 +162,9 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.slider(getString(R.string.voice_volume), 20, m.setting("voice_volume", "20").toInt(), { "${it * 5} %" }) { m.setSetting("voice_volume", it.toString()) })
         check("voice_autoplay", true, R.string.voice_autoplay)
         check("voice_earpiece", false, R.string.voice_earpiece)
+        check("voice_send_now", false, R.string.voice_send_now)
+        check("raise_to_record", false, R.string.raise_to_record)
+        body.addView(ui.text(getString(R.string.raise_to_record_explain), 15, p.text2))
         body.addView(ui.text(getString(R.string.voice_size_info), 15, p.text2))
     }
 

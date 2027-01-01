@@ -30,6 +30,15 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="voice_preview_ready">Запис готовий. Можна прослухати, надіслати, записати ще раз або видалити.</string>
+    <string name="voice_listen">Прослухати</string>
+    <string name="voice_rerecord">Записати ще раз</string>
+    <string name="voice_delete">Видалити запис</string>
+    <string name="voice_deleted">Запис видалено</string>
+    <string name="voice_send_now">Надсилати голосове одразу після запису</string>
+    <string name="raise_to_record">Запис біля вуха</string>
+    <string name="raise_to_record_explain">У відкритому чаті піднесіть телефон до вуха: коротка вібрація, і почнеться запис. Опустіть — запис закінчиться. Якщо є непрослухане голосове, спершу воно заграє через розмовний динамік.</string>
+    <string name="voice_play_error">Не вдалося відтворити голосове.</string>
     <string name="snd_title">Мелодії</string>
     <string name="snd_sub">Для чатів, груп, каналів, дзвінків і коментарів</string>
     <string name="snd_type_direct">Особисті чати</string>

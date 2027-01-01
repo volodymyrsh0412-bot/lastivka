@@ -643,6 +643,13 @@ class Messenger(
     }
 
     /** Відкрили чат: усе прочитано. Позначку «прочитано» друг побачить, якщо вона увімкнена. */
+    /** Голосові, які вже прослухали (для запису біля вуха: спершу непрослухане). */
+    private val heard: MutableSet<String> by lazy { (store.get("heard")?.let { org.json.JSONArray(it) }?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()).toMutableSet() }
+    fun isHeard(m: Message): Boolean = synchronized(heard) { "${m.chatId}:${m.msgId}" in heard }
+    fun markHeard(m: Message) = synchronized(heard) {
+        if (heard.add("${m.chatId}:${m.msgId}")) store.put("heard", org.json.JSONArray(heard.toList().takeLast(2000)).toString())
+    }
+
     fun markRead(chatId: String) {
         val chat = store.chat(chatId) ?: return
         val unreadMsgs = store.messages(chatId).filter { !it.outgoing && it.readAt == 0L && it.kind != MsgKind.SYSTEM }

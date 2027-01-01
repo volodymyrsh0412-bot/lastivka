@@ -47,6 +47,12 @@ class ChatActivity : BaseActivity() {
     private lateinit var announcer: TextView
     private lateinit var replyBar: LinearLayout
     private lateinit var recordBar: LinearLayout
+    private lateinit var previewBar: LinearLayout
+    /** Записане голосове, яке ще не надіслано (прослухати перед надсиланням, Б2). */
+    private var pendingVoice: Pair<java.io.File, Long>? = null
+    private var ear: EarRaise? = null
+    /** Запис почався біля вуха: коли телефон опустять, запис закінчиться. */
+    private var earRecording = false
     private lateinit var recordTime: TextView
     private var replyTo: Message? = null
     private var editing: Message? = null
@@ -82,6 +88,8 @@ class ChatActivity : BaseActivity() {
         root.addView(replyBar)
         recordBar = recordPanel()
         root.addView(recordBar)
+        previewBar = previewPanel()
+        root.addView(previewBar)
         root.addView(bottomBar())
         setContentView(root)
         input.setText(m.store.chat(chatId)?.draft ?: "")
@@ -112,6 +120,38 @@ class ChatActivity : BaseActivity() {
         reload()
         bg { m.markRead(chatId) }
         if (!isGroup) bg { try { m.fetchProfile(chatId); runOnUiThread { updateSubtitle() } } catch (e: Exception) { } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (m.settingBool("raise_to_record", false)) {
+            ear = EarRaise(this, { raisedToEar() }, { loweredFromEar() }).also { it.start() }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ear?.stop(); ear = null
+    }
+
+    /** Телефон піднесли до вуха: спершу непрослухане голосове, інакше запис. */
+    private fun raisedToEar() {
+        vibrateShort()
+        val unheard = adapter.items.firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing && !m.isHeard(it) }
+        if (unheard != null) { playVoice(unheard, earpiece = true); return }
+        if (!recorder.recording && pendingVoice == null) { earRecording = true; startRecording(quiet = true) }
+    }
+
+    private fun loweredFromEar() {
+        if (earRecording && recorder.recording) { earRecording = false; vibrateShort(); stopRecording(send = true) }
+        else if (VoicePlayer.playing) VoicePlayer.stop()
+    }
+
+    private fun vibrateShort() {
+        try {
+            val v = getSystemService(android.os.Vibrator::class.java) ?: return
+            v.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) { }
     }
 
     override fun onStop() {
@@ -294,13 +334,14 @@ class ChatActivity : BaseActivity() {
 
     // ---------- голосові
 
-    private fun startRecording() {
+    private fun startRecording(quiet: Boolean = false) {
         if (!canWrite()) return
+        discardPending()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         VoicePlayer.stop()
-        announce(getString(R.string.recording_started))
+        if (!quiet) announce(getString(R.string.recording_started))
         // Пауза, щоб диктор договорив і його голос не потрапив у запис.
         app.main.postDelayed({
             VoiceRecorder.beep(this) {
@@ -309,7 +350,7 @@ class ChatActivity : BaseActivity() {
                 updateAction()
                 tick()
             }
-        }, 900)
+        }, if (quiet) 200 else 900)
     }
 
     private fun tick() {
@@ -326,9 +367,43 @@ class ChatActivity : BaseActivity() {
         ChatSounds.play(this, "rec_end")
         updateAction()
         if (r == null) { announce(getString(R.string.recording_too_short)); return }
+        if (m.settingBool("voice_send_now", false)) sendVoice(r) else showPreview(r)
+    }
+
+    private fun sendVoice(r: Pair<java.io.File, Long>) {
         announce(getString(R.string.voice_sent))
         bg { m.sendMedia(chatId, MsgKind.VOICE, r.first, "audio/mp4", "voice.m4a", durationMs = r.second); r.first.delete() }
         ChatSounds.play(this, "sent")
+    }
+
+    // ---------- прослухати перед надсиланням (Б2)
+
+    private fun previewPanel(): LinearLayout = ui.vertical().apply {
+        setBackgroundColor(p.surface); setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6)); visibility = View.GONE
+        val row1 = ui.horizontal(); val row2 = ui.horizontal()
+        fun add(row: LinearLayout, b: View) = row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4)) })
+        add(row1, ui.button(getString(R.string.voice_listen), primary = false) {
+            val pv = pendingVoice ?: return@button
+            if (!VoicePlayer.play(this@ChatActivity, "preview", pv.first, {})) info(getString(R.string.voice_message), getString(R.string.voice_play_error))
+        })
+        add(row1, ui.button(getString(R.string.send)) { val pv = pendingVoice ?: return@button; pendingVoice = null; hidePreview(); sendVoice(pv) })
+        add(row2, ui.button(getString(R.string.voice_rerecord), quiet = true) { discardPending(); startRecording() })
+        add(row2, ui.button(getString(R.string.voice_delete), danger = true) { discardPending(); announce(getString(R.string.voice_deleted)) })
+        addView(row1); addView(row2)
+    }
+
+    private fun showPreview(r: Pair<java.io.File, Long>) {
+        pendingVoice = r
+        previewBar.visibility = View.VISIBLE
+        announce(getString(R.string.voice_preview_ready))
+        updateAction()
+    }
+
+    private fun hidePreview() { previewBar.visibility = View.GONE; VoicePlayer.stop(); updateAction() }
+
+    private fun discardPending() {
+        pendingVoice?.first?.delete(); pendingVoice = null
+        if (::previewBar.isInitialized) hidePreview()
     }
 
     private fun recordPanel(): LinearLayout = ui.horizontal().apply {
@@ -343,19 +418,21 @@ class ChatActivity : BaseActivity() {
         else if (requestCode == 1) info(getString(R.string.voice_message), getString(R.string.mic_permission))
     }
 
-    fun playVoice(msg: Message) {
+    fun playVoice(msg: Message, earpiece: Boolean = false) {
         if (VoicePlayer.currentId == msg.msgId) { VoicePlayer.pauseOrResume(); adapter.notifyDataSetChanged(); return }
         task({ m.downloadMedia(msg) }, { f ->
-            VoicePlayer.play(this, msg.msgId, f) {
+            m.markHeard(msg)
+            val started = VoicePlayer.play(this, msg.msgId, f, {
                 runOnUiThread {
                     adapter.notifyDataSetChanged()
                     // Голосові слухаються одне за одним.
                     if (m.settingBool("voice_autoplay", true)) {
                         val idx = adapter.items.indexOfFirst { it.msgId == msg.msgId }
-                        adapter.items.drop(idx + 1).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing }?.let { playVoice(it) }
+                        adapter.items.drop(idx + 1).firstOrNull { it.kind == MsgKind.VOICE && !it.outgoing }?.let { playVoice(it, earpiece) }
                     }
                 }
-            }
+            }, forceEarpiece = earpiece)
+            if (!started) { ChatSounds.play(this, "error"); info(getString(R.string.voice_message), getString(R.string.voice_play_error)) }
             adapter.notifyDataSetChanged()
         })
     }
