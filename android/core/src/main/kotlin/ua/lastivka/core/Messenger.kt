@@ -389,7 +389,19 @@ class Messenger(
     private fun newMsgId() = UUID.randomUUID().toString()
 
     /** Автовидалення чату і «без звуку» — у самому зашифрованому повідомленні, сервер їх не бачить. */
+    /** Що зараз відкрито в чаті: тема і «коментарі до». Голосові, фото, файли й опитування йдуть туди ж, куди й текст. */
+    private val composeContext = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    fun setComposeContext(chatId: String, topic: String?, commentOf: String?) {
+        if (topic.isNullOrEmpty() && commentOf.isNullOrEmpty()) composeContext.remove(chatId) else composeContext[chatId] = (topic ?: "") to (commentOf ?: "")
+    }
+
     private fun decorate(chatId: String, m: Message, p: JSONObject, silent: Boolean): JSONObject {
+        composeContext[chatId]?.let { (tp, cmt) ->
+            if (m.topic.isEmpty() && tp.isNotEmpty()) m.topic = tp
+            if (m.commentOf.isEmpty() && cmt.isNotEmpty()) m.commentOf = cmt
+        }
+        if (m.topic.isNotEmpty()) p.put("tp", m.topic)
+        if (m.commentOf.isNotEmpty()) p.put("cmt", m.commentOf)
         val ttl = store.chat(chatId)?.ttl ?: 0
         if (ttl > 0) { p.put("ttl", ttl); m.expireAt = m.ts + ttl * 1000 }
         if (silent) { p.put("sil", true); m.silent = true }
@@ -974,6 +986,32 @@ class Messenger(
 
     fun comments(chatId: String, postId: String): List<Message> = messages(chatId).filter { it.commentOf == postId }
 
+    /** 4.2: скільки нових коментарів під дописом (ще не відкритих). */
+    fun commentsUnread(chatId: String, postId: String): Int {
+        val since = store.get("cread_${chatId}_$postId")?.toLongOrNull() ?: 0L
+        return comments(chatId, postId).count { !it.outgoing && it.ts > since }
+    }
+    fun markCommentsRead(chatId: String, postId: String) { store.put("cread_${chatId}_$postId", System.currentTimeMillis().toString()) }
+
+    /** 4.7: коментарі до окремого допису вимкнено (адміністратор). */
+    fun commentsClosed(chatId: String, postId: String) = store.get("cmtoff_${chatId}_$postId") == "1"
+
+    fun setPostComments(chatId: String, postId: String, on: Boolean) {
+        val g = store.group(chatId) ?: throw IllegalStateException("no_group")
+        if (!g.isAdmin(userId)) throw IllegalStateException("not_admin")
+        store.put("cmtoff_${chatId}_$postId", if (on) null else "1")
+        sendToChat(chatId, basePayload("cmt_off", newMsgId(), System.currentTimeMillis()).put("target", postId).put("off", !on))
+        emit(Event.MessagesChanged(chatId))
+    }
+
+    /** Чи можна мені коментувати цей допис (4.5–4.7): коментарі ввімкнено, допис не закрито, «хто може» дозволяє. */
+    fun canComment(chatId: String, postId: String): Boolean {
+        val g = store.group(chatId) ?: return true
+        if (g.isAdmin(userId)) return true
+        if (g.channel && (!g.comments || g.permStr("c_who", "all") == "admins")) return false
+        return !commentsClosed(chatId, postId)
+    }
+
     // ---------------------------------------------------------------- дзвінки (розділ 2)
 
     data class CallRecord(val id: String, val peer: String, val outgoing: Boolean, val video: Boolean, val ts: Long, var duration: Long, var result: String) {
@@ -1304,6 +1342,12 @@ class Messenger(
                 // Старі групи: теми створювали ті, кому дозволено додавати учасників. Нові — окремий дозвіл.
                 if (!g.isAdmin(sender) && !g.perm("m_topics", false) && !(g.membersAdd && !g.perms.has("m_topics"))) return
                 saveTopic(group, p.getString("tid"), p.optString("title").take(60))
+            }
+            "cmt_off" -> if (group != null) {
+                val g = store.group(group) ?: return
+                if (!g.isAdmin(sender)) return
+                store.put("cmtoff_${group}_${p.optString("target")}", if (p.optBoolean("off")) "1" else null)
+                emit(Event.MessagesChanged(group))
             }
             "topic_edit" -> if (group != null) {
                 val g = store.group(group) ?: return

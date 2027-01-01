@@ -85,6 +85,8 @@ object SettingsMenu {
             })
             sectionBox.addView(a.ui.divider())
         }
+        // «Про програму» — останній рядок налаштувань: автор, авторське право, ліцензії бібліотек.
+        sectionBox.addView(a.ui.row(a.getString(R.string.about), a.getString(R.string.about_build, BuildInfo.BUILD), R.drawable.ic_info) { a.startActivity(Intent(a, AboutActivity::class.java)) })
         return a.ui.scroll(col)
     }
 }
@@ -176,6 +178,7 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.snd_title), getString(R.string.snd_sub)) { startActivity(Intent(this, SoundsActivity::class.java)) })
         body.addView(ui.row(getString(R.string.look_title), getString(R.string.look_sub)) { startActivity(Intent(this, LookActivity::class.java).putExtra("mode", "notif")) })
         body.addView(ui.row(getString(R.string.chat_snd_title), getString(R.string.chat_snd_sub)) { startActivity(Intent(this, ChatSoundsActivity::class.java)) })
+        radio(R.string.cmt_notif, "cmt_notif", "mine", listOf("all" to R.string.cmt_notif_all, "mine" to R.string.cmt_notif_mine, "none" to R.string.cmt_notif_none))
         radio(R.string.notif_show, "notif_show", "text", listOf("text" to R.string.notif_show_text, "name" to R.string.notif_show_name, "none" to R.string.notif_show_none))
         check("quiet_on", false, R.string.quiet_hours) { build() }
         if (m.settingBool("quiet_on", false)) {
@@ -295,9 +298,7 @@ class SettingsActivity : BaseActivity() {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name)).putExtra(Intent.EXTRA_TEXT, text), getString(R.string.write_us)))
         })
         body.addView(ui.row(getString(R.string.privacy_policy), "") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildInfo.SERVER + "/privacy"))) })
-        body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) {
-            info(getString(R.string.about), getString(R.string.about_text, BuildInfo.BUILD))
-        })
+        body.addView(ui.row(getString(R.string.about), getString(R.string.about_build, BuildInfo.BUILD)) { startActivity(Intent(this, AboutActivity::class.java)) })
         // Оновлення (розділ 11): лише в збірці з адресою випусків.
         if (Updates.available) {
             body.addView(ui.text(getString(R.string.upd_section), 18).apply { setPadding(0, ui.dp(16), 0, ui.dp(4)) })

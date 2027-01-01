@@ -59,7 +59,7 @@ ${PICTURE}
 
 export function homePage(env: Env): string {
   return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ластівка</title><style>${STYLE}</style></head>
-<body><main>${PICTURE}<h1>Ластівка</h1><p>Безкоштовний месенджер з відкритим кодом. Повідомлення шифруються на телефоні, і сервер не може їх прочитати.</p>
+<body><main>${PICTURE}<h1>Ластівка</h1><p>Безкоштовний месенджер. Повідомлення шифруються на телефоні, і сервер не може їх прочитати.</p>
 ${downloadUrl(env) ? `<a class="btn primary" href="${downloadUrl(env)}">Завантажити</a>` : ""}<p><a href="/privacy">Правила приватності</a></p></main></body></html>`;
 }
 

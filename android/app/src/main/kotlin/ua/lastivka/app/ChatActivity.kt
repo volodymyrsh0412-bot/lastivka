@@ -63,6 +63,7 @@ class ChatActivity : BaseActivity() {
     private var isSaved = false
     /** Вибрана тема групи (Д): null — усі повідомлення, "" — «Загальна». */
     private var currentTopic: String? = null
+    private var commentsOf: String? = null
     private lateinit var pinnedBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +73,8 @@ class ChatActivity : BaseActivity() {
         isSaved = chatId == ChatKind.SAVED_ID
         // Тему відкрито з екрана тем (3.3): «Назад» повертає до списку тем.
         if (intent.hasExtra("topic")) currentTopic = intent.getStringExtra("topic")
+        // 4.1: коментарі (у каналі) і гілка відповідей (у групі) — окремий екран, як чат.
+        commentsOf = intent.getStringExtra("comments_of")
         val root = ui.vertical()
         root.addView(header())
         pinnedBar = ui.text("", 15, p.text).apply {
@@ -144,6 +147,8 @@ class ChatActivity : BaseActivity() {
         refreshPlayerBar()
         app.openChat = chatId
         app.notifier.cancelChat(chatId)
+        m.setComposeContext(chatId, currentTopic, commentsOf)
+        commentsOf?.let { c -> bg { m.markCommentsRead(chatId, c) } }
         m.addListener(listener)
         reload()
         if (!isSaved) bg { m.markRead(chatId); if (isGroup) m.markTopicRead(chatId, currentTopic) }
@@ -225,11 +230,13 @@ class ChatActivity : BaseActivity() {
         else { pinnedBar.text = getString(R.string.pinned_bar, m.previewText(pins.last()).take(80)); pinnedBar.visibility = View.VISIBLE }
         val g0 = m.store.group(chatId)
         val all = m.messages(chatId)
+        val cmt = commentsOf
         adapter.items = all.filter { msg ->
-            // У каналі коментарі не в стрічці, а під дописом (Е).
-            if (g0?.channel == true && msg.commentOf.isNotEmpty()) return@filter false
+            // 4.1: на екрані коментарів — сам допис і коментарі до нього; у стрічці коментарів немає.
+            if (cmt != null) return@filter msg.msgId == cmt || msg.commentOf == cmt
+            if (g0 != null && msg.commentOf.isNotEmpty()) return@filter false
             // 6.1: заборонене адміністратором від учасника не показуємо, навіть якщо стара програма його надіслала.
-            if (g0 != null && !msg.outgoing && msg.kind != MsgKind.SYSTEM && !g0.isAdmin(msg.sender) && !g0.perm("m_" + kindKey(msg))) return@filter false
+            if (g0 != null && !msg.outgoing && msg.kind != MsgKind.SYSTEM && !g0.isAdmin(msg.sender) && !g0.perm((if (msg.commentOf.isNotEmpty()) "c_" else "m_") + kindKey(msg))) return@filter false
             val t = currentTopic
             t == null || msg.kind == MsgKind.SYSTEM || msg.topic == t
         }
@@ -252,7 +259,8 @@ class ChatActivity : BaseActivity() {
         bar.addView(ui.icon(R.drawable.ic_arrow_back, getString(R.string.back), white) { finish() })
         val col = ui.vertical().also { headerInfo = it }.apply { setPadding(ui.dp(8), 0, 0, 0); minimumHeight = ui.dp(48); gravity = Gravity.CENTER_VERTICAL; isFocusable = true; background = ui.ripple(null, white); isClickable = true
             setOnClickListener { openInfo() } }
-        col.addView(TextView(this).apply { text = if (isGroup && currentTopic != null) getString(R.string.topic_header, m.chatTitle(chatId), topicName(currentTopic)) else m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
+        col.addView(TextView(this).apply { text = if (commentsOf != null) getString(if (m.store.group(chatId)?.channel == true) R.string.comments_screen else R.string.thread_screen, m.chatTitle(chatId))
+            else if (isGroup && currentTopic != null) getString(R.string.topic_header, m.chatTitle(chatId), topicName(currentTopic)) else m.chatTitle(chatId); setTextColor(white); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
         subtitle = TextView(this).apply { setTextColor(0xFFDDE7F5.toInt()); textSize = 14f; maxLines = 1 }
         col.addView(subtitle)
@@ -514,6 +522,10 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    private fun openComments(post: Message) {
+        startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", chatId).putExtra("comments_of", post.msgId).apply { currentTopic?.let { putExtra("topic", it) } })
+    }
+
     private fun showComments(post: Message) {
         val g = m.store.group(chatId) ?: return
         val list = m.comments(chatId, post.msgId)
@@ -623,6 +635,14 @@ class ChatActivity : BaseActivity() {
         if (isGroup) {
             val g = m.store.group(chatId)
             if (g == null || g.left) { info(getString(R.string.app_name), getString(R.string.group_left_status)); return false }
+            val cmt = commentsOf
+            if (cmt != null) {
+                // Коментарі: окремі дозволи (4.5) і «хто може коментувати» (4.6), закритий допис (4.7).
+                if (!m.canComment(chatId, cmt)) { info(getString(R.string.app_name), getString(R.string.comments_off)); return false }
+                if (!g.isAdmin(m.userId) && kind != "any" && !g.perm("c_$kind")) { info(getString(R.string.app_name), getString(R.string.perm_denied_comment, getString(permLabel(kind)))); return false }
+                if (!g.isAdmin(m.userId) && Links.find(text).isNotEmpty() && !g.perm("c_links")) { info(getString(R.string.app_name), getString(R.string.perm_denied_comment, getString(R.string.perm_m_links))); return false }
+                return true
+            }
             if (g.channel && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.channel_readonly)); return false }
             if (g.onlyAdminsWrite && !g.isAdmin(m.userId)) { info(getString(R.string.app_name), getString(R.string.only_admins_write)); return false }
             val t = currentTopic
@@ -960,7 +980,16 @@ class ChatActivity : BaseActivity() {
                 a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
             }
             val gg = m.store.group(chatId)
-            if (gg?.channel == true && msg.commentOf.isEmpty()) a.add(getString(R.string.comments_row, m.comments(chatId, msg.msgId).size) to { showComments(msg) })
+            if (gg != null && msg.commentOf.isEmpty() && commentsOf == null) {
+                val n = m.comments(chatId, msg.msgId).size; val new = m.commentsUnread(chatId, msg.msgId)
+                val label = if (gg.channel) (if (new > 0) getString(R.string.comments_row_new, n, new) else getString(R.string.comments_row, n))
+                    else (if (n == 0) getString(R.string.thread_start) else if (new > 0) getString(R.string.thread_row_new, n, new) else getString(R.string.thread_row, n))
+                if (gg.channel || n > 0 || m.canComment(chatId, msg.msgId)) a.add(label to { openComments(msg) })
+                if (gg.isAdmin(m.userId)) a.add(getString(if (m.commentsClosed(chatId, msg.msgId)) R.string.comments_open_post else R.string.comments_close_post) to {
+                    val on = m.commentsClosed(chatId, msg.msgId)
+                    task({ m.setPostComments(chatId, msg.msgId, on) }, { announce(getString(if (on) R.string.comments_opened else R.string.comments_closed)) })
+                })
+            }
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
@@ -1051,7 +1080,13 @@ class ChatActivity : BaseActivity() {
             else -> msg.text
         })
         if (msg.edited) parts.add(getString(R.string.edited))
-        if (m.store.group(chatId)?.channel == true && msg.commentOf.isEmpty()) m.comments(chatId, msg.msgId).size.takeIf { it > 0 }?.let { parts.add(getString(R.string.comments_desc, it)) }
+        // 4.2: «Коментарі, 12, нових 3» прямо в рядку допису (у групі — «Відповіді в гілці»).
+        val gd = m.store.group(chatId)
+        if (gd != null && msg.commentOf.isEmpty() && commentsOf == null) m.comments(chatId, msg.msgId).size.takeIf { it > 0 }?.let { n ->
+            val new = m.commentsUnread(chatId, msg.msgId)
+            parts.add(if (gd.channel) (if (new > 0) getString(R.string.comments_row_new, n, new) else getString(R.string.comments_row, n))
+                else (if (new > 0) getString(R.string.thread_row_new, n, new) else getString(R.string.thread_row, n)))
+        }
         val r = msg.reactions
         if (r.length() > 0) parts.add(getString(R.string.reactions_desc, r.keys().asSequence().map { r.getString(it) }.groupBy { it }.map { "${it.key} ${it.value.size}" }.joinToString(" ")))
         if (msg.kind == MsgKind.SYSTEM) return parts.joinToString(", ")

@@ -63,6 +63,8 @@ class ScreensTest {
         s.saveChat(Chat("irynaaaa", ChatKind.DIRECT, "Ірина", "голосове", MsgKind.VOICE, now - 5 * 60_000, 2))
         s.saveChat(Chat("petroooo", ChatKind.DIRECT, "Петро", "До зустрічі!", MsgKind.TEXT, now - 3 * 3600_000, 0, pinned = true))
         s.saveChat(Chat("grouprodyna", ChatKind.GROUP, "Родина", "Мама: Обід о другій", MsgKind.TEXT, now - 26 * 3600_000, 0))
+        s.put("topics_grouprodyna", org.json.JSONArray().put(org.json.JSONObject().put("id", "tsviata").put("title", "Свята").put("pin", true)).put(org.json.JSONObject().put("id", "tlikar").put("title", "Лікарі").put("closed", true)).toString())
+        s.addMessage(Message(chatId = "grouprodyna", msgId = "gt1", sender = "irynaaaa", ts = now - 20 * 60_000, kind = MsgKind.TEXT, text = "Де зустрічаємо Новий рік?", status = MsgStatus.RECEIVED).apply { topic = "tsviata" })
         val g = GroupInfo("grouprodyna", "Родина")
         g.members.addAll(listOf(GroupMember("demo1234", "Володимир", "owner"), GroupMember("irynaaaa", "Ірина", "admin"), GroupMember("petroooo", "Петро", "member")))
         s.saveGroup(g)
@@ -179,6 +181,11 @@ class ScreensTest {
         Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}41-rozmova")
         Calls.preview(Calls.State.RINGING_OUT, "petroooo", false, app()); shot(open(CallActivity::class.java), "${p}42-dzvoniu")
         Calls.preview(Calls.State.IDLE, "", false, app())
+        // Розділи 3, 4 і екран «Про програму».
+        shot(open(TopicsActivity::class.java, Intent().putExtra("group", "grouprodyna")), "${p}43-temy")
+        shot(open(GroupActivity::class.java, Intent().putExtra("group", "grouprodyna").putExtra("show", "members")), "${p}44-hrupa-uchasnyky")
+        shot(open(AboutActivity::class.java), "${p}45-pro-prohramu")
+        shot(open(LicensesActivity::class.java), "${p}46-litsenzii")
     }
 
     private fun clickTab(a: MainActivity, i: Int) {

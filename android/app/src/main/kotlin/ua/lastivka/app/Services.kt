@@ -178,6 +178,11 @@ class Notifier(private val ctx: Context) {
         // Згадку (@ім'я) в групі чути, навіть коли звук групи вимкнено (Є).
         val mentioned = chat.kind == "group" && m.mentionsMe(msg.text)
         if (chat.isMuted() && !mentioned) return
+        // 4.8: коментарі й гілки — усі, лише відповіді мені (на мій допис або моє повідомлення), або жодних.
+        if (msg.commentOf.isNotEmpty() && !mentioned) {
+            val mine = m.store.message(chat.id, msg.commentOf)?.outgoing == true || (msg.replyTo.isNotEmpty() && m.store.message(chat.id, msg.replyTo)?.outgoing == true)
+            when (m.setting("cmt_notif", "mine")) { "none" -> return; "mine" -> if (!mine) return }
+        }
         // Тема без звуку (3.3): сповіщення не показуємо, крім згадки.
         if (chat.kind == "group" && m.topicMuted(chat.id, msg.topic) && !mentioned) return
         val locked = ctx.app.lock.enabled
