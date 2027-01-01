@@ -208,8 +208,10 @@ class LastivkaApp : Application() {
     fun connect() {
         // Зб. 10: повідомлення і дзвінки приходять на всі акаунти, тож з'єднання — для кожного.
         main.removeCallbacks(reconnect)
-        for ((_, m) in readyMessengers()) {
+        for ((slot, m) in readyMessengers()) {
             if (m.replaced || m.loginWaiting) continue
+            // У фоні — лише акаунти з «Завжди на зв'язку» (і поточний під час дзвінка): менше з'єднань, менше батареї.
+            if (started == 0 && !m.settingBool("always_connected", false) && !(Calls.active && slot == current)) continue
             m.connect { bg { m.sync() } }
             bg { try { m.sync(); retry = 2000L } catch (e: Exception) { main.postDelayed(reconnect, retry); retry = minOf(retry * 2, 60_000L) } }
         }
