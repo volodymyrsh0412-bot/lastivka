@@ -36,6 +36,8 @@ class LastivkaApp : Application() {
         vault = Vault(this)
         lock = AppLock(this)
         notifier = Notifier(this)
+        // Зб. 10, 14Б: якщо програма впала під час дзвінка — звичайний режим звуку.
+        try { Calls.recoverAfterCrash(this) } catch (e: Exception) { }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { if (started++ == 0) onForeground() }
             override fun onActivityStopped(a: Activity) { if (--started == 0) onBackground() }

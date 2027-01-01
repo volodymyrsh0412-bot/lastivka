@@ -30,6 +30,11 @@
     <string name="saving">Зберігаю…</string>
     <string name="saved">Збережено</string>
     <string name="later">Пізніше</string>
+    <string name="call_no_ring_sign">Телефон співрозмовника поки не відповідає</string>
+    <string name="call_return">Повернутися</string>
+    <string name="ch_call_ongoing">Триває дзвінок</string>
+    <string name="call_start_speaker">Починати дзвінок через динамік</string>
+    <string name="call_bar">Триває дзвінок, %1$s. Повернутися</string>
     <string name="voice_words">Казати словами про запис</string>
     <string name="voice_send_failed">Голосове не надіслано.</string>
     <string name="show_typing">Показувати, що я друкую</string>
@@ -359,7 +364,7 @@
     <string name="call_reply_2">Передзвоню за кілька хвилин.</string>
     <string name="call_reply_3">Напишіть, будь ласка.</string>
     <string name="call_reply_own">Свій текст</string>
-    <string name="call_ongoing">Розмова: %1$s</string>
+    <string name="call_ongoing">Триває дзвінок, %1$s</string>
     <string name="call_end">Завершити</string>
     <string name="call_need_mic">Для дзвінка потрібен дозвіл на мікрофон.</string>
     <string name="call_ended">Дзвінок завершено</string>

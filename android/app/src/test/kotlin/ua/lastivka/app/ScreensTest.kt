@@ -180,6 +180,10 @@ class ScreensTest {
         // Розділ 2: екран дзвінка (без справжнього з'єднання).
         Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}40-vkhidnyi-dzvinok")
         Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app()); shot(open(CallActivity::class.java), "${p}41-rozmova")
+        // Зб. 10, 14Б: вийшли з екрана дзвінка — угорі смужка «Триває дзвінок, … Повернутися».
+        run {
+            val a = open(MainActivity::class.java); waitText(a, "Триває дзвінок"); shot(a, "${p}41b-smuzhka-dzvinka")
+        }
         Calls.preview(Calls.State.RINGING_OUT, "petroooo", false, app()); shot(open(CallActivity::class.java), "${p}42-dzvoniu")
         Calls.preview(Calls.State.IDLE, "", false, app())
         // Розділи 3, 4 і екран «Про програму».

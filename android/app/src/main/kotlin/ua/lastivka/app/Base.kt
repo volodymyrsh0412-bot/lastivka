@@ -68,6 +68,36 @@ abstract class BaseActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (lockable && app.lock.locked) startActivity(Intent(this, LockActivity::class.java))
+        Calls.addListener(callBarListener); updateCallBar()
+    }
+
+    override fun onPause() { super.onPause(); Calls.removeListener(callBarListener) }
+
+    // Зб. 10, 14Б: поки триває дзвінок, угорі кожного екрана Ластівки смужка «Триває дзвінок, Ірина. Повернутися».
+    private var callBar: TextView? = null
+    private val callBarListener: () -> Unit = { updateCallBar() }
+
+    override fun setContentView(view: View) {
+        if (this is CallActivity) { super.setContentView(view); return }
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val bar = TextView(this).apply {
+            textSize = 17f; setTextColor(0xFFFFFFFF.toInt()); setBackgroundColor(0xFF1B7F3B.toInt())
+            minHeight = ui.dp(48); gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8))
+            isClickable = true; isFocusable = true; visibility = View.GONE
+            setOnClickListener { startActivity(Intent(this@BaseActivity, CallActivity::class.java)) }
+        }
+        callBar = bar
+        wrap.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        wrap.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        super.setContentView(wrap)
+        updateCallBar()
+    }
+
+    private fun updateCallBar() {
+        val b = callBar ?: return
+        val on = Calls.active && Calls.state != Calls.State.RINGING_IN
+        if (on) b.text = getString(R.string.call_bar, Calls.name())
+        b.visibility = if (on) View.VISIBLE else View.GONE
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

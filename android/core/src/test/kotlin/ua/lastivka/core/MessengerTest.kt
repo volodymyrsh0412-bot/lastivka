@@ -336,6 +336,10 @@ class MessengerTest {
         val id = a.startCall(b.userId, "v=0 offer", video = false); b.sync()
         val offer = events.filterIsInstance<Event.CallOffer>().single { it.callId == id }
         assertEquals("v=0 offer", offer.sdp)
+        // Зб. 10, 14А: знак «дзвоню» доходить до того, хто дзвонить, і не лишає слідів у чаті.
+        b.callRinging(a.userId, id); a.sync()
+        assertTrue(events.filterIsInstance<Event.CallRinging>().any { it.callId == id && it.peer == b.userId })
+        assertTrue(a.messages(b.userId).none { it.text.contains("call_ringing") })
         b.answerCall(a.userId, id, "v=0 answer"); a.sync()
         assertEquals("v=0 answer", events.filterIsInstance<Event.CallAnswer>().single { it.callId == id }.sdp)
         a.callConnected(id); b.callConnected(id)

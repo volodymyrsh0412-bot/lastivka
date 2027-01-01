@@ -42,6 +42,8 @@ sealed class Event {
     data class CallOffer(val peer: String, val callId: String, val sdp: String, val video: Boolean) : Event()
     data class CallAnswer(val peer: String, val callId: String, val sdp: String) : Event()
     data class CallEnded(val peer: String, val callId: String, val reason: String) : Event()
+    /** Зб. 10, пункт 14: телефон співрозмовника справді задзвонив. */
+    data class CallRinging(val peer: String, val callId: String) : Event()
     object CallsChanged : Event()
 }
 
@@ -1131,6 +1133,9 @@ class Messenger(
         sendCall(peer, "call_answer", callId) { put("sdp", sdp) }
     }
 
+    /** Зб. 10, пункт 14: знак «дзвоню» — наш телефон показав вхідний дзвінок. Стара програма цей знак мовчки пропускає. */
+    fun callRinging(peer: String, callId: String) = sendCall(peer, "call_ringing", callId) {}
+
     /** З'єднання встановлено: з цього моменту рахується тривалість. */
     fun callConnected(callId: String) { if (callId !in activeCalls) activeCalls[callId] = System.currentTimeMillis(); updateCall(callId) { it.result = "answered" } }
 
@@ -1162,6 +1167,7 @@ class Messenger(
                     else -> emit(Event.CallOffer(sender, id, p.optString("sdp"), video))
                 }
             }
+            "call_ringing" -> emit(Event.CallRinging(sender, id))
             "call_answer" -> {
                 updateCall(id) { it.result = "answered" }
                 emit(Event.CallAnswer(sender, id, p.optString("sdp")))
@@ -1474,7 +1480,7 @@ class Messenger(
                 if (!g.isAdmin(sender)) return
                 applyTopicEdit(group, p)
             }
-            "call_offer", "call_answer", "call_end" -> if (group == null) handleCall(sender, kind, p, serverTs)
+            "call_offer", "call_answer", "call_end", "call_ringing" -> if (group == null) handleCall(sender, kind, p, serverTs)
             "pin" -> {
                 val g = group?.let { store.group(it) }
                 if (g != null && !g.adminMay(sender, "pin") && !g.membersPin) return
