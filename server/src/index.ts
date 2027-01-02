@@ -1245,7 +1245,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (action === "/addroom" && m === "POST") {
       const name = cleanName(b.name, 60);
       if (!name) throw new HttpError(400, "bad_name");
-      const id = await g.roomAdd(me, name, Number(b.cap ?? 0), b.password === undefined || b.password === null ? null : String(b.password));
+      const id = await g.roomAdd(me, name, Number(b.cap ?? 0), b.password === undefined || b.password === null ? null : String(b.password), b.suffix);
       await changed({ event: "room_added", sub: id });
       return json({ room: id, info: await hallInfoFor(env, hid, me) });
     }
@@ -1362,9 +1362,9 @@ export default {
       if (e instanceof HttpError) return json({ error: e.code, detail: e.detail }, e.status);
       // Помилки з Durable Object приходять як звичайні Error з тим самим текстом.
       const msg = (e as Error)?.message ?? "";
-      const known = msg.match(/^(slow_down|not_trusted|no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only|too_new|no_right|not_admin_target|not_member_target|no_second_factor|google_full|bad_ticket|too_often|nick_taken|board_full|bad_op|bad_name)$/);
+      const known = msg.match(/^(slow_down|not_trusted|no_user|not_allowed|no_keys|exists|locked|wrong_password|no_password|handle_taken|google_taken|invite_expired|own_invite|too_many_invites|not_admin|not_owner|owner|bad_role|group_full|too_big|not_member|no_blob|read_only|too_new|no_right|not_admin_target|not_member_target|no_second_factor|google_full|bad_ticket|too_often|nick_taken|board_full|bad_op|bad_name|rooms_full|bad_password|bad_cap|no_room|bad_user|no_access|update_required|own_hall_exists|room_full)$/);
       if (known) {
-        const status: Record<string, number> = { slow_down: 429, not_trusted: 403, no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410, too_new: 403, no_right: 403, not_admin_target: 400, not_member_target: 400, no_second_factor: 403, google_full: 409, bad_ticket: 403, too_often: 429, nick_taken: 409, board_full: 409, bad_op: 400, bad_name: 400 };
+        const status: Record<string, number> = { slow_down: 429, not_trusted: 403, no_user: 404, no_blob: 404, not_allowed: 403, wrong_password: 403, no_password: 403, not_admin: 403, not_owner: 403, owner: 403, not_member: 403, read_only: 403, locked: 429, too_many_invites: 429, too_big: 413, invite_expired: 410, too_new: 403, no_right: 403, not_admin_target: 400, not_member_target: 400, no_second_factor: 403, google_full: 409, bad_ticket: 403, too_often: 429, nick_taken: 409, board_full: 409, bad_op: 400, bad_name: 400, rooms_full: 409, bad_password: 400, bad_cap: 400, no_room: 404, bad_user: 400, no_access: 403, update_required: 403, own_hall_exists: 409, room_full: 409 };
         return json({ error: msg }, status[msg] ?? 409);
       }
       console.error(e);

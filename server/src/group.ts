@@ -583,13 +583,15 @@ export class Group extends DurableObject<Env> {
 
   private static okDerived(v: unknown): v is string { return typeof v === "string" && /^[A-Za-z0-9_-]{40,90}$/.test(v); }
 
-  async roomAdd(by: string, name: string, cap: number, derived: string | null): Promise<string> {
+  /** suffix — 8 знаків, які вибрав телефон (щоб одразу порахувати відбиток пароля з id кімнати). */
+  async roomAdd(by: string, name: string, cap: number, derived: string | null, suffix?: string): Promise<string> {
     this.ensureRooms();
     if (this.role(by) === null) throw new HttpError(403, "not_member");
     if (this.owner() !== by && !this.isMaker(by)) throw new HttpError(403, "not_admin");
     if (this.roomIds().length >= MAX_HALL_ROOMS) throw new HttpError(409, "rooms_full");
     if (!ROOM_CAPS.includes(cap)) cap = ROOM_CAP_DEFAULT;
-    const id = this.get("id")! + "0" + randomId(8);
+    let id = this.get("id")! + "0" + (typeof suffix === "string" && /^[a-z2-9]{8}$/.test(suffix) ? suffix : randomId(8));
+    if (this.sql.exec("SELECT 1 FROM rooms WHERE id = ?", id).toArray().length) id = this.get("id")! + "0" + randomId(8);
     let salt: string | null = null, pw: string | null = null;
     if (derived !== null) { if (!Group.okDerived(derived)) throw new HttpError(400, "bad_password"); salt = randomId(16); pw = await this.pwHash(salt, derived); }
     const ord = (this.sql.exec("SELECT COALESCE(MAX(ord), -1) AS m FROM rooms").one().m as number) + 1;
@@ -610,8 +612,8 @@ export class Group extends DurableObject<Env> {
       this.sql.exec("UPDATE rooms SET salt = ?, pw = ?, gen = ?, keygen = keygen + 1 WHERE id = ?", salt, pw, gen, room);
       this.sql.exec("DELETE FROM unlocked WHERE room = ?", room);
       this.sql.exec("DELETE FROM tries WHERE room = ?", room);
-      // Хто вже в кімнаті, той лишається; наступного разу потрібен новий пароль.
-      for (const u of this.presentIn(room)) this.sql.exec("INSERT OR REPLACE INTO unlocked VALUES (?, ?, ?)", room, u, gen);
+      // Хто вже в кімнаті, той лишається (до виходу); наступного разу потрібен новий пароль.
+      if (pw) for (const u of this.presentIn(room)) this.sql.exec("INSERT OR REPLACE INTO guests VALUES (?, ?)", room, u);
       this.log(by, derived === null ? "room_pw_off" : "room_pw", room);
     }
   }

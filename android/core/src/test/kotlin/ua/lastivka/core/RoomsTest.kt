@@ -17,7 +17,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Завдання 12: кімнати «Вітальні» проти справжнього сервера (wrangler dev), як MessengerTest. */
+/** Завдання 12: кімнати «Вітальні» проти справжнього сервера (wrangler dev), як MessengerTest. 14: тепер через коридори (перша кімната має id коридору). */
 class RoomsTest {
     private val server = System.getProperty("lastivka.server").orEmpty()
 
@@ -34,7 +34,7 @@ class RoomsTest {
 
     /** Катерина створює кімнату, кличе людей посиланням і один раз дозволяє. */
     private fun roomWith(owner: Messenger, vararg guests: Pair<Messenger, String>): Rooms.Room {
-        val room = owner.rooms.create("Вітальня з каміном", "Катя")
+        val room = owner.rooms.createHall("Вітальня з каміном", "Катя", "Вітальня з каміном").rooms.single()
         val link = owner.rooms.inviteLink(room.id)
         val code = link.substringAfter("/k#")
         for ((g, nick) in guests) {
@@ -48,11 +48,11 @@ class RoomsTest {
 
     @Test fun createInviteAllowDeclineAndLimits() {
         val kat = phone("Катерина"); val olena = phone("Олена"); val ihor = phone("Ігор"); val oksana = phone("Оксана"); val petro = phone("Петро")
-        val room = kat.rooms.create("Вітальня з каміном", "Катя")
+        val room = kat.rooms.createHall("Вітальня з каміном", "Катя", "Вітальня з каміном").rooms.single()
         assertTrue(room.admin)
         assertEquals(listOf(room.id), kat.rooms.list().map { it.id })
         // Другу свою кімнату не дає.
-        assertEquals("own_room_exists", assertFailsWith<ApiException> { kat.rooms.create("Друга", "Катя") }.code)
+        assertEquals("own_hall_exists", assertFailsWith<ApiException> { kat.rooms.createHall("Друга", "Катя", "Друга") }.code)
 
         val link = kat.rooms.inviteLink(room.id)
         assertTrue(link.contains("/k#"))
@@ -84,10 +84,11 @@ class RoomsTest {
         assertEquals("member", olena.rooms.join(code, "Сонечко").getString("state"))
         assertEquals(listOf("Сонечко"), olena.rooms.here(room.id, true).map { id -> olena.rooms.room(room.id)!!.nickOf(id) })
 
-        // Чотири разом з адміністратором, п'ятого не пускає.
-        for ((p, n) in listOf(ihor to "Ігор", oksana to "Оля")) { assertEquals("requested", p.rooms.join(code, n).getString("state")); kat.sync(); kat.rooms.answer(room.id, p.userId, true) }
-        assertEquals(4, kat.rooms.room(room.id)!!.members.size)
-        assertEquals("room_full", assertFailsWith<ApiException> { petro.rooms.join(code, "Петро") }.code)
+        // 14: шість разом з адміністратором (Вова попросив шість), сьомого не пускає.
+        val sofia = phone("Софія"); val taras = phone("Тарас")
+        for ((p, n) in listOf(ihor to "Ігор", oksana to "Оля", petro to "Петро", sofia to "Софія")) { assertEquals("requested", p.rooms.join(code, n).getString("state")); kat.sync(); kat.rooms.answer(room.id, p.userId, true) }
+        assertEquals(6, kat.rooms.room(room.id)!!.members.size)
+        assertEquals("room_full", assertFailsWith<ApiException> { taras.rooms.join(code, "Тарас") }.code)
     }
 
     @Test fun removedCannotComeBackUntilAllowedAgain() {
@@ -105,7 +106,7 @@ class RoomsTest {
         // За старим посиланням не зайде, сигналів і повідомлень не отримує й не надсилає.
         assertEquals("banned", assertFailsWith<ApiException> { ihor.rooms.join(code, "Ігор") }.code)
         assertEquals("not_member", assertFailsWith<ApiException> { raw(ihor).get("/v1/rooms/${room.id}") }.code)
-        assertEquals("not_member", assertFailsWith<ApiException> { kat.rooms.signal(room.id, ihor.userId, JSONObject().put("t", "offer")) }.code)
+        assertEquals("no_access", assertFailsWith<ApiException> { kat.rooms.signal(room.id, ihor.userId, JSONObject().put("t", "offer")) }.code)
         assertEquals("not_member", assertFailsWith<ApiException> {
             raw(ihor).post("/v1/rooms/${room.id}/olm", JSONObject().put("to", olena.userId).put("id", "x1").put("type", 0).put("body", "AAAA"))
         }.code)
@@ -138,10 +139,12 @@ class RoomsTest {
             { ihor.rooms.setPlaying(room.id, "radio", "Радіо", "http://radio.example/stream.mp3") },
             { ihor.rooms.remove(room.id, olena.userId) },
             { ihor.rooms.boardAdd(room.id, "Моє оголошення") },
-            { ihor.rooms.rename(room.id, "Моя") },
+            { ihor.rooms.renameRoom(room.id, "Моя") },
+            { ihor.rooms.renameHall(room.id, "Мій") },
+            { ihor.rooms.addRoom(room.id, "Моя кімната", 4, null) },
             { ihor.rooms.inviteLink(room.id) },
             { ihor.rooms.callAll(room.id) },
-            { ihor.rooms.delete(room.id) },
+            { ihor.rooms.deleteHall(room.id) },
         )) assertEquals("not_admin", assertFailsWith<ApiException> { call() }.code)
         // Адміністраторові можна; учасники бачать дошку й радіо.
         kat.rooms.boardAdd(room.id, "Щовечора о восьмій")
@@ -165,12 +168,12 @@ class RoomsTest {
         // Видалити кімнату: зникає в усіх.
         val deleted = ArrayList<Event.RoomDeleted>()
         olena.addListener { if (it is Event.RoomDeleted) deleted.add(it) }
-        kat.rooms.delete(room.id)
+        kat.rooms.deleteHall(room.id)
         olena.sync()
         assertEquals("Вітальня з каміном", deleted.single().name)
         assertTrue(olena.rooms.list().isEmpty()); assertTrue(kat.rooms.list().isEmpty())
         // Після видалення можна створити нову свою.
-        assertNotNull(kat.rooms.create("Софт", "Катя"))
+        assertNotNull(kat.rooms.createHall("Софт", "Катя", "Софт"))
     }
 
     @Test fun messagesBetweenRoomPeopleOnlyWhileBothInside() {
@@ -229,7 +232,7 @@ class RoomsTest {
         kat.sync()
         assertEquals(1, kat.rooms.room(room.id)!!.hereCount)
         assertTrue(presence.any { it.user == olena.userId && it.event == "gone" })
-        assertEquals(1, kat.rooms.refreshList().first().hereCount)
+        kat.rooms.refreshList(); assertEquals(1, kat.rooms.list().first().hereCount)
         // Чат кімнати — у кімнаті, а не в загальному списку чатів; адміністратор видаляє будь-яке повідомлення.
         olena.sendText(room.id, "Повідомлення в кімнаті")
         kat.sync()

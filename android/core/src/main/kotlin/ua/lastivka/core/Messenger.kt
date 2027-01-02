@@ -69,6 +69,13 @@ sealed class Event {
     data class RoomPresence(val room: String, val user: String, val nick: String, val event: String) : Event()
     data class RoomCall(val room: String, val name: String, val nick: String) : Event()
     data class RoomBoard(val room: String, val text: String) : Event()
+    // 14: коридори. room — id коридору, sub — id кімнати.
+    /** Кімнату, де людина сиділа, видалили: вона тепер у коридорі. */
+    data class RoomGone(val room: String, val sub: String, val name: String) : Event()
+    /** Той, хто керує кімнатою, вивів людину в коридор. */
+    data class RoomOut(val room: String, val sub: String, val name: String) : Event()
+    /** Адміністратор перевів людину в іншу кімнату (пароль на цей раз не потрібен). */
+    data class RoomMove(val room: String, val sub: String, val name: String) : Event()
 }
 
 /**
