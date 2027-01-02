@@ -27,6 +27,8 @@ object SettingsMenu {
         Triple(R.string.set_nika, R.string.set_nika_sub, R.drawable.ic_visibility),
         Triple(R.string.set_language, R.string.set_language_sub, R.drawable.ic_info),
         Triple(R.string.set_help, R.string.set_help_sub, R.drawable.ic_help),
+        // 12 (ніч), розділ 19: «Вітальня» — голос у кімнатах. Дописано в кінець, щоб номери розділів не змінилися.
+        Triple(R.string.set_lounge, R.string.set_lounge_sub, R.drawable.ic_mic),
     )
 
     /** Що можна знайти пошуком (Ж): назва налаштування → розділ або окремий екран. */
@@ -47,6 +49,7 @@ object SettingsMenu {
         R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9, R.string.nh_title to 7, R.string.help_nh_title to 9,
         R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
+        R.string.room_tts_title to 10, R.string.room_tts_engine to 10, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
@@ -112,13 +115,15 @@ class SettingsActivity : BaseActivity() {
     }
 
     override fun onResume() { super.onResume(); build() }
+    // Синтезатор для «Прослухати» не тримаємо, коли екран закрито.
+    override fun onPause() { super.onPause(); if (section == 10) RoomSpeechSettings.stopPreview() }
 
     private fun build() {
         body.removeAllViews()
         when (section) {
             0 -> profile(); 1 -> notifications(); 2 -> privacy(); 3 -> chats(); 4 -> voice()
             5 -> startActivity(Intent(this, BackupActivity::class.java)).also { finish() }
-            6 -> account(); 7 -> nika(); 8 -> language(); 9 -> help()
+            6 -> account(); 7 -> nika(); 8 -> language(); 9 -> help(); 10 -> RoomSpeechSettings.build(this, body) { build() }
         }
     }
 
@@ -405,6 +410,7 @@ class SettingsActivity : BaseActivity() {
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
         body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
+        body.addView(ui.row(getString(R.string.help_room_tts_title), "") { info(getString(R.string.help_room_tts_title), getString(R.string.help_room_tts_text)) })
         body.addView(ui.row(getString(R.string.help_nh_title), "") { info(getString(R.string.help_nh_title), getString(R.string.help_nh_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
         // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.

@@ -1551,6 +1551,36 @@
     <string name="space_by_kind">Ile zajmują rodzaje plików</string>
     <string name="space_part">%1$s: %2$s, w tym tylko na tym telefonie %3$s</string>
     <string name="space_files_list">Pliki, od największych</string>
+    <string name="set_lounge">Salon</string>
+    <string name="set_lounge_sub">Głos w pokojach</string>
+    <string name="room_tts_title">Głos w pokojach</string>
+    <string name="room_tts_explain">Tym głosem Jaskółka mówi w pokojach, kto wszedł, kto wyszedł, i czyta nowe wiadomości pokoju.</string>
+    <string name="room_tts_engine">Czym mówić</string>
+    <string name="room_tts_reader">Mój czytnik ekranu</string>
+    <string name="room_tts_reader_off">Czytnik ekranu jest teraz wyłączony, więc pokój będzie mówił zwykłym syntezatorem telefonu.</string>
+    <string name="room_tts_missing">Wybranego syntezatora nie ma w telefonie. Na razie pokój mówi przez czytnik ekranu.</string>
+    <string name="room_tts_lang">Język</string>
+    <string name="room_tts_voice">Głos</string>
+    <string name="room_tts_as_phone">Jak w syntezatorze</string>
+    <string name="room_tts_voice_n">Głos %1$d, %2$s</string>
+    <string name="room_tts_offline">bez internetu</string>
+    <string name="room_tts_online">potrzebny internet</string>
+    <string name="room_tts_loading">Sprawdzam, jakie są języki i głosy…</string>
+    <string name="room_tts_no_answer">Syntezator nie odpowiada.</string>
+    <string name="room_tts_rate">Szybkość</string>
+    <string name="room_tts_pitch">Wysokość</string>
+    <string name="room_tts_volume">Głośność</string>
+    <string name="room_tts_reader_own">Szybkość i głos czytnika ustawia się w samym czytniku.</string>
+    <string name="room_tts_listen">Posłuchaj</string>
+    <string name="room_tts_sample">Ola: wejście. Tak będzie brzmiał głos pokoju.</string>
+    <string name="room_two_in">Dwoje weszło: %1$s</string>
+    <string name="room_three_in">Troje weszło: %1$s</string>
+    <string name="room_many_in">Weszli: %1$s</string>
+    <string name="room_two_out">Dwoje wyszło: %1$s</string>
+    <string name="room_three_out">Troje wyszło: %1$s</string>
+    <string name="room_many_out">Wyszli: %1$s</string>
+    <string name="help_room_tts_title">Głos w pokojach</string>
+    <string name="help_room_tts_text">Ustawienia › Salon › Głos w pokojach. Tu wybierasz, czym Jaskółka mówi w pokojach: «Mój czytnik ekranu» albo dowolny syntezator w telefonie, jego język i głos, szybkość, wysokość i głośność. Przycisk «Posłuchaj» pozwala usłyszeć.\n\nJeśli wybranego syntezatora już nie ma, pokój mówi przez czytnik ekranu. Jeśli czytnik jest wyłączony, mówi zwykły syntezator telefonu.\n\nZdarzenia nie przerywają sobie nawzajem. Gdy jest ich dużo, łączą się, na przykład «Troje weszło». Gdy mówi głos pokoju, mikrofon «od głosu» się nie włącza.</string>
     <plurals name="days_n">
         <item quantity="one">%d dzień</item>
         <item quantity="few">%d dni</item>
@@ -1574,5 +1604,11 @@
         <item quantity="few">%d osoby</item>
         <item quantity="many">%d osób</item>
         <item quantity="other">%d osoby</item>
+    </plurals>
+    <plurals name="room_msgs_n">
+        <item quantity="one">%d nowa wiadomość w pokoju</item>
+        <item quantity="few">%d nowe wiadomości w pokoju</item>
+        <item quantity="many">%d nowych wiadomości w pokoju</item>
+        <item quantity="other">%d nowej wiadomości w pokoju</item>
     </plurals>
 </resources>

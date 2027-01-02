@@ -587,6 +587,8 @@ class RoomSettingsActivity : BaseActivity() {
         val how = listOf("voice" to getString(R.string.room_by_voice), "sound" to getString(R.string.room_by_sound), "none" to getString(R.string.room_by_nothing))
         choice(getString(R.string.room_enter_leave), "enter", "voice", how)
         choice(getString(R.string.room_messages_inside), "msgs", "voice", listOf("voice" to getString(R.string.room_read_aloud), "sound" to getString(R.string.room_by_sound), "none" to getString(R.string.room_by_nothing)))
+        // 12 (ніч), розділ 19: яким голосом — спільне для всіх кімнат налаштування.
+        body.addView(ui.row(getString(R.string.room_tts_title), getString(R.string.set_lounge_sub)) { startActivity(Intent(this, SettingsActivity::class.java).putExtra("section", 10)) })
         section(getString(R.string.room_notify_absent))
         check(getString(R.string.room_n_call), "n_call", true)
         check(getString(R.string.room_n_enter), "n_enter", false)

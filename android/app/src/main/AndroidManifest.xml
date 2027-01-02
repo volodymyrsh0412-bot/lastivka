@@ -37,6 +37,8 @@
         <package android:name="com.google.android.gms"/>
         <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
+        <!-- 12 (ніч), розділ 19: щоб бачити синтезатори мовлення для «Голос у кімнатах». -->
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
 
     <application

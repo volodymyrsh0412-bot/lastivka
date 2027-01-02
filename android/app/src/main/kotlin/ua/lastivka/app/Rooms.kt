@@ -106,6 +106,7 @@ object RoomVoice {
         if (active) leave(ctx)
         roomId = id; m = mm
         micOpen = false; holding = false; broadcast = false; away = false; interrupted = false
+        RoomSpeech.begin(mm)
         RoomPrefs.setLastRoom(app, id)
         val l: (Event) -> Unit = { e -> main.post { onEvent(mm, e) } }
         evListener = l; mm.addListener(l)
@@ -142,7 +143,7 @@ object RoomVoice {
         micOpen = false; holding = false; broadcast = false; interrupted = false
         RoomMusic.onLeave(app, mm, id)
         deviceWatch(false)
-        Speak.clear()
+        Speak.clear(); RoomSpeech.release()
         val list = peers.values.toList(); peers.clear()
         app.bg {
             for (p in list) closePeer(p, report = true)
@@ -195,11 +196,11 @@ object RoomVoice {
                 when (e.event) {
                     "enter" -> {
                         if (!peers.containsKey(e.user) && me < e.user) offer(e.user)
-                        announce(RoomPrefs.enterLeave(mm, id), app.getString(R.string.room_enter_voice, e.nick), enter = true)
+                        announce(RoomPrefs.enterLeave(mm, id), e.nick, app.getString(R.string.room_enter_voice, e.nick), enter = true)
                     }
                     "leave", "gone" -> {
                         peers.remove(e.user)?.let { p -> app.bg { closePeer(p, report = true) } }
-                        announce(RoomPrefs.enterLeave(mm, id), app.getString(R.string.room_leave_voice, e.nick), enter = false)
+                        announce(RoomPrefs.enterLeave(mm, id), e.nick, app.getString(R.string.room_leave_voice, e.nick), enter = false)
                     }
                 }
                 changed()
@@ -209,7 +210,7 @@ object RoomVoice {
             is Event.RoomChanged -> if (e.room == id) { RoomMusic.onRoomChanged(app, mm, id); changed() }
             is Event.Incoming -> if (e.chat.id == id && !e.message.silent && e.message.sender != mm.userId) {
                 when (RoomPrefs.messages(mm, id)) {
-                    "voice" -> Speak.say(app, app.getString(R.string.room_msg_voice, mm.rooms.room(id)?.nickOf(e.message.sender) ?: "", e.message.text.take(300)))
+                    "voice" -> { val nk = mm.rooms.room(id)?.nickOf(e.message.sender) ?: ""; RoomSpeech.say(app, RoomSay(RoomSay.MSG, nk, app.getString(R.string.room_msg_voice, nk, e.message.text.take(300)))) }
                     "sound" -> RoomTones.message()
                 }
             }
@@ -217,9 +218,9 @@ object RoomVoice {
         }
     }
 
-    private fun announce(how: String, text: String, enter: Boolean) {
+    private fun announce(how: String, nick: String, text: String, enter: Boolean) {
         when (how) {
-            "voice" -> Speak.say(app, text)
+            "voice" -> RoomSpeech.say(app, RoomSay(if (enter) RoomSay.IN else RoomSay.OUT, nick, text))
             "sound" -> if (enter) RoomTones.enter() else RoomTones.leave()
         }
     }
@@ -524,7 +525,7 @@ object RoomVoice {
         if (n == 0) return
         val rms = Math.sqrt(sum / n)
         val now = android.os.SystemClock.uptimeMillis()
-        if (rms > voiceThreshold) { lastLoud = now; if (!voiceOpen) { voiceOpen = true; main.post { voiceOpenNow() } } }
+        if (rms > voiceThreshold && !RoomSpeech.speaking) { lastLoud = now; if (!voiceOpen) { voiceOpen = true; main.post { voiceOpenNow() } } }
         else if (voiceOpen && now - lastLoud > 1200) { voiceOpen = false; main.post { voiceClose() } }
     }
 
@@ -727,10 +728,11 @@ object Speak {
     private var busyUntil = 0L
     private val next = Runnable { pump() }
 
-    fun say(ctx: Context, text: String) { if (text.isBlank()) return; queue.addLast(text); main.removeCallbacks(next); main.post(next) }
+    // 12 (ніч), розділ 19: слова кімнати говорить той голос, що вибрано в «Голос у кімнатах» (RoomSpeech.kt).
+    fun say(ctx: Context, text: String) { if (text.isBlank()) return; RoomSpeech.say(ctx, RoomSay(RoomSay.OTHER, "", text)) }
     /** Негайно, поза чергою (стан «Трансляції»). */
     fun sayNow(ctx: Context, text: String) { send(ctx, text); busyUntil = android.os.SystemClock.uptimeMillis() + length(text) }
-    fun clear() { queue.clear(); main.removeCallbacks(next) }
+    fun clear() { queue.clear(); main.removeCallbacks(next); RoomSpeech.clear() }
 
     private fun length(t: String) = (700 + t.length * 65).toLong().coerceAtMost(8_000)
 

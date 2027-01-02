@@ -1551,6 +1551,36 @@
     <string name="space_by_kind">Wie viel die Dateiarten belegen</string>
     <string name="space_part">%1$s: %2$s, davon nur auf diesem Handy %3$s</string>
     <string name="space_files_list">Dateien, die größten zuerst</string>
+    <string name="set_lounge">Wohnzimmer</string>
+    <string name="set_lounge_sub">Stimme in Räumen</string>
+    <string name="room_tts_title">Stimme in Räumen</string>
+    <string name="room_tts_explain">Mit dieser Stimme sagt Lastivka in Räumen, wer kommt und geht, und liest neue Nachrichten des Raums vor.</string>
+    <string name="room_tts_engine">Womit sprechen</string>
+    <string name="room_tts_reader">Mein Screenreader</string>
+    <string name="room_tts_reader_off">Der Screenreader ist gerade aus, daher spricht der Raum mit der üblichen Sprachausgabe des Handys.</string>
+    <string name="room_tts_missing">Die gewählte Sprachausgabe ist nicht auf dem Handy. Vorerst spricht der Raum über den Screenreader.</string>
+    <string name="room_tts_lang">Sprache</string>
+    <string name="room_tts_voice">Stimme</string>
+    <string name="room_tts_as_phone">Wie in der Sprachausgabe</string>
+    <string name="room_tts_voice_n">Stimme %1$d, %2$s</string>
+    <string name="room_tts_offline">ohne Internet</string>
+    <string name="room_tts_online">braucht Internet</string>
+    <string name="room_tts_loading">Ich sehe nach, welche Sprachen und Stimmen es gibt…</string>
+    <string name="room_tts_no_answer">Die Sprachausgabe antwortet nicht.</string>
+    <string name="room_tts_rate">Geschwindigkeit</string>
+    <string name="room_tts_pitch">Tonhöhe</string>
+    <string name="room_tts_volume">Lautstärke</string>
+    <string name="room_tts_reader_own">Tempo und Stimme des Screenreaders stellen Sie im Screenreader selbst ein.</string>
+    <string name="room_tts_listen">Anhören</string>
+    <string name="room_tts_sample">Olia: rein. So wird die Stimme des Raums klingen.</string>
+    <string name="room_two_in">Zwei sind gekommen: %1$s</string>
+    <string name="room_three_in">Drei sind gekommen: %1$s</string>
+    <string name="room_many_in">Gekommen: %1$s</string>
+    <string name="room_two_out">Zwei sind gegangen: %1$s</string>
+    <string name="room_three_out">Drei sind gegangen: %1$s</string>
+    <string name="room_many_out">Gegangen: %1$s</string>
+    <string name="help_room_tts_title">Stimme in Räumen</string>
+    <string name="help_room_tts_text">Einstellungen › Wohnzimmer › Stimme in Räumen. Hier wählen Sie, womit Lastivka in Räumen spricht: «Mein Screenreader» oder eine beliebige Sprachausgabe auf dem Handy, ihre Sprache und Stimme, Tempo, Tonhöhe und Lautstärke. Mit «Anhören» hören Sie es.\n\nIst die gewählte Sprachausgabe nicht mehr da, spricht der Raum über den Screenreader. Ist der Screenreader aus, spricht die übliche Sprachausgabe des Handys.\n\nEreignisse unterbrechen einander nicht. Sind es viele, werden sie zusammengefasst, zum Beispiel «Drei sind gekommen». Während die Stimme des Raums spricht, schaltet sich das Mikrofon «per Stimme» nicht ein.</string>
     <plurals name="days_n">
         <item quantity="one">%d Tag</item>
         <item quantity="few">%d Tage</item>
@@ -1574,5 +1604,11 @@
         <item quantity="few">%d Personen</item>
         <item quantity="many">%d Personen</item>
         <item quantity="other">%d Personen</item>
+    </plurals>
+    <plurals name="room_msgs_n">
+        <item quantity="one">%d neue Nachricht im Raum</item>
+        <item quantity="few">%d neue Nachrichten im Raum</item>
+        <item quantity="many">%d neue Nachrichten im Raum</item>
+        <item quantity="other">%d neue Nachrichten im Raum</item>
     </plurals>
 </resources>

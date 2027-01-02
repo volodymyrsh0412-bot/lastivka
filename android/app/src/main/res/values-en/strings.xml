@@ -1551,6 +1551,36 @@
     <string name="space_by_kind">How much each kind of file takes</string>
     <string name="space_part">%1$s: %2$s, of it only on this phone %3$s</string>
     <string name="space_files_list">Files, largest first</string>
+    <string name="set_lounge">Lounge</string>
+    <string name="set_lounge_sub">Voice in rooms</string>
+    <string name="room_tts_title">Voice in rooms</string>
+    <string name="room_tts_explain">With this voice Lastivka says in rooms who came in and who left, and reads new room messages.</string>
+    <string name="room_tts_engine">What speaks</string>
+    <string name="room_tts_reader">My screen reader</string>
+    <string name="room_tts_reader_off">The screen reader is off now, so the room will speak with the phone\'s usual speech engine.</string>
+    <string name="room_tts_missing">The chosen speech engine is not on the phone. For now the room speaks through the screen reader.</string>
+    <string name="room_tts_lang">Language</string>
+    <string name="room_tts_voice">Voice</string>
+    <string name="room_tts_as_phone">As in the speech engine</string>
+    <string name="room_tts_voice_n">Voice %1$d, %2$s</string>
+    <string name="room_tts_offline">without internet</string>
+    <string name="room_tts_online">needs internet</string>
+    <string name="room_tts_loading">Finding out which languages and voices there are…</string>
+    <string name="room_tts_no_answer">The speech engine does not answer.</string>
+    <string name="room_tts_rate">Speed</string>
+    <string name="room_tts_pitch">Pitch</string>
+    <string name="room_tts_volume">Volume</string>
+    <string name="room_tts_reader_own">The screen reader\'s speed and voice are set in the screen reader itself.</string>
+    <string name="room_tts_listen">Listen</string>
+    <string name="room_tts_sample">Olia: in. This is how the room voice will sound.</string>
+    <string name="room_two_in">Two came in: %1$s</string>
+    <string name="room_three_in">Three came in: %1$s</string>
+    <string name="room_many_in">Came in: %1$s</string>
+    <string name="room_two_out">Two left: %1$s</string>
+    <string name="room_three_out">Three left: %1$s</string>
+    <string name="room_many_out">Left: %1$s</string>
+    <string name="help_room_tts_title">Voice in rooms</string>
+    <string name="help_room_tts_text">Settings › Lounge › Voice in rooms. Here you choose what Lastivka speaks with in rooms: «My screen reader» or any speech engine on the phone, its language and voice, speed, pitch and volume. The «Listen» button lets you hear it.\n\nIf the chosen speech engine is gone, the room speaks through the screen reader. If the screen reader is off, the phone\'s usual speech engine speaks.\n\nEvents do not interrupt each other. When there are many, they are joined, for example «Three came in». While the room voice speaks, the voice-activated microphone does not turn on.</string>
     <plurals name="days_n">
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>
@@ -1566,5 +1596,9 @@
     <plurals name="room_people">
         <item quantity="one">%d person</item>
         <item quantity="other">%d people</item>
+    </plurals>
+    <plurals name="room_msgs_n">
+        <item quantity="one">%d new message in the room</item>
+        <item quantity="other">%d new messages in the room</item>
     </plurals>
 </resources>

@@ -1551,6 +1551,36 @@
     <string name="space_by_kind">Скільки займають види файлів</string>
     <string name="space_part">%1$s: %2$s, з них тільки на цьому телефоні %3$s</string>
     <string name="space_files_list">Файли, від найбільших</string>
+    <string name="set_lounge">Вітальня</string>
+    <string name="set_lounge_sub">Голос у кімнатах</string>
+    <string name="room_tts_title">Голос у кімнатах</string>
+    <string name="room_tts_explain">Цим голосом Ластівка каже в кімнатах, хто зайшов, хто вийшов, і читає нові повідомлення кімнати.</string>
+    <string name="room_tts_engine">Чим говорити</string>
+    <string name="room_tts_reader">Мій диктор</string>
+    <string name="room_tts_reader_off">Диктора зараз не ввімкнено, тому кімната говоритиме звичайним синтезатором телефона.</string>
+    <string name="room_tts_missing">Вибраного синтезатора на телефоні немає. Поки що кімната говорить через диктора.</string>
+    <string name="room_tts_lang">Мова</string>
+    <string name="room_tts_voice">Голос</string>
+    <string name="room_tts_as_phone">Як у синтезаторі</string>
+    <string name="room_tts_voice_n">Голос %1$d, %2$s</string>
+    <string name="room_tts_offline">без інтернету</string>
+    <string name="room_tts_online">потрібен інтернет</string>
+    <string name="room_tts_loading">Дізнаюся, які мови й голоси є…</string>
+    <string name="room_tts_no_answer">Синтезатор не відповідає.</string>
+    <string name="room_tts_rate">Швидкість</string>
+    <string name="room_tts_pitch">Висота</string>
+    <string name="room_tts_volume">Гучність</string>
+    <string name="room_tts_reader_own">Швидкість і голос диктора налаштовуються в самому дикторі.</string>
+    <string name="room_tts_listen">Прослухати</string>
+    <string name="room_tts_sample">Оля: вхід. Так звучатиме голос кімнати.</string>
+    <string name="room_two_in">Двоє зайшли: %1$s</string>
+    <string name="room_three_in">Троє зайшли: %1$s</string>
+    <string name="room_many_in">Зайшли: %1$s</string>
+    <string name="room_two_out">Двоє вийшли: %1$s</string>
+    <string name="room_three_out">Троє вийшли: %1$s</string>
+    <string name="room_many_out">Вийшли: %1$s</string>
+    <string name="help_room_tts_title">Голос у кімнатах</string>
+    <string name="help_room_tts_text">Налаштування › Вітальня › Голос у кімнатах. Тут вибираєте, чим Ластівка говорить у кімнатах: «Мій диктор» або будь-який синтезатор на телефоні, його мову й голос, швидкість, висоту й гучність. Кнопка «Прослухати» дає почути.\n\nЯкщо вибраного синтезатора не стало, кімната говорить через диктора. Якщо диктора не ввімкнено, говорить звичайний синтезатор телефона.\n\nПодії не перебивають одна одну. Коли їх багато, вони об’єднуються, наприклад «Троє зайшли». Поки говорить голос кімнати, мікрофон «від голосу» не вмикається.</string>
     <plurals name="days_n">
         <item quantity="one">%d день</item>
         <item quantity="few">%d дні</item>
@@ -1574,5 +1604,11 @@
         <item quantity="few">%d людини</item>
         <item quantity="many">%d людей</item>
         <item quantity="other">%d людини</item>
+    </plurals>
+    <plurals name="room_msgs_n">
+        <item quantity="one">%d нове повідомлення в кімнаті</item>
+        <item quantity="few">%d нові повідомлення в кімнаті</item>
+        <item quantity="many">%d нових повідомлень у кімнаті</item>
+        <item quantity="other">%d нового повідомлення в кімнаті</item>
     </plurals>
 </resources>
