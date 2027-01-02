@@ -428,6 +428,7 @@ class ScreensTest {
     @Test fun slovakLanguage() = languageScreens(Lang.SK, "sk", "Chaty")
     @Test fun slovenianLanguage() = languageScreens(Lang.SL, "sl", "Klepeti")
     @Test fun croatianLanguage() = languageScreens(Lang.HR, "hr", "Razgovori")
+    @Test fun macedonianLanguage() = languageScreens(Lang.MK, "mk", "Разговори")
 
     /** 13: шрифт і в налаштуваннях самої програми (Lang.applyToApp тримає власну копію), інакше вікна беруть старий. */
     @Suppress("DEPRECATION")
