@@ -45,7 +45,7 @@ object SettingsMenu {
         R.string.data_usage to StorageActivity::class.java, R.string.drive_backup to 5, R.string.auto_download to 5,
         R.string.master_password to PasswordActivity::class.java, R.string.my_devices to DevicesActivity::class.java,
         R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
-        R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9,
+        R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9, R.string.nh_title to 7, R.string.help_nh_title to 9,
         R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
     )
 
@@ -368,6 +368,24 @@ class SettingsActivity : BaseActivity() {
         check("nika_read_aloud", true, R.string.nika_read_aloud)
         check("nika_commands", true, R.string.nika_commands)
         body.addView(ui.text(getString(R.string.nika_explain), 15, p.text2))
+        // 12 (ніч), розділ 24: «Помічник Ніка». Без Ніки на телефоні розділу немає. Поля для ключа немає.
+        if (NikaHelp.installed(this)) {
+            radio(R.string.nh_title, "nika_helper", ua.lastivka.core.NikaHelper.OFF, listOf(
+                ua.lastivka.core.NikaHelper.OFF to R.string.nh_off, ua.lastivka.core.NikaHelper.LOCAL to R.string.nh_local, ua.lastivka.core.NikaHelper.KEY to R.string.nh_key))
+            body.addView(ui.text(getString(R.string.nh_explain), 15, p.text2))
+            val state = ui.text("", 15, p.text2)
+            body.addView(state)
+            if (NikaHelp.nikaPackage(this) == null) state.text = getString(R.string.nh_old_nika)
+            else NikaHelp.request(this, "status", ua.lastivka.core.NikaHelper.LOCAL) { r ->
+                val b = NikaHelp.lastStatus
+                state.text = when {
+                    !r.ok -> getString(R.string.nh_old_nika)
+                    b != null && !b.getBoolean("allowed") -> getString(R.string.nh_not_allowed_in_nika)
+                    b != null && !b.getBoolean("local_text") -> getString(R.string.nh_no_local_model)
+                    else -> getString(R.string.nh_ready)
+                }
+            }
+        }
     }
 
     // 9. Мова
@@ -387,6 +405,7 @@ class SettingsActivity : BaseActivity() {
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
         body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
+        body.addView(ui.row(getString(R.string.help_nh_title), "") { info(getString(R.string.help_nh_title), getString(R.string.help_nh_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })
         // Зб. 10, 14Б: якщо після дзвінка звук телефона зник або тихий — повернути все вручну.
         body.addView(ui.row(getString(R.string.restore_sound), getString(R.string.restore_sound_sub)) {

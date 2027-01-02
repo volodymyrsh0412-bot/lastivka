@@ -61,6 +61,17 @@ object Transcribe {
         return rate
     }
 
+    /** 12 (ніч): голосове у WAV моно 16 кГц для помічника Ніка. Файл у теці кешу, його видаляють після відповіді. */
+    fun toWav16k(ctx: Context, src: File): File {
+        val pcm = File(ctx.cacheDir, "nika-help.pcm")
+        try {
+            val rate = decode(src, pcm)
+            val out = File(ctx.cacheDir, "nika-help.wav")
+            out.writeBytes(ua.lastivka.core.NikaHelper.wav16k(pcm.readBytes(), rate))
+            return out
+        } finally { pcm.delete() }
+    }
+
     /** Розпізнає голосове і повертає текст у done (на головному потоці) або помилку в fail. */
     fun run(a: BaseActivity, audio: File, done: (String) -> Unit, fail: () -> Unit) {
         if (Build.VERSION.SDK_INT < 33) { fail(); return }

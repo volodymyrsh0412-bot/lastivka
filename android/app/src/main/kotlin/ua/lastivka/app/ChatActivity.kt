@@ -38,6 +38,7 @@ import java.util.Locale
 /** Чат: старіші повідомлення вище, нові нижче. Відкривається на першому непрочитаному. */
 class ChatActivity : BaseActivity() {
     private lateinit var chatId: String
+    private var nhUnread = 0
     private var isGroup = false
     private lateinit var list: ListView
     private lateinit var adapter: MessageAdapter
@@ -82,6 +83,7 @@ class ChatActivity : BaseActivity() {
             }
         }
         chatId = intent.getStringExtra("chat") ?: run { finish(); return }
+        nhUnread = m.store.chat(chatId)?.unread ?: 0 // 12 (ніч): для «Спитай Ніку» — що було непрочитаним, коли чат відкрили
         isGroup = m.store.group(chatId) != null || m.store.chat(chatId)?.kind == ChatKind.GROUP
         isSaved = chatId == ChatKind.SAVED_ID
         // Тему відкрито з екрана тем (3.3): «Назад» повертає до списку тем.
@@ -431,6 +433,7 @@ class ChatActivity : BaseActivity() {
             }
         }) }
         items.add(getString(R.string.extra_media) to { mediaBrowser() })
+        if (NikaHelp.enabled(this)) items.add(getString(R.string.nh_ask_nika) to { askNika() })
         items.add(getString(R.string.pinned_list) to { showPinned() })
         val planned = m.scheduled(chatId)
         if (planned.isNotEmpty()) items.add(getString(R.string.scheduled_list, planned.size) to { showScheduled() })
@@ -1177,8 +1180,11 @@ class ChatActivity : BaseActivity() {
             val reactKey = if (msg.commentOf.isNotEmpty()) "c_react" else "m_react"
             if (BuildInfo.LEVEL >= 2 && (gg == null || gg.isAdmin(m.userId) || gg.perm(reactKey))) a.add(getString(R.string.react) to { react(msg) })
             if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
-            // 7.3: голосове в текст на самому телефоні; де телефон не вміє — пункту немає.
-            if (msg.kind == MsgKind.VOICE && Transcribe.available(this)) a.add(getString(R.string.voice_to_text) to {
+            // 12 (ніч), розділ 24: помічник Ніка — лише коли людина його ввімкнула і повідомлення можна віддавати.
+            val nh = NikaHelp.enabled(this) && ua.lastivka.core.NikaHelper.mayShare(msg, m.store.chat(chatId)?.ttl ?: 0)
+            if (nh) nikaActions(msg, a)
+            // 7.3: голосове в текст на самому телефоні; де телефон не вміє — пункту немає. З помічником — через Ніку.
+            if (!nh && msg.kind == MsgKind.VOICE && Transcribe.available(this)) a.add(getString(R.string.voice_to_text) to {
                 say(getString(R.string.voice_to_text_wait))
                 task({ m.downloadMedia(msg) }, { f ->
                     Transcribe.run(this, f, { t -> info(getString(R.string.voice_to_text), t) }, { info(getString(R.string.voice_to_text), getString(R.string.voice_to_text_failed)) })
@@ -1188,6 +1194,62 @@ class ChatActivity : BaseActivity() {
         a.add(getString(R.string.delete_for_me) to { confirm(getString(R.string.delete_for_me), getString(R.string.delete_q), getString(R.string.delete)) { bg { m.deleteForMe(msg) } } })
         if (msg.outgoing && !msg.deleted) a.add(getString(R.string.delete_for_both) to { confirm(getString(R.string.delete_for_both), getString(R.string.delete_both_q), getString(R.string.delete)) { bg { m.deleteForBoth(msg) } } })
         return a
+    }
+
+    // ---------- 12 (ніч), розділ 24: «Помічник Ніка»
+
+    private fun nikaActions(msg: Message, a: MutableList<Pair<String, () -> Unit>>) {
+        when (msg.kind) {
+            MsgKind.PHOTO -> a.add(getString(R.string.nh_photo) to {
+                val opts = listOf(getString(R.string.nh_photo_describe), getString(R.string.nh_own_question))
+                choose(getString(R.string.nh_photo), opts) { i ->
+                    if (i == 0) nikaPhoto(msg, "")
+                    else nikaQuestion(getString(R.string.nh_photo)) { q -> nikaPhoto(msg, q) }
+                }
+            })
+            MsgKind.VOICE -> a.add(getString(R.string.voice_to_text) to {
+                NikaHelp.ask(this, getString(R.string.voice_to_text), "voice_to_text", Bundle(), { Transcribe.toWav16k(this, m.downloadMedia(msg)) })
+            })
+        }
+        if (msg.text.isNotBlank()) a.add(getString(R.string.nh_translate) to {
+            val codes = listOf("", Lang.UK, Lang.RU, Lang.EN, Lang.PL, Lang.DE)
+            val names = listOf(getString(R.string.nh_to_app_lang), getString(R.string.lang_uk), getString(R.string.lang_ru), getString(R.string.lang_en), getString(R.string.lang_pl), getString(R.string.lang_de))
+            choose(getString(R.string.nh_translate), names) { i ->
+                val to = codes[i].ifEmpty { resources.configuration.locales[0].language }
+                NikaHelp.ask(this, getString(R.string.nh_translate), "translate", Bundle().apply { putString("text", msg.text); putString("to", to) })
+            }
+        })
+    }
+
+    private fun nikaPhoto(msg: Message, question: String) {
+        val b = Bundle().apply { putString("to", resources.configuration.locales[0].language); if (question.isNotBlank()) putString("question", question) }
+        NikaHelp.ask(this, getString(R.string.nh_photo), "describe_image", b, { m.downloadMedia(msg) })
+    }
+
+    private fun nikaQuestion(title: String, then: (String) -> Unit) {
+        val e = ui.input(getString(R.string.nh_question_hint), multiline = true)
+        AlertDialog.Builder(this).setTitle(title).setView(ui.vertical(20).apply { addView(e) })
+            .setPositiveButton(R.string.nh_ask) { _, _ -> val q = e.text.toString().trim(); if (q.isNotEmpty()) then(q) }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Меню чату, «Спитай Ніку»: про що говорили, допомогти відповісти, своє питання. Відповідь сама не надсилається. */
+    private fun askNika() {
+        val all = adapter.items.toList()
+        val from = if (nhUnread > 0) (all.size - nhUnread).coerceAtLeast(0) else -1
+        val context = ua.lastivka.core.NikaHelper.context(all, from, m.store.chat(chatId)?.ttl ?: 0,
+            { if (it.outgoing) getString(R.string.you) else m.senderName(it.chatId, it.sender) }, { m.previewText(it) })
+        if (context.isBlank()) { info(getString(R.string.nh_ask_nika), getString(R.string.nh_nothing_to_ask)); return }
+        val lang = resources.configuration.locales[0].language
+        fun go(title: String, text: String) = NikaHelp.ask(this, title, "ask", Bundle().apply { putString("text", text); putString("context", context); putString("to", lang) }, insert = { t -> input.setText(t); input.setSelection(input.text.length); input.requestFocus() })
+        val opts = listOf(getString(R.string.nh_what_about), getString(R.string.nh_help_reply), getString(R.string.nh_own_question))
+        choose(getString(R.string.nh_ask_nika), opts) { i ->
+            when (i) {
+                0 -> go(opts[0], "Briefly summarize what was discussed in these messages.")
+                1 -> go(opts[1], "Suggest a short, friendly reply that I could send to the last message. Write only the reply itself.")
+                else -> nikaQuestion(getString(R.string.nh_ask_nika)) { q -> go(getString(R.string.nh_ask_nika), q) }
+            }
+        }
     }
 
     private fun messageMenu(msg: Message) {

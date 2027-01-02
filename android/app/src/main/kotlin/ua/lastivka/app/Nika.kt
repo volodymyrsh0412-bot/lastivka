@@ -41,6 +41,12 @@ object Nika {
     fun trusted(ctx: Context, uid: Int): Boolean {
         val pkgs = ctx.packageManager.getPackagesForUid(uid) ?: return false
         val pkg = pkgs.firstOrNull { it in PACKAGES } ?: return false
+        return trustedPackage(ctx, pkg)
+    }
+
+    /** 12 (ніч): та сама перевірка підпису для програми за назвою (помічник Ніка, розділ 24). */
+    fun trustedPackage(ctx: Context, pkg: String): Boolean {
+        if (pkg !in PACKAGES) return false
         val certs = certOf(ctx, pkg)
         if (certs.isEmpty()) return false
         if (TRUSTED.isNotEmpty()) return certs.any { it in TRUSTED }
@@ -52,7 +58,16 @@ object Nika {
 
     private val subscribers = ArrayList<Messenger>()
 
-    fun subscribe(m: Messenger) { synchronized(subscribers) { if (subscribers.none { it.binder == m.binder }) subscribers.add(m) } }
+    /** 12 (ніч): поточний стан подій recording, playing, call, room, room_talk, щоб Ніка, яка під'єдналася пізніше, знала його одразу. */
+    private val state = LinkedHashMap<String, Boolean>()
+
+    fun subscribe(m: Messenger) {
+        synchronized(subscribers) { if (subscribers.none { it.binder == m.binder }) subscribers.add(m) }
+        val now = synchronized(state) { state.filterValues { it } }
+        for ((name, value) in now) try {
+            m.send(Message.obtain().apply { what = 2; data = android.os.Bundle().apply { putString("event", name); putBoolean("value", value) } })
+        } catch (e: Exception) { }
+    }
 
     /** Подія для Ніки: запис почався/закінчився, нове повідомлення. */
     fun event(ctx: Context, name: String, value: Any?) {
@@ -60,13 +75,23 @@ object Nika {
             putString("event", name)
             when (value) { is Boolean -> putBoolean("value", value); is String -> putString("value", value); null -> {} else -> putString("value", value.toString()) }
         }
+        if (value is Boolean && name in STATE_EVENTS) synchronized(state) { state[name] = value }
         synchronized(subscribers) {
             val dead = ArrayList<Messenger>()
             for (s in subscribers) try { s.send(Message.obtain().apply { what = 2; data = b }) } catch (e: Exception) { dead.add(s) }
             subscribers.removeAll(dead)
         }
-        for (pkg in PACKAGES) ctx.sendBroadcast(Intent("ua.lastivka.EVENT").setPackage(pkg).putExtras(b))
+        for (pkg in PACKAGES) {
+            val i = Intent("ua.lastivka.EVENT").setPackage(pkg).putExtras(b)
+            // 12 (ніч): на Android 14 Ластівка називає себе, і Ніка може перевірити, що подія справді від неї.
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                try { ctx.sendBroadcast(i, null, android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()); continue } catch (e: Exception) { }
+            }
+            ctx.sendBroadcast(i)
+        }
     }
+
+    private val STATE_EVENTS = setOf("recording", "playing", "call", "room", "room_talk")
 }
 
 /** Служба для команд Ніки. */
