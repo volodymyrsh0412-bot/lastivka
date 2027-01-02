@@ -108,6 +108,8 @@ class MainActivity : BaseActivity() {
     }
 
     private fun handleIntent(i: Intent) {
+        // 14: зі сповіщення («хоче зайти», «вас прийняли», оголошення) або з посилання — «Вітальня», цей коридор.
+        i.getStringExtra("hall")?.let { h -> i.removeExtra("hall"); if (tab != 1) showTab(1); lounge?.focusHall = h; lounge?.update() }
         i.data?.let { Invites.remember(this, it.toString()) }
         if (i.data != null || i.getBooleanExtra("check_invite", false)) {
             val code = Invites.pending(this) ?: return

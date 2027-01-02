@@ -44,7 +44,7 @@ fun RoomText.personLine(a: BaseActivity, r: Rooms.Room, mem: Rooms.Member, withS
                 p.mic -> a.getString(R.string.room_talking)
                 else -> a.getString(R.string.room_mic_is_off)
             })
-            !mem.here -> parts.add(a.getString(R.string.room_not_here))
+            !mem.here -> parts.add(mem.room?.let { rid -> a.roomMessenger().rooms.room(rid)?.name }?.let { a.getString(R.string.room_in_other, it) } ?: a.getString(R.string.room_not_here))
         }
     }
     return parts.joinToString(", ")
@@ -91,8 +91,14 @@ class RoomActivity : BaseActivity() {
         // Кнопки гучності телефона — гучність голосів кімнати.
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
         build()
-        if (intent.getBooleanExtra("enter", false) && savedInstanceState == null) enter()
+        if (intent.getBooleanExtra("enter", false) && savedInstanceState == null) { enter(); announceRoom() }
         update()
+    }
+
+    /** 14: після переходу диктор каже назву кімнати й скільки там людей. Мікрофон після переходу завжди вимкнений. */
+    private fun announceRoom() {
+        val r = mm.rooms.room(id) ?: return
+        say(getString(R.string.room_now_in, r.name, RoomText.people(this, r.hereCount)))
     }
 
     private fun enter() {
@@ -103,7 +109,7 @@ class RoomActivity : BaseActivity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         val nid = i.getStringExtra("room") ?: return
-        if (nid != id) { setIntent(i); recreate(); return }
+        if (nid != id) { setIntent(i); if (i.getBooleanExtra("enter", false)) RoomVoice.enter(this, mm, nid); recreate(); return }
         if (i.getBooleanExtra("enter", false) && RoomVoice.roomId != id) enter()
     }
 
@@ -130,8 +136,15 @@ class RoomActivity : BaseActivity() {
         when (e) {
             is Event.RoomChanged -> if (e.room == id) update()
             is Event.RoomsChanged -> update()
-            is Event.RoomRemoved -> if (e.room == id) finish()
-            is Event.RoomDeleted -> if (e.room == id) { if (RoomVoice.roomId != id) RoomUi.gone(this, R.string.room_was_deleted); finish() }
+            is Event.RoomRemoved -> if (e.room == mm.rooms.hallOf(id)) finish()
+            is Event.RoomDeleted -> if (e.room == mm.rooms.hallOf(id)) { if (RoomVoice.roomId != id) RoomUi.gone(this, R.string.room_was_deleted); finish() }
+            is Event.RoomGone, is Event.RoomOut -> if ((e as? Event.RoomGone)?.sub == id || (e as? Event.RoomOut)?.sub == id) finish()
+            is Event.RoomRequest -> if (e.room == mm.rooms.hallOf(id) && mm.rooms.hall(e.room)?.admin == true) {
+                // Короткий звук і «Олена хоче зайти». Розмова й мікрофон не перериваються.
+                RoomTones.message()
+                say(getString(R.string.room_request_line, e.nick))
+                update()
+            }
             is Event.MessagesChanged, is Event.Incoming -> fillChat()
             else -> {}
         }
@@ -145,6 +158,10 @@ class RoomActivity : BaseActivity() {
         title = ui.title("").apply { accessibilityHeading() }
         summary = ui.text("", 16, p.text2).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
         col.addView(title); col.addView(summary)
+        // 14, розділ 9: запити на вхід — угорі екрана, лише в адміністратора. Фокус сам туди не стрибає.
+        requestsBox = ui.vertical()
+        col.addView(requestsBox)
+        col.addView(ui.button(getString(R.string.room_other_rooms)) { otherRooms() })
         col.addView(ui.button(getString(R.string.room_settings), quiet = true) { startActivity(Intent(this, RoomSettingsActivity::class.java).putExtra("room", id).putExtra("slot", intent.getIntExtra("slot", -1))) })
         enterBtn = ui.button(getString(R.string.room_enter)) { enter() }
         col.addView(enterBtn)
@@ -159,8 +176,6 @@ class RoomActivity : BaseActivity() {
             setOnLongClickListener { musicVolume(); true }
         }
         col.addView(playRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, ui.dp(8), 0, ui.dp(8)) })
-        requestsBox = ui.vertical()
-        col.addView(requestsBox)
         col.addView(ui.text(getString(R.string.room_people_title), 18).apply { setTypeface(null, android.graphics.Typeface.BOLD); accessibilityHeading(); setPadding(0, ui.dp(8), 0, ui.dp(4)) })
         peopleBox = ui.vertical()
         col.addView(peopleBox)
@@ -294,33 +309,24 @@ class RoomActivity : BaseActivity() {
         val text = when (type) {
             "radio" -> getString(R.string.room_plays_radio_t, t.ifEmpty { r.playing?.optString("url") ?: "" })
             "music" -> getString(R.string.room_plays_music_t, t)
-            else -> if (r.admin) getString(R.string.room_nothing_plays_admin) else getString(R.string.room_nothing_plays)
+            else -> if (r.manage) getString(R.string.room_nothing_plays_admin) else getString(R.string.room_nothing_plays)
         }
         playRow.text = text
-        playRow.visibility = if (type == null && !r.admin) View.GONE else View.VISIBLE
+        playRow.visibility = if (type == null && !r.manage) View.GONE else View.VISIBLE
         playRow.accessibilityActions(listOf(getString(R.string.room_music_volume) to { musicVolume() }))
     }
 
     private fun fillRequests(r: Rooms.Room) {
-        requestsBox.removeAllViews()
-        if (!r.admin) return
-        for (q in r.requests) {
-            val who = if (q.name.isNotEmpty() && q.name != q.nick) getString(R.string.room_request_who, q.nick, q.name) else q.nick
-            val row = ui.vertical().apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) }
-            row.addView(ui.text(getString(R.string.room_request_line, who), 17))
-            val b = ui.horizontal()
-            b.addView(ui.button(getString(R.string.room_allow)) { answer(q.id, true) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            b.addView(ui.button(getString(R.string.room_decline), quiet = true) { answer(q.id, false) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(b)
-            requestsBox.addView(row)
-        }
+        val h = mm.rooms.hall(r.hall) ?: return
+        RoomFlows.fillRequests(this, requestsBox, h)
     }
 
-    private fun answer(user: String, ok: Boolean) {
-        task({ mm.rooms.answer(id, user, ok) }, { r ->
-            getSystemService(android.app.NotificationManager::class.java)?.cancel(RoomNotify.requestId(id, user))
-            if (ok && r.members.none { it.id == user }) info(getString(R.string.room_allow), getString(R.string.room_full)) else update()
-        })
+    /** «Інші кімнати»: кімнати цього коридору. Подвійний дотик — і людина вже там; з попередньої виходить сама. */
+    private fun otherRooms() {
+        val h = mm.rooms.hall(mm.rooms.hallOf(id)) ?: return
+        val others = h.rooms.filter { it.id != id }
+        if (others.isEmpty()) { info(getString(R.string.room_other_rooms), getString(R.string.room_no_other)); return }
+        choose(getString(R.string.room_other_rooms), others.map { RoomText.roomLine(this, it) }) { i -> RoomFlows.open(this, others[i].id, fromRoom = true) }
     }
 
     /** Люди: рядки не пересоздаються, лише оновлюються — фокус диктора лишається на місці, «говорить» не оголошується. */
@@ -380,6 +386,23 @@ class RoomActivity : BaseActivity() {
         items.add(getString(R.string.room_send_message) to { directMessage(uid) })
         items.add(getString(R.string.room_volume) to { personVolume(uid) })
         items.add(getString(R.string.block) to { confirm(getString(R.string.block), getString(R.string.room_block_q, mem.nick), getString(R.string.block)) { task({ mm.block(uid, true) }, { toast(getString(R.string.room_blocked, mem.nick)) }) } })
+        val h = mm.rooms.hall(r.hall)
+        if (r.manage && mem.here && !mem.isOwner) items.add(getString(R.string.room_send_out) to {
+            task({ mm.rooms.sendToHall(id, uid) }, { toast(getString(R.string.room_sent_out, mem.nick)) })
+        })
+        if (r.admin && h != null) {
+            items.add(getString(R.string.room_move_person) to {
+                val targets = h.rooms.filter { it.id != mem.room }
+                choose(getString(R.string.room_move_person), targets.map { RoomText.roomLine(this, it) }) { i ->
+                    val t = targets[i]
+                    task({ mm.rooms.movePerson(t.id, uid) }, { toast(getString(R.string.room_moved_person, mem.nick, t.name)) },
+                        { e -> if ((e as? ApiException)?.code == "room_full") info(t.name, RoomFlows.fullText(this, t.max)) else showError(e) })
+                }
+            })
+            items.add(getString(if (mem.maker) R.string.room_maker_off else R.string.room_maker_on) to {
+                task({ mm.rooms.setMaker(r.hall, uid, !mem.maker) }, { toast(getString(if (mem.maker) R.string.room_maker_off_done else R.string.room_maker_on_done, mem.nick)) })
+            })
+        }
         if (r.admin) {
             items.add(getString(R.string.room_mute_person) to { RoomVoice.muteOther(uid); toast(getString(R.string.room_muted_person, mem.nick)) })
             items.add(getString(R.string.room_remove_person) to {
@@ -415,7 +438,7 @@ class RoomActivity : BaseActivity() {
 
     private fun playMenu() {
         val r = mm.rooms.room(id) ?: return
-        if (!r.admin) { say(playRow.text.toString()); return }
+        if (!r.manage) { say(playRow.text.toString()); return }
         val items = ArrayList<Pair<String, () -> Unit>>()
         items.add(getString(R.string.room_radio_url) to { askRadio() })
         items.add(getString(R.string.room_my_stations) to { stations() })
@@ -540,28 +563,33 @@ class RoomActivity : BaseActivity() {
 private fun View.accessibilityHeading() { if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }
 
 /**
- * «Налаштування кімнати». Для кожного: псевдонім, вхід і вихід людей, повідомлення, сповіщення, коли мене немає,
- * «Коли заходжу», приглушення, підказка про навушники, «Вийти назавжди». Для адміністратора ще: назва, запрошення,
- * «Люди», «Видалені люди», «Покликати всіх», дошка, «Видалити кімнату».
+ * 14: «Налаштування кімнати» (extra room) і «Налаштування коридору» (extra hall).
+ * Кімната, для кожного: вхід і вихід людей, повідомлення, «Коли заходжу», звук, мікрофон. Хто керує кімнатою — ще назва,
+ * пароль, скільки людей, «Видалити кімнату». Коридор, для кожного: псевдонім, сповіщення, «Вийти назавжди».
+ * Адміністратор — ще назва коридору, запрошення, «Покликати всіх», люди (дозвіл створювати кімнати, видалити), видалені, «Видалити коридор».
  */
 class RoomSettingsActivity : BaseActivity() {
     private lateinit var mm: Messenger
     private lateinit var id: String
+    private var hallMode = false
     private lateinit var body: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!app.messengerReady) { finish(); return }
         mm = roomMessenger()
-        id = intent.getStringExtra("room") ?: run { finish(); return }
+        val hall = intent.getStringExtra("hall")
+        hallMode = hall != null
+        id = hall ?: intent.getStringExtra("room") ?: run { finish(); return }
         body = ui.vertical(16)
         setContentView(ui.scroll(body))
         fill()
-        bg { try { mm.rooms.refresh(id) } catch (e: Exception) { }; runOnUiThread { fill() } }
+        bg { try { mm.rooms.refreshHall(mm.rooms.hallOf(id)) } catch (e: Exception) { }; runOnUiThread { fill() } }
     }
 
     private fun section(t: String) = body.addView(ui.text(t, 18).apply { setTypeface(null, android.graphics.Typeface.BOLD); accessibilityHeading(); setPadding(0, ui.dp(16), 0, ui.dp(6)) })
 
+    /** Налаштування людини: для кімнати — за id кімнати; сповіщення коридору — за id коридору (перша кімната має той самий id). */
     private fun choice(title: String, key: String, def: String, opts: List<Pair<String, String>>) {
         val cur = RoomPrefs.get(mm, id, key, def)
         body.addView(ui.row(title, opts.firstOrNull { it.first == cur }?.second ?: "") {
@@ -574,26 +602,18 @@ class RoomSettingsActivity : BaseActivity() {
     }
 
     private fun fill() {
-        val r = mm.rooms.room(id) ?: run { finish(); return }
         body.removeAllViews()
+        if (hallMode) fillHall() else fillRoom()
+    }
+
+    private fun fillRoom() {
+        val r = mm.rooms.room(id) ?: run { finish(); return }
         body.addView(ui.title(getString(R.string.room_settings_of, r.name)))
-        // Для кожного
-        body.addView(ui.row(getString(R.string.room_nick_field), r.nick) {
-            askLine(getString(R.string.room_nick_field), getString(R.string.room_nick_field), getString(R.string.save), r.nick) { t ->
-                if (t.isBlank()) return@askLine
-                task({ mm.rooms.setNick(id, t.trim().take(40)) }, { fill() }, { e -> if ((e as? ApiException)?.code == "nick_taken") info(getString(R.string.room_nick_field), getString(R.string.room_nick_taken)) else showError(e) })
-            }
-        })
         val how = listOf("voice" to getString(R.string.room_by_voice), "sound" to getString(R.string.room_by_sound), "none" to getString(R.string.room_by_nothing))
         choice(getString(R.string.room_enter_leave), "enter", "voice", how)
         choice(getString(R.string.room_messages_inside), "msgs", "voice", listOf("voice" to getString(R.string.room_read_aloud), "sound" to getString(R.string.room_by_sound), "none" to getString(R.string.room_by_nothing)))
         // 12 (ніч), розділ 19: яким голосом — спільне для всіх кімнат налаштування.
         body.addView(ui.row(getString(R.string.room_tts_title), getString(R.string.set_lounge_sub)) { startActivity(Intent(this, SettingsActivity::class.java).putExtra("section", 10)) })
-        section(getString(R.string.room_notify_absent))
-        check(getString(R.string.room_n_call), "n_call", true)
-        check(getString(R.string.room_n_enter), "n_enter", false)
-        check(getString(R.string.room_n_msg), "n_msg", false)
-        check(getString(R.string.room_n_board), "n_board", true)
         section(getString(R.string.room_sound_section))
         choice(getString(R.string.room_when_enter), "on_enter", "mic_off", listOf("mic_off" to getString(R.string.room_enter_mic_off), "broadcast" to getString(R.string.room_enter_broadcast)))
         body.addView(ui.row(getString(R.string.room_mic_from), getString(if (RoomAudio.micChoice(this) == RoomAudio.MIC_HEADSET) R.string.room_mic_headset else R.string.room_mic_phone)) { startActivity(Intent(this, SettingsActivity::class.java).putExtra("section", 10)) })
@@ -605,40 +625,118 @@ class RoomSettingsActivity : BaseActivity() {
             body.addView(ui.slider(getString(R.string.room_voice_sens), 100, RoomPrefs.voiceSens(mm, id), { getString(R.string.percent, it) }) { RoomPrefs.set(mm, id, "voice_sens", it); if (RoomVoice.roomId == id) RoomVoice.voiceModeChanged() })
             body.addView(ui.text(getString(R.string.room_voice_mic_note), 14, p.text2))
         }
-        if (r.admin) admin(r)
+        if (r.manage) manageRoom(r)
         section("")
-        if (r.admin) body.addView(ui.row(getString(R.string.room_delete), "", danger = true) { RoomFlows.delete(this, id) { finish() } })
+        body.addView(ui.row(getString(R.string.hall_settings), r.hallName) { startActivity(Intent(this, RoomSettingsActivity::class.java).putExtra("hall", r.hall).putExtra("slot", intent.getIntExtra("slot", -1))) })
+    }
+
+    /** Той, хто керує кімнатою: назва, пароль, скільки людей, покликати всіх сюди (адміністратор), видалити. */
+    private fun manageRoom(r: Rooms.Room) {
+        section(getString(R.string.room_manage_section))
+        body.addView(ui.row(getString(R.string.room_name_hint), r.name) {
+            askLine(getString(R.string.room_name_hint), getString(R.string.room_name_hint), getString(R.string.save), r.name) { t -> if (t.isNotBlank()) task({ mm.rooms.renameRoom(id, t.trim().take(60)) }, { fill() }) }
+        })
+        body.addView(ui.row(getString(R.string.room_password), getString(if (r.locked) R.string.room_password_on else R.string.room_password_none)) { passwordMenu(r) })
+        val caps = mm.rooms.hall(r.hall)?.caps ?: listOf(2, 3, 4, 5, 6)
+        body.addView(ui.row(getString(R.string.room_cap), getString(R.string.room_cap_n, r.max)) {
+            choose(getString(R.string.room_cap), caps.map { getString(R.string.room_cap_n, it) }) { i -> task({ mm.rooms.setCap(id, caps[i]) }, { fill() }) }
+        })
+        if (r.admin) body.addView(ui.row(getString(R.string.room_call_all), getString(R.string.room_call_all_sub)) { callAll(id) })
+        body.addView(ui.row(getString(R.string.room_delete_room), "", danger = true) { RoomFlows.deleteRoom(this, id) { if (RoomVoice.roomId == id) RoomVoice.leave(this, toCorridor = false); finish() } })
+    }
+
+    private fun passwordMenu(r: Rooms.Room) {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items.add(getString(if (r.locked) R.string.room_password_change else R.string.room_password_set) to { askNewPassword() })
+        if (r.locked) items.add(getString(R.string.room_password_remove) to {
+            confirm(getString(R.string.room_password_remove), getString(R.string.room_password_remove_q), getString(R.string.room_password_remove)) {
+                task({ mm.rooms.setPassword(id, null) }, { RoomPasswords.forget(this, id); say(getString(R.string.room_password_removed)); fill() })
+            }
+        })
+        choose(getString(R.string.room_password), items.map { it.first }) { items[it].second() }
+    }
+
+    private fun askNewPassword() {
+        val box = ui.vertical(16)
+        box.addView(ui.text(getString(R.string.room_password_explain), 15, p.text2))
+        val f = RoomFlows.passwordField(this, getString(R.string.room_password_new))
+        box.addView(f.first); box.addView(f.second)
+        android.app.AlertDialog.Builder(this).setTitle(R.string.room_password_new).setView(box)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val t = f.first.text.toString()
+                if (t.length < 4) { info(getString(R.string.room_password), getString(R.string.room_password_short)); return@setPositiveButton }
+                task({ mm.rooms.setPassword(id, t) }, { RoomPasswords.put(this, id, Rooms.derive(id, t)); say(getString(R.string.room_password_saved)); fill() })
+            }.setNegativeButton(R.string.cancel, null).show()
+        f.first.requestFocus()
+    }
+
+    private fun callAll(roomId: String) {
+        task({ mm.rooms.callAll(roomId) }, { n -> toast(getString(R.string.room_called, n)) }, { e -> if ((e as? ApiException)?.code == "too_often") info(getString(R.string.room_call_all), getString(R.string.room_call_wait)) else showError(e) })
+    }
+
+    private fun fillHall() {
+        val h = mm.rooms.hall(id) ?: run { finish(); return }
+        body.addView(ui.title(getString(R.string.room_settings_of, h.name)))
+        body.addView(ui.row(getString(R.string.hall_nick_field), h.nick) {
+            askLine(getString(R.string.hall_nick_field), getString(R.string.hall_nick_field), getString(R.string.save), h.nick) { t ->
+                if (t.isBlank()) return@askLine
+                task({ mm.rooms.setNick(id, t.trim().take(40)) }, { fill() }, { e -> if ((e as? ApiException)?.code == "nick_taken") info(getString(R.string.hall_nick_field), getString(R.string.room_nick_taken)) else showError(e) })
+            }
+        })
+        section(getString(R.string.room_notify_absent))
+        check(getString(R.string.room_n_call), "n_call", true)
+        check(getString(R.string.room_n_enter), "n_enter", false)
+        check(getString(R.string.room_n_msg), "n_msg", false)
+        check(getString(R.string.room_n_board), "n_board", true)
+        if (h.admin) adminHall(h)
+        section("")
+        if (h.admin) body.addView(ui.row(getString(R.string.hall_delete), "", danger = true) { RoomFlows.deleteHall(this, id) { finish() } })
         else body.addView(ui.row(getString(R.string.room_leave_forever), "", danger = true) { RoomFlows.leaveForever(this, id) { finish() } })
     }
 
-    private fun admin(r: Rooms.Room) {
+    private fun adminHall(h: Rooms.Hall) {
         section(getString(R.string.room_admin_section))
-        body.addView(ui.row(getString(R.string.room_name_hint), r.name) {
-            askLine(getString(R.string.room_name_hint), getString(R.string.room_name_hint), getString(R.string.save), r.name) { t -> if (t.isNotBlank()) task({ mm.rooms.rename(id, t.trim().take(60)) }, { fill() }) }
+        body.addView(ui.row(getString(R.string.hall_name_hint), h.name) {
+            askLine(getString(R.string.hall_name_hint), getString(R.string.hall_name_hint), getString(R.string.save), h.name) { t -> if (t.isNotBlank()) task({ mm.rooms.renameHall(id, t.trim().take(60)) }, { fill() }) }
         })
         body.addView(ui.row(getString(R.string.room_invite), getString(if (mm.rooms.hasInvite(id)) R.string.room_invite_has else R.string.room_invite_none)) { RoomFlows.inviteMenu(this, id) })
+        // «Покликати всіх» питає, у яку кімнату кличе.
         body.addView(ui.row(getString(R.string.room_call_all), getString(R.string.room_call_all_sub)) {
-            task({ mm.rooms.callAll(id) }, { n -> toast(getString(R.string.room_called, n)) }, { e -> if ((e as? ApiException)?.code == "too_often") info(getString(R.string.room_call_all), getString(R.string.room_call_wait)) else showError(e) })
+            if (h.rooms.isEmpty()) { info(getString(R.string.room_call_all), getString(R.string.hall_no_rooms)); return@row }
+            choose(getString(R.string.hall_call_which), h.rooms.map { it.name }) { i -> callAll(h.rooms[i].id) }
         })
-        body.addView(ui.row(getString(R.string.room_board_add), getString(R.string.room_board_count, r.board.size, 20)) {
-            askLine(getString(R.string.room_board_add), "", getString(R.string.save)) { t ->
-                if (t.isNotBlank()) task({ mm.rooms.boardAdd(id, t.trim().take(1000)) }, { fill() }, { e -> if ((e as? ApiException)?.code == "board_full") info(getString(R.string.room_board), getString(R.string.room_board_full)) else showError(e) })
-            }
-        })
+        body.addView(ui.row(getString(R.string.hall_board_write), getString(R.string.room_board_count, h.board.size, 20)) { RoomFlows.boardWrite(this, id, null) })
         section(getString(R.string.room_people_title))
-        for (mem in r.members.filter { it.id != mm.userId }) {
-            body.addView(ui.row(RoomText.personLine(this, r, mem, withState = false), "") {
-                confirm(getString(R.string.room_remove_person), getString(R.string.room_remove_q, mem.nick), getString(R.string.room_remove_person)) { task({ mm.rooms.remove(id, mem.id) }, { fill() }) }
-            })
+        for (mem in h.members.filter { it.id != mm.userId }) {
+            val both = if (mem.name.isNotEmpty()) getString(R.string.room_person_both, mem.nick, mem.name, mem.handle) else mem.nick
+            body.addView(ui.row(both, if (mem.maker) getString(R.string.room_maker_yes) else "") { personMenu(h, mem) })
         }
-        if (r.members.size <= 1) body.addView(ui.text(getString(R.string.room_only_you), 15, p.text2))
+        if (h.members.size <= 1) body.addView(ui.text(getString(R.string.hall_only_you), 15, p.text2))
         section(getString(R.string.room_removed_people))
-        if (r.removed.isEmpty()) body.addView(ui.text(getString(R.string.room_removed_none), 15, p.text2))
-        for (mem in r.removed) {
+        if (h.removed.isEmpty()) body.addView(ui.text(getString(R.string.room_removed_none), 15, p.text2))
+        for (mem in h.removed) {
             val who = if (mem.name.isNotEmpty()) getString(R.string.room_person_both, mem.nick, mem.name, mem.handle) else mem.nick
             body.addView(ui.row(who, getString(R.string.room_allow_again)) {
-                task({ mm.rooms.allowAgain(id, mem.id) }, { rr -> if (rr.members.none { it.id == mem.id }) info(getString(R.string.room_allow_again), getString(R.string.room_full)) else fill() })
+                task({ mm.rooms.allowAgain(id, mem.id) }, { hh -> if (hh.members.none { it.id == mem.id }) info(getString(R.string.room_allow_again), resources.getQuantityString(R.plurals.hall_full_n, hh.maxPeople, hh.maxPeople)) else fill() })
             })
         }
+    }
+
+    private fun personMenu(h: Rooms.Hall, mem: Rooms.Member) {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items.add(getString(if (mem.maker) R.string.room_maker_off else R.string.room_maker_on) to {
+            task({ mm.rooms.setMaker(id, mem.id, !mem.maker) }, { fill(); say(getString(if (mem.maker) R.string.room_maker_off_done else R.string.room_maker_on_done, mem.nick)) })
+        })
+        if (h.rooms.isNotEmpty()) items.add(getString(R.string.room_move_person) to {
+            val targets = h.rooms.filter { it.id != mem.room }
+            choose(getString(R.string.room_move_person), targets.map { RoomText.roomLine(this, it) }) { i ->
+                task({ mm.rooms.movePerson(targets[i].id, mem.id) }, { toast(getString(R.string.room_moved_person, mem.nick, targets[i].name)) },
+                    { e -> if ((e as? ApiException)?.code == "room_full") info(targets[i].name, RoomFlows.fullText(this, targets[i].max)) else showError(e) })
+            }
+        })
+        items.add(getString(R.string.hall_remove_person) to {
+            confirm(getString(R.string.hall_remove_person), getString(R.string.hall_remove_q, mem.nick), getString(R.string.hall_remove_person)) { task({ mm.rooms.remove(id, mem.id) }, { fill() }) }
+        })
+        choose(mem.nick, items.map { it.first }) { items[it].second() }
     }
 }
