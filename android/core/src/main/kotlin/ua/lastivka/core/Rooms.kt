@@ -207,11 +207,49 @@ class Rooms internal constructor(private val m: Messenger) {
         val r = api.get("/v1/halls")
         val arr = r.getJSONArray("halls")
         val seen = HashSet<String>()
+        // 15: що сервер зараз не зміг прочитати — лишається, як було (раніше кімната зникала разом із чатом).
+        r.optJSONArray("failed")?.let { f -> for (i in 0 until f.length()) seen.add(f.getString(i)) }
         for (i in 0 until arr.length()) seen.add(save(arr.getJSONObject(i)).id)
         for (old in hallIds()) if (old !in seen) forget(old)
         dropOld()
+        recoverLost(seen)
         m.emitRoom(Event.RoomsChanged)
         return halls()
+    }
+
+    /**
+     * 15: сервери 12–14 могли прибрати кімнату зі списку через короткий збій. На телефоні лишився запис про її чат,
+     * а на сервері людина досі прийнята. Один раз питаємо про кожну таку; сервер повертає її у список.
+     */
+    private fun recoverLost(seen: Set<String>) {
+        if (store.get("halls_recovered") != null) return
+        var all = true
+        for (c in store.chats()) {
+            if (c.kind != KIND_ROOM) continue
+            val id = hallOf(c.id)
+            if (id.length != 16 || id in seen || hall(id) != null) continue
+            try { onInfo(api.get("/v1/halls/$id?restore=1").getJSONObject("info")) }
+            catch (e: ApiException) { if (e.status >= 500 || e.status == 429) all = false }
+            catch (e: Exception) { all = false }
+        }
+        if (all) store.put("halls_recovered", "1")
+    }
+
+    /** 15: сказати екранам, що список змінився. */
+    fun announce() = m.emitRoom(Event.RoomsChanged)
+
+    /**
+     * 15: «Створити кімнату» одним кроком. Перша кімната створюється разом із «вітальнею» (hallId == null).
+     * Повертає id кімнати, коли вона вже є і на сервері, і в списку на телефоні.
+     */
+    fun create(hallId: String?, hallName: String, nick: String, name: String, cap: Int, password: String?): String {
+        val own = hallId ?: run { refreshList(); ownHall()?.id }
+        if (own != null) return addRoom(own, name, cap, password)
+        val h = createHall(hallName, nick, name)
+        val id = h.rooms.first().id
+        if (cap != h.rooms.first().max) setCap(id, cap)
+        if (!password.isNullOrEmpty()) setPassword(id, password)
+        return id
     }
 
     /** Повний опис коридору (адміністратор отримує ще й справжні імена). Приймає id коридору або кімнати. */

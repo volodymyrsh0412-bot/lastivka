@@ -65,6 +65,25 @@ class HallsTest {
         assertTrue(vova.rooms.hall(h.id)!!.rooms.isEmpty())
     }
 
+    /** 15: «Створити кімнату» одним кроком: перша разом із «вітальнею», далі — у ній самій; нічого не зникає. */
+    @Test fun createRoomInOneStep() {
+        val m = phone("Олена")
+        val first = m.rooms.create(null, "Вітальня: Олена", "Олена", "Розмови", 3, null)
+        assertEquals(listOf("Розмови"), m.rooms.refreshList().single().rooms.map { it.name })
+        assertEquals("Вітальня: Олена", m.rooms.ownHall()!!.name)
+        assertEquals(3, m.rooms.room(first)!!.max)
+        // Телефон «забув» список (порожня «Вітальня»), а на сервері вона є: друга кімната стає в ту саму вітальню, а не дає помилку.
+        m.store.put("halls", null)
+        assertTrue(m.rooms.halls().isEmpty())
+        val second = m.rooms.create(null, "Вітальня: Олена", "Олена", "Музика", 6, "сонце1")
+        assertEquals(listOf("Розмови", "Музика"), m.rooms.refreshList().single().rooms.map { it.name })
+        assertTrue(m.rooms.room(second)!!.locked)
+        // Перша кімната одразу з паролем.
+        val n = phone("Ігор")
+        val locked = n.rooms.create(null, "Вітальня: Ігор", "Ігор", "Таємна", 2, "сонце1")
+        assertTrue(n.rooms.refreshList().single().rooms.single().let { it.id == locked && it.locked && it.max == 2 })
+    }
+
     @Test fun oneInviteOpensAllRoomsAndSixPeople() {
         val vova = phone("Володимир"); val ola = phone("Оля")
         val h = hallWith(vova, ola to "Сонечко")

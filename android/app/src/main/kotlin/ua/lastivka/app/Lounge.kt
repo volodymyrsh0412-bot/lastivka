@@ -30,9 +30,12 @@ class LoungeView(private val a: BaseActivity) {
     private val m: Messenger get() = a.m
     private val main = Handler(Looper.getMainLooper())
     private val col = a.ui.vertical(16)
-    private val createBtn = a.ui.button(a.getString(R.string.hall_create)) { RoomFlows.createHall(a) }
+    private val createBtn = a.ui.button(a.getString(R.string.room_add)) { RoomFlows.addRoom(a, null) }
     private val list = a.ui.vertical()
     private val empty = a.ui.text(a.getString(R.string.hall_lounge_empty), 17, a.p.text2).apply { setPadding(0, a.ui.dp(24), 0, a.ui.dp(8)) }
+    /** 15: що не вдалося оновити і «Спробувати ще раз». Раніше помилка губилася мовчки. */
+    private val trouble = a.ui.text("", 16, a.p.danger).apply { visibility = View.GONE; isFocusable = true; setPadding(0, a.ui.dp(8), 0, 0) }
+    private val again = a.ui.button(a.getString(R.string.try_again), quiet = true) { refresh() }.apply { visibility = View.GONE }
     private val blocks = HashMap<String, HallBlock>()
     private val collapsed = HashSet<String>()
     private val expandedRooms = HashSet<String>()
@@ -71,6 +74,7 @@ class LoungeView(private val a: BaseActivity) {
     init {
         col.addView(a.ui.title(a.getString(R.string.tab_lounge)))
         col.addView(createBtn, lp(8))
+        col.addView(trouble); col.addView(again)
         col.addView(empty)
         col.addView(list)
         view = a.ui.scroll(col)
@@ -88,13 +92,20 @@ class LoungeView(private val a: BaseActivity) {
     companion object {
         /** «Вітальня» зараз на екрані: запит на вхід видно тут, сповіщення не потрібне. */
         @Volatile var showing = false
+        /** 15: щойно створена кімната: коли рядок з'явиться, фокус диктора стане на нього. */
+        @Volatile var focusRoom: String? = null
     }
 
     private var spokenBoards = false
     private fun refresh() {
         a.bg {
-            try { m.rooms.refreshList() } catch (e: Exception) { }
-            a.runOnUiThread { update(); if (!spokenBoards) { spokenBoards = true; sayNewBoards() } }
+            val bad: Exception? = try { m.rooms.refreshList(); null } catch (e: Exception) { e }
+            a.runOnUiThread {
+                trouble.text = if (bad == null) "" else a.getString(R.string.lounge_old_data, a.errorText(bad))
+                trouble.visibility = if (bad == null) View.GONE else View.VISIBLE
+                again.visibility = trouble.visibility
+                update(); if (bad == null && !spokenBoards) { spokenBoards = true; sayNewBoards() }
+            }
         }
     }
 
@@ -121,6 +132,7 @@ class LoungeView(private val a: BaseActivity) {
             if (list.indexOfChild(b.box) != i) { list.removeView(b.box); list.addView(b.box, i) }
             fill(b, h)
         }
+        focusRoom?.let { f -> blocks.values.firstNotNullOfOrNull { it.rows[f] }?.let { row -> focusRoom = null; main.postDelayed({ row.box.requestFocus(); row.box.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }, 700) } }
         focusHall?.let { f -> blocks[f]?.let { b -> focusHall = null; main.postDelayed({ (firstFocusable(b.requests) ?: b.head).let { v -> v.requestFocus(); v.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) } }, 400) } }
     }
 
@@ -133,8 +145,7 @@ class LoungeView(private val a: BaseActivity) {
 
     private fun fill(b: HallBlock, h: Rooms.Hall) {
         val open = h.id !in collapsed
-        b.head.text = h.name
-        b.head.contentDescription = h.name + (if (h.admin) ", " + a.getString(R.string.hall_yours) else "")
+        b.head.text = RoomText.hallTitle(a, h)
         b.head.stateDescriptionCompat(a.getString(if (open) R.string.expanded else R.string.collapsed))
         val acts = ArrayList<Pair<String, () -> Unit>>()
         acts.add(a.getString(if (open) R.string.hall_collapse else R.string.hall_expand) to { toggleHall(h.id) })
@@ -221,6 +232,16 @@ fun View.accessibilityHeadingCompat() { if (android.os.Build.VERSION.SDK_INT >= 
 
 /** Слова про кімнату, однакові у «Вітальні» й на екрані кімнати. */
 object RoomText {
+    /** 15: назва, яку «вітальня» отримує сама: «Вітальня: Олена». Її бачать запрошені. */
+    fun autoHallName(a: BaseActivity): String = a.getString(R.string.hall_auto_name, a.m.myName).take(60)
+
+    /** Своя — «Моя вітальня» (і назва, якщо людина дала свою), чужа — її назва. */
+    fun hallTitle(a: BaseActivity, h: Rooms.Hall): String = when {
+        !h.admin -> h.name
+        h.name.isBlank() || h.name == autoHallName(a) -> a.getString(R.string.hall_yours)
+        else -> a.getString(R.string.hall_yours) + ", " + h.name
+    }
+
     fun people(a: android.content.Context, n: Int): String = if (n == 0) a.getString(R.string.room_nobody) else a.resources.getQuantityString(R.plurals.room_people, n, n)
 
     fun playing(a: android.content.Context, r: Rooms.Room): String = when (r.playing?.optString("type")) {
@@ -318,7 +339,7 @@ object RoomFlows {
     /** Поле пароля з прапорцем «Показати пароль». Диктор читає символи так, як налаштовано на телефоні. */
     fun passwordField(a: BaseActivity, hint: String): Pair<EditText, CheckBox> {
         val f = a.ui.input(hint).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; contentDescription = hint
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             filters = arrayOf(InputFilter.LengthFilter(100))
         }
         val show = CheckBox(a).apply {
@@ -333,28 +354,6 @@ object RoomFlows {
     }
 
     // ------------------------------------------------------------ коридор
-
-    fun createHall(a: BaseActivity) {
-        val box = a.ui.vertical(16)
-        val name = a.ui.input(a.getString(R.string.hall_name_hint)).apply { filters = arrayOf(InputFilter.LengthFilter(60)); contentDescription = a.getString(R.string.hall_name_hint) }
-        val nick = a.ui.input(a.getString(R.string.hall_nick_field)).apply { setText(a.m.myName); filters = arrayOf(InputFilter.LengthFilter(40)); contentDescription = a.getString(R.string.hall_nick_field) }
-        val first = a.ui.input(a.getString(R.string.hall_first_room)).apply { setText(a.getString(R.string.hall_first_room_def)); filters = arrayOf(InputFilter.LengthFilter(60)); contentDescription = a.getString(R.string.hall_first_room) }
-        box.addView(a.ui.text(a.getString(R.string.hall_name_hint), 15, a.p.text2)); box.addView(name)
-        box.addView(a.ui.text(a.getString(R.string.hall_nick_field), 15, a.p.text2)); box.addView(nick)
-        box.addView(a.ui.text(a.getString(R.string.hall_first_room), 15, a.p.text2)); box.addView(first)
-        android.app.AlertDialog.Builder(a).setTitle(R.string.hall_create).setView(box)
-            .setPositiveButton(R.string.room_create_ok) { _, _ ->
-                val n = name.text.toString().trim(); val k = nick.text.toString().trim().ifEmpty { a.m.myName }
-                val f = first.text.toString().trim().ifEmpty { a.getString(R.string.hall_first_room_def) }
-                if (n.isEmpty()) { a.toast(a.getString(R.string.hall_name_empty)); return@setPositiveButton }
-                a.task({ a.m.rooms.createHall(n, k, f) }, { h ->
-                    a.say(a.getString(R.string.hall_created, h.name))
-                    android.app.AlertDialog.Builder(a).setTitle(h.name).setMessage(R.string.hall_created_invite_q)
-                        .setPositiveButton(R.string.room_invite_people) { _, _ -> inviteMenu(a, h.id) }
-                        .setNegativeButton(R.string.later, null).show()
-                }, { e -> if ((e as? ApiException)?.code == "own_hall_exists") a.info(a.getString(R.string.hall_create), a.getString(R.string.hall_one_own)) else a.showError(e) })
-            }.setNegativeButton(R.string.cancel, null).show()
-    }
 
     /** Меню коридору (звичайний подвійний дотик на назві). Ті самі пункти — дії доступності. */
     fun hallActions(a: BaseActivity, h: Rooms.Hall): List<Pair<String, () -> Unit>> {
@@ -371,7 +370,7 @@ object RoomFlows {
     fun hallMenu(a: BaseActivity, hallId: String) {
         val h = a.m.rooms.hall(hallId) ?: return
         val items = hallActions(a, h)
-        a.choose(h.name, items.map { it.first }) { items[it].second() }
+        a.choose(RoomText.hallTitle(a, h), items.map { it.first }) { items[it].second() }
     }
 
     /** Дії кімнати у «Вітальні»: налаштування, вище, нижче, видалити. */
@@ -386,31 +385,57 @@ object RoomFlows {
         return acts
     }
 
-    fun addRoom(a: BaseActivity, hallId: String) {
-        val h = a.m.rooms.hall(hallId) ?: return
+    /**
+     * «Створити кімнату». hallId == null — це перша кімната: «вітальню» сервер створює сам, людині про це не кажемо.
+     * 15: вікно не закривається, доки кімната справді не створена; що не так — написано в самому вікні.
+     */
+    fun addRoom(a: BaseActivity, hallId: String?) {
+        val h = (hallId?.let { a.m.rooms.hall(it) } ?: a.m.rooms.ownHall())
+        if (hallId != null && h == null) { a.info(a.getString(R.string.room_add), a.getString(R.string.room_invite_gone)); return }
         // Коли кімнат уже 10, кажемо словами, а не ховаємо кнопку мовчки.
-        if (h.rooms.size >= h.maxRooms) { a.info(a.getString(R.string.room_add), a.getString(R.string.room_add_limit, h.maxRooms)); return }
+        if (h != null && h.rooms.size >= h.maxRooms) { a.info(a.getString(R.string.room_add), a.getString(R.string.room_add_limit, h.maxRooms)); return }
+        val caps = h?.caps ?: listOf(2, 3, 4, 5, 6)
         val box = a.ui.vertical(16)
-        val name = a.ui.input(a.getString(R.string.room_name_hint)).apply { filters = arrayOf(InputFilter.LengthFilter(60)); contentDescription = a.getString(R.string.room_name_hint) }
+        val name = a.ui.input(a.getString(R.string.room_name_hint)).apply { filters = arrayOf(InputFilter.LengthFilter(60)); setSingleLine() }
         box.addView(a.ui.text(a.getString(R.string.room_name_hint), 15, a.p.text2)); box.addView(name)
-        var cap = h.caps.maxOrNull() ?: 6
+        val problem = a.ui.text("", 16, a.p.danger).apply { visibility = View.GONE; setPadding(0, a.ui.dp(8), 0, a.ui.dp(8)); isFocusable = true }
+        box.addView(problem)
+        var cap = caps.maxOrNull() ?: 6
         val capRow = a.ui.row(a.getString(R.string.room_cap), a.getString(R.string.room_cap_n, cap)) {}
-        capRow.setOnClickListener { a.choose(a.getString(R.string.room_cap), h.caps.map { a.getString(R.string.room_cap_n, it) }) { i -> cap = h.caps[i]; setRowSub(capRow, a.getString(R.string.room_cap_n, cap)) } }
+        capRow.setOnClickListener { a.choose(a.getString(R.string.room_cap), caps.map { a.getString(R.string.room_cap_n, it) }) { i -> cap = caps[i]; setRowSub(capRow, a.getString(R.string.room_cap_n, cap)) } }
         box.addView(capRow)
         box.addView(a.ui.text(a.getString(R.string.room_password_opt), 15, a.p.text2))
         val pw = passwordField(a, a.getString(R.string.room_password_opt))
         box.addView(pw.first); box.addView(pw.second)
-        android.app.AlertDialog.Builder(a).setTitle(R.string.room_add).setView(box)
-            .setPositiveButton(R.string.room_create_ok) { _, _ ->
-                val n = name.text.toString().trim()
-                val p = pw.first.text.toString()
-                if (n.isEmpty()) { a.toast(a.getString(R.string.room_name_empty)); return@setPositiveButton }
-                if (p.isNotEmpty() && p.length < 4) { a.info(a.getString(R.string.room_password), a.getString(R.string.room_password_short)); return@setPositiveButton }
-                a.task({ a.m.rooms.addRoom(hallId, n, cap, p.ifEmpty { null }) }, { id ->
-                    if (p.isNotEmpty()) RoomPasswords.put(a, id, Rooms.derive(id, p))
-                    a.say(a.getString(R.string.room_created, n))
-                }, { e -> if ((e as? ApiException)?.code == "rooms_full") a.info(a.getString(R.string.room_add), a.getString(R.string.room_add_limit, h.maxRooms)) else a.showError(e) })
-            }.setNegativeButton(R.string.cancel, null).show()
+        val d = android.app.AlertDialog.Builder(a).setTitle(R.string.room_add).setView(a.ui.scroll(box))
+            .setPositiveButton(R.string.room_create_ok, null).setNegativeButton(R.string.cancel, null).create()
+        d.show()
+        val ok = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        fun wrong(text: String, field: View?) {
+            problem.text = text; problem.visibility = View.VISIBLE
+            a.say(text)
+            (field ?: problem).requestFocus()
+        }
+        ok.setOnClickListener {
+            val n = name.text.toString().trim()
+            val p = pw.first.text.toString()
+            if (n.isEmpty()) { wrong(a.getString(R.string.room_name_empty), name); return@setOnClickListener }
+            if (p.isNotEmpty() && p.length < 4) { wrong(a.getString(R.string.room_password_short), pw.first); return@setOnClickListener }
+            problem.visibility = View.GONE; ok.isEnabled = false
+            val rooms = a.m.rooms
+            a.task({ rooms.create(h?.id, RoomText.autoHallName(a), a.m.myName, n, cap, p.ifEmpty { null }) }, { id ->
+                if (p.isNotEmpty()) RoomPasswords.put(a, id, Rooms.derive(id, p))
+                try { d.dismiss() } catch (e: Exception) { }
+                fun toRow() { LoungeView.focusRoom = id; rooms.announce() }
+                if (h == null) android.app.AlertDialog.Builder(a).setTitle(n).setMessage(R.string.hall_created_invite_q)
+                    .setPositiveButton(R.string.room_invite_people) { _, _ -> inviteMenu(a, rooms.hallOf(id)) }
+                    .setNegativeButton(R.string.later) { _, _ -> toRow() }.show()
+                else { a.say(a.getString(R.string.room_created, n)); toRow() }
+            }, { e ->
+                ok.isEnabled = true
+                wrong(if ((e as? ApiException)?.code == "rooms_full") a.getString(R.string.room_add_limit, h?.maxRooms ?: 10) else a.errorText(e), null)
+            })
+        }
     }
 
     /** Підпис під назвою рядка налаштування (ui.row: другий TextView). */
@@ -431,7 +456,7 @@ object RoomFlows {
         val h = a.m.rooms.hall(hallId) ?: return
         a.confirm(a.getString(R.string.hall_delete), a.getString(R.string.hall_delete_q, h.name, h.rooms.size), a.getString(R.string.delete)) {
             if (RoomVoice.roomId != null && a.m.rooms.hallOf(RoomVoice.roomId!!) == hallId) RoomVoice.leave(a)
-            a.task({ a.m.rooms.deleteHall(hallId) }, { a.toast(a.getString(R.string.hall_deleted, h.name)); after() })
+            a.task({ a.m.rooms.deleteHall(hallId) }, { a.toast(a.getString(R.string.hall_deleted)); after() })
         }
     }
 
@@ -496,7 +521,7 @@ object RoomFlows {
     private fun withLink(a: BaseActivity, hallId: String, renew: Boolean, then: (String) -> Unit) {
         a.task({ a.m.rooms.inviteLink(hallId, renew) }, { link ->
             val name = a.m.rooms.hall(hallId)?.name ?: ""
-            then(a.getString(R.string.hall_invite_text, a.m.myName, name) + "\n" + link)
+            then(a.getString(R.string.hall_invite_text, a.m.myName) + "\n" + link)
         })
     }
 
@@ -577,10 +602,10 @@ class JoinRoomActivity : BaseActivity() {
         val inviter = intent.getStringExtra("inviter") ?: ""
         val col = ui.vertical(16)
         col.addView(ui.title(name))
-        col.addView(ui.text(getString(R.string.hall_join_who, inviter, name), 17))
+        col.addView(ui.text(getString(R.string.hall_join_who, inviter), 17))
         col.addView(ui.space(12))
         col.addView(ui.text(getString(R.string.hall_nick_here), 15, p.text2))
-        val nick = ui.input(getString(R.string.hall_nick_here)).apply { setText(m.myName); filters = arrayOf(InputFilter.LengthFilter(40)); contentDescription = getString(R.string.hall_nick_here) }
+        val nick = ui.input(getString(R.string.hall_nick_here)).apply { setText(m.myName); filters = arrayOf(InputFilter.LengthFilter(40)) }
         col.addView(nick)
         col.addView(ui.text(getString(R.string.hall_join_note), 15, p.text2).apply { setPadding(0, ui.dp(8), 0, ui.dp(12)) })
         col.addView(ui.button(getString(R.string.room_join)) {
@@ -589,7 +614,7 @@ class JoinRoomActivity : BaseActivity() {
                 Invites.clear(this)
                 if (r.optString("state") == "member") {
                     startActivity(Intent(this, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", r.optString("room")).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish()
-                } else { info(getString(R.string.room_join), getString(R.string.hall_request_sent, name)); say(getString(R.string.hall_request_sent, name)) }
+                } else { info(getString(R.string.room_join), getString(R.string.hall_request_sent)); say(getString(R.string.hall_request_sent)) }
             }, { e ->
                 when ((e as? ApiException)?.code) {
                     "banned" -> { Invites.clear(this); info(getString(R.string.room_join), getString(R.string.room_banned)) }

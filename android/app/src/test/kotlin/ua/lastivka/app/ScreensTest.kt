@@ -203,8 +203,8 @@ class ScreensTest {
         val descs = ArrayList<String>(); fun d(v: View) { v.contentDescription?.let { descs.add(it.toString()) }; if (v is ViewGroup) for (i in 0 until v.childCount) d(v.getChildAt(i)) }
         d(main.window.decorView)
         assertTrue(descs.toString(), descs.contains("Допомога, з паролем, нікого немає"))
-        assertTrue(descs.toString(), descs.contains("Ніка, ваш коридор"))
-        val head = findByDesc(main.window.decorView, "Ніка, ваш коридор")!!
+        assertTrue(descs.toString(), descs.contains("Моя вітальня, Ніка"))
+        val head = findByDesc(main.window.decorView, "Моя вітальня, Ніка")!!
         assertTrue(head.isAccessibilityHeading)
         // Запит на вхід — одразу під назвою коридору, з «Дозволити» й «Відхилити»; оголошення — останнє, з датою.
         assertTrue(textOnScreen(main, "Оля (у Ластівці Олена) хоче зайти"))
@@ -212,9 +212,9 @@ class ScreensTest {
         val tv = ArrayList<String>(); fun t(v: View) { if (v is TextView && v.visibility == View.VISIBLE) tv.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) t(v.getChildAt(i)) }
         t(main.window.decorView)
         assertTrue(tv.toString(), tv.any { it.startsWith("Оголошення, ") && it.endsWith(": Щосуботи о восьмій вечора слухаємо радіоп’єсу.") })
-        // Свій коридор є — «Створити коридор» не видно; «Створити кімнату» є.
-        assertTrue(!textOnScreen(main, "Створити коридор") || findByText(main.window.decorView, "Створити коридор")?.visibility != View.VISIBLE)
-        assertEquals(View.VISIBLE, findByText(main.window.decorView, "Створити кімнату")?.visibility)
+        // 15: слова «коридор» немає ніде; «Створити кімнату» видно рівно один раз (у своїй вітальні).
+        assertTrue(tv.toString(), (tv + descs).none { it.contains("коридор", true) })
+        assertEquals(1, tv.count { it == "Створити кімнату" })
         // Чужий коридор: без запитів і без «Створити кімнату».
         assertTrue(descs.toString(), descs.contains("Софт, нікого немає"))
         val room = open(RoomActivity::class.java, Intent().putExtra("room", KAMIN))

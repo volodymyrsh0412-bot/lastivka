@@ -182,7 +182,7 @@ class RoomActivity : BaseActivity() {
         col.addView(ui.text(getString(R.string.room_chat_title), 18).apply { setTypeface(null, android.graphics.Typeface.BOLD); accessibilityHeading(); setPadding(0, ui.dp(12), 0, ui.dp(4)) })
         chatBox = ui.vertical()
         col.addView(chatBox)
-        val input = ui.input(getString(R.string.room_chat_hint)).apply { contentDescription = getString(R.string.room_chat_hint) }
+        val input = ui.input(getString(R.string.room_chat_hint))
         col.addView(input)
         val chatBtns = ui.horizontal()
         chatBtns.addView(ui.button(getString(R.string.send)) {
@@ -627,7 +627,7 @@ class RoomSettingsActivity : BaseActivity() {
         }
         if (r.manage) manageRoom(r)
         section("")
-        body.addView(ui.row(getString(R.string.hall_settings), r.hallName) { startActivity(Intent(this, RoomSettingsActivity::class.java).putExtra("hall", r.hall).putExtra("slot", intent.getIntExtra("slot", -1))) })
+        body.addView(ui.row(getString(R.string.hall_settings), mm.rooms.hall(r.hall)?.let { RoomText.hallTitle(this, it) } ?: r.hallName) { startActivity(Intent(this, RoomSettingsActivity::class.java).putExtra("hall", r.hall).putExtra("slot", intent.getIntExtra("slot", -1))) })
     }
 
     /** Той, хто керує кімнатою: назва, пароль, скільки людей, покликати всіх сюди (адміністратор), видалити. */
@@ -676,7 +676,7 @@ class RoomSettingsActivity : BaseActivity() {
 
     private fun fillHall() {
         val h = mm.rooms.hall(id) ?: run { finish(); return }
-        body.addView(ui.title(getString(R.string.room_settings_of, h.name)))
+        body.addView(ui.title(RoomText.hallTitle(this, h)))
         body.addView(ui.row(getString(R.string.hall_nick_field), h.nick) {
             askLine(getString(R.string.hall_nick_field), getString(R.string.hall_nick_field), getString(R.string.save), h.nick) { t ->
                 if (t.isBlank()) return@askLine

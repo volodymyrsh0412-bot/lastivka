@@ -220,6 +220,18 @@ async function hallInfoFor(env: Env, hid: string, viewer: string) {
   return g.hallInfo(viewer, names);
 }
 
+/** 15: дію повторити один раз: після оновлення сервера чи короткого збою перша спроба може не вдатися. */
+async function steady<T>(f: () => Promise<T>): Promise<T> {
+  try { return await f(); } catch { return await f(); }
+}
+
+/** Кімнати людини. Своя має бути в списку завжди, навіть якщо колись із нього випала. */
+async function myRooms(box: DurableObjectStub<Mailbox>): Promise<string[]> {
+  const list = await box.rooms();
+  for (const own of await box.ownRooms()) if (!list.includes(own)) { await box.roomAdd(own); list.push(own); }
+  return list;
+}
+
 function hallLimits() { return { own: MAX_OWN_ROOMS, rooms: MAX_HALL_ROOMS, people: MAX_ROOM_PEOPLE, caps: ROOM_CAPS }; }
 
 /**
@@ -1087,10 +1099,10 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
 
   // ---------------------------------------------------------------- 12: кімнати «Вітальні»
   if (path === "/v1/rooms" && m === "GET") {
-    const list = await box.rooms();
     const out = [];
-    for (const id of list) {
-      const r = await grp(env, id).roomSummary(me).catch(() => null);
+    for (const id of await myRooms(box)) {
+      // 15: помилка — не «кімнати немає». Прибираємо зі списку, лише коли сервер точно відповів, що людини там немає.
+      const r = await steady(() => grp(env, id).roomSummary(me));
       if (r) out.push(r); else await box.roomDrop(id);
     }
     return json({ rooms: out, own: (await box.ownRooms())[0] ?? null, max_people: MAX_ROOM_PEOPLE });
@@ -1134,12 +1146,14 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   // ---------------------------------------------------------------- 14: коридори «Вітальні»
   // Старі шляхи /v1/rooms/... лишаються для програм 12 і 13 (вони бачать першу кімнату коридору).
   if (path === "/v1/halls" && m === "GET") {
-    const out: unknown[] = [];
-    for (const id of await box.rooms()) {
-      const info = await hallInfoFor(env, id, me).catch(() => null);
+    const out: unknown[] = [], failed: string[] = [];
+    for (const id of await myRooms(box)) {
+      // 15: короткий збій не має прибирати кімнату назавжди: програма лишає її такою, як була.
+      let info: unknown;
+      try { info = await steady(() => hallInfoFor(env, id, me)); } catch (e) { console.log("halls", id, String(e)); failed.push(id); continue; }
       if (info) out.push(info); else await box.roomDrop(id);
     }
-    return json({ halls: out, own: (await box.ownRooms())[0] ?? null, limits: hallLimits() });
+    return json({ halls: out, failed, own: (await box.ownRooms())[0] ?? null, limits: hallLimits() });
   }
 
   if (path === "/v1/halls" && m === "POST") {
@@ -1167,7 +1181,14 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (!(await g.isMember(me))) { if (await g.roomIsBanned(me)) await box.roomDrop(hid); throw new HttpError(403, "not_member"); }
     const info = async () => json({ info: await hallInfoFor(env, hid, me) });
     const changed = async (extra: Record<string, unknown> = {}) => { await g.roomBroadcast({ kind: "room_changed", room: hid, ...extra }); };
-    if (action === "" && m === "GET" && !room) return info();
+    if (action === "" && m === "GET" && !room) {
+      // 15: кімната випала зі списку через збій, а людина досі прийнята — повернути.
+      if (url.searchParams.get("restore") === "1") {
+        await box.roomAdd(hid);
+        if ((await g.roomSummary(me))?.owner === me && !(await box.ownRooms()).length) await box.setOwnRoom(hid);
+      }
+      return info();
+    }
     const b = m === "GET" ? {} : await body(req);
 
     if (room) {
