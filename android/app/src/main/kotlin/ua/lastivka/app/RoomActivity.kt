@@ -596,6 +596,7 @@ class RoomSettingsActivity : BaseActivity() {
         check(getString(R.string.room_n_board), "n_board", true)
         section(getString(R.string.room_sound_section))
         choice(getString(R.string.room_when_enter), "on_enter", "mic_off", listOf("mic_off" to getString(R.string.room_enter_mic_off), "broadcast" to getString(R.string.room_enter_broadcast)))
+        body.addView(ui.row(getString(R.string.room_mic_from), getString(if (RoomAudio.micChoice(this) == RoomAudio.MIC_HEADSET) R.string.room_mic_headset else R.string.room_mic_phone)) { startActivity(Intent(this, SettingsActivity::class.java).putExtra("section", 10)) })
         check(getString(R.string.room_duck), "duck", true) { RoomMusic.volumeChanged() }
         check(getString(R.string.room_hp_hint), "hp_hint", true) { if (!RoomPrefs.headphonesHint(mm, id)) RoomVoice.hideHint() }
         // «Мікрофон від голосу»: мікрофон вмикається сам, коли ви говорите. Від початку вимкнено.

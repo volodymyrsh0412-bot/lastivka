@@ -42,8 +42,9 @@ import java.nio.ByteBuffer
  * Сигнали з'єднання йдуть зашифрованими (Olm) через кімнату; сервер перевіряє, що обидва в ній.
  * Пропозицію надсилає той, у кого менший id.
  *
- * Звук: спільна з дзвінками фабрика WebRTC. Режим «розмова» (MODE_IN_COMMUNICATION) НЕ вмикається: телефон лишається
- * у звичайному режимі, тому диктор і музика звучать як завжди. Відлуння прибирає програмний фільтр WebRTC.
+ * Звук (14, розділ 13): своя фабрика WebRTC (RoomAudio), голоси людей — звичайний звук, мікрофон — звичайне джерело.
+ * Режим «розмова» (MODE_IN_COMMUNICATION) НЕ вмикається (виняток — мікрофон навушників Bluetooth, поки він працює),
+ * тому диктор, радіо й музика звучать як завжди, скільки б людей не зайшло. Відлуння прибирає програмний фільтр WebRTC.
  * Поки мікрофон вимкнено, запис узагалі зупинено (setAudioRecording(false)), тож мікрофон не зайнятий.
  */
 object RoomVoice {
@@ -113,7 +114,7 @@ object RoomVoice {
         RoomService.start(app)
         app.bg {
             try {
-                val f = Calls.sharedFactory(app)
+                val f = RoomAudio.factory(app)
                 synchronized(this) {
                     if (roomId != id) return@synchronized
                     source = f.createAudioSource(MediaConstraints())
@@ -152,11 +153,12 @@ object RoomVoice {
                 try { source?.dispose() } catch (e: Exception) { }
                 local = null; source = null
             }
-            Calls.releaseRtc()
+            RoomAudio.release()
             try { mm?.rooms?.here(id, false) } catch (e: Exception) { }
         }
         RoomPrefs.setLastRoom(app, "")
         Nika.event(app, "room", false)
+        app.getSystemService(AudioManager::class.java)?.let { RoomAudio.backToNormal(it) }
         // 12.6: той самий ланцюжок, що й після дзвінка (звичайний режим → чекаємо → диктору повертаємо звук).
         if (!Calls.active) Calls.restoreAudio(app)
         RoomService.stop(app)
@@ -323,7 +325,7 @@ object RoomVoice {
         if (servers.isEmpty()) servers.add(PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer())
         synchronized(this) {
             if (!active || p.gen != gen) return null
-            val f = Calls.sharedFactory(app)
+            val f = RoomAudio.factory(app)
             val cfg = PeerConnection.RTCConfiguration(servers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
@@ -545,9 +547,14 @@ object RoomVoice {
     }
 
     private fun applyRecording(pc: PeerConnection? = null) {
-        val on = wantRecording() || interrupted   // під час дзвінка запис віддаємо дзвінку (звичайний стан WebRTC)
+        // 14: у кімнати свій модуль звуку, тож під час дзвінка її запис просто вимкнений (дзвінок пише своїм модулем).
+        val on = wantRecording()
         try { (pc ?: peers.values.firstNotNullOfOrNull { it.pc })?.setAudioRecording(on) } catch (e: Exception) { }
+        RoomAudio.apply(app, micOpen && !interrupted, peers.size + 1)
     }
+
+    /** Поміняли «Мікрофон» (телефона чи навушників) посеред розмови: без виходу з кімнати. */
+    fun micRouteChanged() { if (active) main.post { applyRecording() } }
 
     /** Почали утримувати «Говорити». */
     fun holdStart() {
@@ -645,8 +652,8 @@ object RoomVoice {
         if (!on) { devCb?.let { am.unregisterAudioDeviceCallback(it) }; devCb = null; return }
         // Під'єднали чи від'єднали навушники: звук не обривається і мікрофон сам не вмикається — лише перевіряємо стан.
         val cb = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { changed() }
-            override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { if (broadcast || micOpen) changed() }
+            override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { applyRecording(); changed() }
+            override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { applyRecording(); if (broadcast || micOpen) changed() }
         }
         devCb = cb; am.registerAudioDeviceCallback(cb, main)
     }

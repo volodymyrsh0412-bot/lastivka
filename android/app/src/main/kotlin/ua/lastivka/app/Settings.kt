@@ -50,7 +50,7 @@ object SettingsMenu {
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9, R.string.nh_title to 7, R.string.help_nh_title to 9,
         R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
         R.string.room_tts_title to 10, R.string.room_tts_engine to 10,
-        R.string.emoji_settings to 3, R.string.emoji_auto_setting to 3, R.string.emoji_speed to 3, R.string.emoji_motion to 3, R.string.help_emoji_title to 9, R.string.help_tg_title to 9, R.string.help_export_title to 9, R.string.help_room_tts_title to 9, R.string.set_lounge_sub to 10, R.string.help_live_title to 9, R.string.help_once_title to 9, R.string.bday_title to 0, R.string.bday_notify to 1, R.string.help_bday_title to 9, R.string.help_fmt_title to 9, R.string.rem_list to RemindersActivity::class.java, R.string.help_rem_title to 9, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
+        R.string.emoji_settings to 3, R.string.emoji_auto_setting to 3, R.string.emoji_speed to 3, R.string.emoji_motion to 3, R.string.help_emoji_title to 9, R.string.help_tg_title to 9, R.string.help_export_title to 9, R.string.help_room_tts_title to 9, R.string.set_lounge_sub to 10, R.string.help_live_title to 9, R.string.help_once_title to 9, R.string.bday_title to 0, R.string.bday_notify to 1, R.string.help_bday_title to 9, R.string.help_fmt_title to 9, R.string.rem_list to RemindersActivity::class.java, R.string.help_rem_title to 9, R.string.set_lounge to 10, R.string.room_mic_from to 10, R.string.help_room_tts_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
