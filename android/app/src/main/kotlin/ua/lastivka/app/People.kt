@@ -44,6 +44,8 @@ class ContactActivity : BaseActivity() {
             task({ m.safetyCode(user) }, { s -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, getString(R.string.share_code_text, c.name, s)), getString(R.string.share_code))) })
         })
         body.addView(ui.space(16))
+        // 12 (ніч), розділ 22.4: нотатка про людину — бачу лише я.
+        body.addView(Night12.noteRow(this, user) { build() })
         body.addView(ui.row(getString(R.string.write), "") { m.ensureDirectChat(user); startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", user)) })
         body.addView(ui.row(getString(if (c.state == "blocked") R.string.unblock else R.string.block), "") {
             if (c.state == "blocked") task({ m.block(user, false) }, { build() })

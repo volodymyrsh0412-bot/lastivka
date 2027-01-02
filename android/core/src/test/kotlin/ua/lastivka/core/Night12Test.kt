@@ -1,0 +1,84 @@
+package ua.lastivka.core
+
+import ua.lastivka.core.crypto.Crypto
+import ua.lastivka.core.model.MsgKind
+import ua.lastivka.core.net.Api
+import ua.lastivka.core.store.MemoryStore
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** 12 (ніч), розділ 22: список справ, нотатка про людину, хештеги — проти справжнього сервера на цьому комп'ютері. */
+class Night12Test {
+    private val server = System.getProperty("lastivka.server").orEmpty()
+
+    private fun phone(name: String): Messenger {
+        val dir = Files.createTempDirectory("lastivka").toFile()
+        return Messenger(MemoryStore(), Api(server), Crypto.random(32), File(dir, "files")).also { it.register(name) }
+    }
+
+    private fun friends(a: Messenger, b: Messenger) {
+        val inv = a.createInvite(); b.acceptInvite(inv.code)
+        a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
+    }
+
+    @Test fun todoMarksAreNotLost() {
+        if (server.isEmpty()) return
+        val a = phone("Оля"); val b = phone("Ігор"); friends(a, b)
+        val sent = a.sendTodo(b.userId, "Покупки", listOf("Молоко", "Хліб", "Яйця"))
+        b.sync()
+        val bm = b.store.message(a.userId, sent.msgId)!!
+        assertEquals(MsgKind.TODO, bm.kind); assertEquals("Покупки", bm.text)
+        assertEquals(listOf("Молоко", "Хліб", "Яйця"), b.todoItems(bm).map { it.text })
+        // Двоє позначили різні пункти одночасно — обидві позначки лишаються в обох.
+        val am = a.store.message(b.userId, sent.msgId)!!
+        a.todoMark(am, "i0", true); b.todoMark(bm, "i1", true)
+        a.sync(); b.sync()
+        for ((m, chat) in listOf(a to b.userId, b to a.userId)) {
+            val it = m.todoItems(m.store.message(chat, sent.msgId)!!)
+            assertTrue(it[0].done && it[1].done && !it[2].done, "позначки в ${m.myName}")
+            assertEquals(a.userId, it[0].by); assertEquals(b.userId, it[1].by)
+        }
+        // Додали пункт — з'явився в обох.
+        assertTrue(b.todoAdd(b.store.message(a.userId, sent.msgId)!!, "Сир"))
+        a.sync()
+        assertEquals("Сир", a.todoItems(a.store.message(b.userId, sent.msgId)!!).last().text)
+    }
+
+    @Test fun onlyAuthorMarks() {
+        if (server.isEmpty()) return
+        val a = phone("Оля"); val b = phone("Ігор"); friends(a, b)
+        val sent = a.sendTodo(b.userId, "Справи", listOf("Подзвонити"), who = "author", add = false)
+        b.sync()
+        val bm = b.store.message(a.userId, sent.msgId)!!
+        assertFalse(b.todoMayMark(bm)); assertFalse(b.todoMayAdd(bm))
+        b.todoMark(bm, "i0", true)
+        a.sync()
+        assertFalse(a.todoItems(a.store.message(b.userId, sent.msgId)!!)[0].done)
+    }
+
+    @Test fun sameItemLaterWins() {
+        val a = Messenger(MemoryStore(), Api("http://127.0.0.1:9"), Crypto.random(32), Files.createTempDirectory("l").toFile())
+        val m = ua.lastivka.core.model.Message(chatId = "c", msgId = "m", sender = "x", ts = 1, kind = MsgKind.TODO, text = "t",
+            extra = org.json.JSONObject().put("items", org.json.JSONArray().put(org.json.JSONObject().put("id", "i0").put("x", "Молоко"))).put("st", org.json.JSONObject()))
+        val f = Messenger::class.java.getDeclaredMethod("applyTodoMark", ua.lastivka.core.model.Message::class.java, String::class.java, Boolean::class.javaPrimitiveType, String::class.java, Long::class.javaPrimitiveType).apply { isAccessible = true }
+        assertTrue(f.invoke(a, m, "i0", true, "u1", 200L) as Boolean)
+        assertFalse(f.invoke(a, m, "i0", false, "u2", 100L) as Boolean)   // старіше — не перебиває
+        assertTrue(a.todoItems(m)[0].done)
+        assertTrue(f.invoke(a, m, "i0", false, "u2", 300L) as Boolean)
+        assertFalse(a.todoItems(m)[0].done)
+    }
+
+    @Test fun hashtagsAndNote() {
+        assertEquals(listOf("#ремонт", "#Дача_2027"), Hashtags.find("Новини #ремонт і #Дача_2027, не #ремонт ще раз; a#b ні"))
+        assertTrue(Hashtags.find("колір #123").isNotEmpty())
+        val a = Messenger(MemoryStore(), Api("http://127.0.0.1:9"), Crypto.random(32), Files.createTempDirectory("l").toFile())
+        a.setPersonNote("u1", "  любить каву  ")
+        assertEquals("любить каву", a.personNote("u1"))
+        a.setPersonNote("u1", "")
+        assertEquals("", a.personNote("u1"))
+    }
+}

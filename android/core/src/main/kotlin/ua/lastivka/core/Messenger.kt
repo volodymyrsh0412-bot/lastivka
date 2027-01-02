@@ -521,6 +521,7 @@ class Messenger(
         m.kind == MsgKind.FILE -> (w("kind_file") + " ${m.media?.name ?: ""}").trim()
         m.kind == MsgKind.UNDECRYPTABLE -> w("kind_undecryptable")
         m.kind == MsgKind.POLL -> w("kind_poll") + ": ${m.text}"
+        m.kind == MsgKind.TODO -> w("kind_todo") + ": ${m.text}"
         m.kind == MsgKind.LOCATION -> w("kind_location")
         m.kind == MsgKind.CONTACT -> w("kind_contact") + ": ${m.extra.optString("n")}"
         else -> m.text
@@ -926,6 +927,84 @@ class Messenger(
     }
 
     fun myVote(m: Message): List<Int> = m.extra.optJSONObject("votes")?.optJSONArray(userId)?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList()
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.2: список справ
+
+    /**
+     * Список справ: назва і до 50 пунктів. who = "all" — позначати можуть усі, "author" — лише автор; add — чи можна додавати пункти.
+     * Позначки зберігаються окремо для кожного пункту з часом: двоє позначили різні пункти — обидва лишаються;
+     * той самий пункт — перемагає пізніший (при однаковому часі — більший id людини), тож на всіх телефонах однаково.
+     */
+    fun sendTodo(chatId: String, title: String, items: List<String>, who: String = "all", add: Boolean = true): Message {
+        val list = items.map { it.trim() }.filter { it.isNotEmpty() }.take(TODO_MAX)
+        require(title.isNotBlank() && list.isNotEmpty())
+        val arr = JSONArray(); list.forEachIndexed { i, x -> arr.put(JSONObject().put("id", "i$i").put("x", x)) }
+        val fallback = w("kind_todo").replaceFirstChar { it.uppercase() } + ": ${title.trim()}\n" + list.joinToString("\n") { "– $it" } + "\n" + w("todo_update")
+        val data = JSONObject().put("t", title.trim()).put("items", arr).put("who", if (who == "author") "author" else "all").put("add", add)
+        return sendSpecial(chatId, MsgKind.TODO, title.trim(), fallback, "todo", data).also { it.extra.put("st", JSONObject()); store.updateMessage(it) }
+    }
+
+    /** Хто може позначати цей список. */
+    fun todoMayMark(m: Message, who: String = userId): Boolean = m.extra.optString("who", "all") != "author" || m.sender == who
+    fun todoMayAdd(m: Message, who: String = userId): Boolean = m.extra.optBoolean("add", true) && todoMayMark(m, who) && (m.extra.optJSONArray("items")?.length() ?: 0) < TODO_MAX
+
+    /** Пункти: id, текст, позначено, хто позначив. */
+    fun todoItems(m: Message): List<TodoItem> {
+        val items = m.extra.optJSONArray("items") ?: return emptyList()
+        val st = m.extra.optJSONObject("st") ?: JSONObject()
+        return (0 until items.length()).mapNotNull { i -> items.optJSONObject(i) }.map { o ->
+            val s = st.optJSONObject(o.optString("id"))
+            TodoItem(o.optString("id"), o.optString("x"), s?.optBoolean("on") == true, s?.optString("by") ?: "")
+        }
+    }
+
+    fun todoMark(m: Message, item: String, on: Boolean) {
+        if (!todoMayMark(m)) return
+        val at = System.currentTimeMillis()
+        if (!applyTodoMark(m, item, on, userId, at)) return
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("todo_mark", newMsgId(), at).put("target", m.msgId).put("item", item).put("on", on).put("at", at))
+    }
+
+    fun todoAdd(m: Message, text: String): Boolean {
+        val x = text.trim().take(200)
+        if (x.isEmpty() || !todoMayAdd(m)) return false
+        val id = "a" + UUID.randomUUID().toString().take(8)
+        if (!applyTodoAdd(m, id, x)) return false
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("todo_add", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("item", id).put("x", x))
+        return true
+    }
+
+    private fun applyTodoMark(m: Message, item: String, on: Boolean, by: String, at: Long): Boolean {
+        val items = m.extra.optJSONArray("items") ?: return false
+        if ((0 until items.length()).none { items.optJSONObject(it)?.optString("id") == item }) return false
+        val st = m.extra.optJSONObject("st") ?: JSONObject().also { m.extra.put("st", it) }
+        val old = st.optJSONObject(item)
+        if (old != null) { val oa = old.optLong("at"); if (oa > at || (oa == at && old.optString("by") >= by)) return false }
+        st.put(item, JSONObject().put("on", on).put("by", by).put("at", at))
+        return true
+    }
+
+    private fun applyTodoAdd(m: Message, id: String, x: String): Boolean {
+        val items = m.extra.optJSONArray("items") ?: return false
+        if (items.length() >= TODO_MAX || (0 until items.length()).any { items.optJSONObject(it)?.optString("id") == id }) return false
+        items.put(JSONObject().put("id", id).put("x", x))
+        return true
+    }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.4: нотатка про людину (лише на моїх телефонах)
+
+    fun personNote(userId: String): String = store.get("pnote_$userId") ?: ""
+    fun setPersonNote(userId: String, text: String) = store.put("pnote_$userId", text.trim().take(2000).ifEmpty { null })
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.6: хештеги (шукаємо на телефоні)
+
+    fun hashtagSearch(tag: String, chatId: String?): List<Message> {
+        val t = tag.trimStart('#').lowercase(); if (t.isEmpty()) return emptyList()
+        val src = if (chatId != null) store.allMessages().filter { it.chatId == chatId } else store.allMessages()
+        return src.filter { !it.deleted && it.kind != MsgKind.SYSTEM && Hashtags.find(it.text).any { h -> h.lowercase() == t } }.sortedBy { it.ts }
+    }
 
     fun sendContact(chatId: String, name: String, phone: String): Message {
         val data = JSONObject().put("n", name).put("p", phone)
@@ -1525,6 +1604,7 @@ class Messenger(
                 p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
                 p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
+                p.optJSONObject("todo")?.let { m.kind = MsgKind.TODO; m.text = it.optString("t"); m.extra = JSONObject(it.toString()).put("st", JSONObject()) }
                 if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
                 m.topic = p.optString("tp"); m.commentOf = p.optString("cmt")
                 // У каналі учасник може лише коментувати: допис не від адміністратора без «коментар до» не показуємо.
@@ -1580,6 +1660,12 @@ class Messenger(
                 chat.ttl = p.optLong("ttl").coerceAtLeast(0); store.saveChat(chat)
                 addSystemMessage(chatId, ttlLine(nameOf(sender), chat.ttl))
                 emit(Event.ChatsChanged)
+            }
+            "todo_mark" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayMark(it, sender) }?.let {
+                if (applyTodoMark(it, p.optString("item"), p.optBoolean("on"), sender, p.optLong("at", serverTs))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
+            }
+            "todo_add" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayAdd(it, sender) }?.let {
+                if (applyTodoAdd(it, p.optString("item"), p.optString("x").trim().take(200))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
             }
             "vote" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.POLL }?.let {
                 val votes = it.extra.optJSONObject("votes") ?: JSONObject()
@@ -2067,4 +2153,14 @@ class Messenger(
 
     val socketWanted: Boolean get() = wantSocket
     val socketOpen: Boolean get() = socket != null
+}
+
+/** 12 (ніч), розділ 22.2. */
+const val TODO_MAX = 50
+data class TodoItem(val id: String, val text: String, val done: Boolean, val by: String)
+
+/** 12 (ніч), розділ 22.6: слова з # у тексті. */
+object Hashtags {
+    private val re = Regex("(?<![\\p{L}\\p{N}_#])#([\\p{L}\\p{N}_]{1,60})")
+    fun find(text: String): List<String> = re.findAll(text).map { "#" + it.groupValues[1] }.distinct().toList()
 }

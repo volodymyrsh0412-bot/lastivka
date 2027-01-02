@@ -85,6 +85,8 @@ object MsgKind {
     const val POLL = "poll"
     const val CONTACT = "contact"
     const val LOCATION = "location"
+    /** 12 (ніч), розділ 22.2: список справ. Стара програма бачить текст-заміну. */
+    const val TODO = "todo"
 }
 
 object MsgStatus {

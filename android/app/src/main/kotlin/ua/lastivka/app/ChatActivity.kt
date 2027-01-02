@@ -151,6 +151,8 @@ class ChatActivity : BaseActivity() {
         setContentView(root)
         input.setText(m.store.chat(chatId)?.draft ?: "")
         app.main.postDelayed({ handleNika(intent) }, 600)
+        // 12 (ніч): відкрити на певному повідомленні (хештег, нагадування).
+        intent.getStringExtra("focus")?.let { f -> app.main.postDelayed({ if (!isFinishing) focusMessage(f) }, 500) }
         if (intent.getBooleanExtra("extra_menu", false)) app.main.postDelayed({ if (!isFinishing) moreMenu() }, 400)
     }
 
@@ -1108,7 +1110,8 @@ class ChatActivity : BaseActivity() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite("any")) return
         val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
-            getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList())
+            getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList()) +
+            listOf(getString(R.string.todo_attach))
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
@@ -1117,7 +1120,8 @@ class ChatActivity : BaseActivity() {
                 5 -> { Extras.sendLocation(this, chatId); return@choose }
                 6 -> { sendLater(); return@choose }
                 7 -> { sendSilent(); return@choose }
-                8 -> { mentionMember(); return@choose }
+                8 -> { if (isGroup) { mentionMember(); return@choose } else { if (canWrite("polls")) Night12.newTodo(this, chatId); return@choose } }
+                9 -> { if (canWrite("polls")) Night12.newTodo(this, chatId); return@choose }
             }
             if (!canWrite(if (i == 0) "media" else "files")) return@choose
             // 7.2: «Фото або відео» — обидва види; «Файл» — будь-що (аудіо, документи, відео).
@@ -1149,6 +1153,7 @@ class ChatActivity : BaseActivity() {
                     a.add(getString(R.string.poll_vote) to { Extras.vote(this, msg) })
                     if (m.myVote(msg).isNotEmpty()) a.add(getString(R.string.poll_unvote) to { bg { m.vote(msg, emptyList()) } })
                 }
+                MsgKind.TODO -> Night12.todoActions(this, msg, a)
                 MsgKind.CONTACT -> {
                     a.add(getString(R.string.contact_call) to { Extras.callContact(this, msg) })
                     a.add(getString(R.string.contact_save) to { Extras.saveContact(this, msg) })
@@ -1158,6 +1163,8 @@ class ChatActivity : BaseActivity() {
                     try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lon?q=$lat,$lon"))) } catch (e: Exception) { Links.open(this, m.mapLink(lat, lon)) }
                 })
             }
+            // 12 (ніч), розділ 22.6: хештеги.
+            for (t in ua.lastivka.core.Hashtags.find(msg.text).take(3)) a.add(getString(R.string.tag_action, t) to { Night12.tagSearch(this, t, chatId) })
             if (msg.kind == MsgKind.TEXT && Links.find(msg.text).isNotEmpty()) {
                 a.add(getString(R.string.open_link) to { Links.openFrom(this, msg.text, if (msg.outgoing) null else msg.sender) })
                 a.add(getString(R.string.read_full_address) to { Links.readFull(this, msg.text) })
@@ -1335,6 +1342,7 @@ class ChatActivity : BaseActivity() {
             msg.kind == MsgKind.VOICE -> getString(R.string.voice_desc, (msg.media?.duration ?: 0) / 1000) + if (VoicePlayer.currentId == msg.msgId) ", " + getString(R.string.playing) else ""
             msg.kind == MsgKind.PHOTO -> getString(R.string.kind_photo) + if (msg.text.isNotEmpty()) ", " + msg.text else ""
             msg.kind == MsgKind.POLL -> Extras.pollText(this, msg)
+            msg.kind == MsgKind.TODO -> Night12.todoText(this, msg)
             msg.kind == MsgKind.CONTACT -> getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p"))
             msg.kind == MsgKind.LOCATION -> getString(R.string.location_desc) + ", ± ${msg.extra.optDouble("acc", 0.0).toInt()} м"
             msg.kind == MsgKind.FILE -> getString(R.string.file_desc, msg.media?.name ?: "", Attachments.size(this, msg.media?.size ?: 0)) + if (msg.media?.local.isNullOrEmpty()) ", " + getString(R.string.not_downloaded) else ""
@@ -1437,8 +1445,8 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
                 addView(ImageView(a).apply { setImageResource(R.drawable.ic_insert_drive_file); imageTintList = ColorStateList.valueOf(p.blue); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)))
                 addView(ui.text("${msg.media?.name}\n${Attachments.size(a, msg.media?.size ?: 0)}" + if (msg.media?.local.isNullOrEmpty()) " · " + a.getString(R.string.download) else "", ts.toInt() - 2))
             })
-            msg.kind == MsgKind.POLL || msg.kind == MsgKind.CONTACT || msg.kind == MsgKind.LOCATION -> bubble.addView(TextView(a).apply {
-                text = when (msg.kind) { MsgKind.POLL -> Extras.pollText(a, msg).replace("; ", "\n"); MsgKind.CONTACT -> a.getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p")); else -> a.getString(R.string.location_desc) }
+            msg.kind == MsgKind.POLL || msg.kind == MsgKind.CONTACT || msg.kind == MsgKind.LOCATION || msg.kind == MsgKind.TODO -> bubble.addView(TextView(a).apply {
+                text = when (msg.kind) { MsgKind.TODO -> Night12.todoLines(a, msg); MsgKind.POLL -> Extras.pollText(a, msg).replace("; ", "\n"); MsgKind.CONTACT -> a.getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p")); else -> a.getString(R.string.location_desc) }
                 this.textSize = ts; setTextColor(p.text) })
             else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
                 // 12 (ніч), розділ 21.7: одне емодзі в повідомленні трохи рухається, якщо людина це ввімкнула.
