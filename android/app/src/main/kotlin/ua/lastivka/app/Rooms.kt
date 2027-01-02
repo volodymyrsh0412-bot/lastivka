@@ -825,7 +825,7 @@ class RoomReceiver : BroadcastReceiver() {
                 app.bg {
                     try {
                         val r = app.messengerFor(slot).rooms.answer(room, user, i.action == "allow")
-                        if (i.action == "allow" && r.members.none { it.id == user }) app.main.post { android.widget.Toast.makeText(app, R.string.room_full, android.widget.Toast.LENGTH_LONG).show() }
+                        if (i.action == "allow" && r.members.none { it.id == user }) app.main.post { android.widget.Toast.makeText(app, R.string.hall_full_join, android.widget.Toast.LENGTH_LONG).show() }
                     } catch (e: Exception) { }
                     pr.finish()
                 }
