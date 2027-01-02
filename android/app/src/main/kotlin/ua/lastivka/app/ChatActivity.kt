@@ -447,6 +447,8 @@ class ChatActivity : BaseActivity() {
         items.add(getString(R.string.extra_media) to { mediaBrowser() })
         if (NikaHelp.enabled(this)) items.add(getString(R.string.nh_ask_nika) to { askNika() })
         items.add(getString(R.string.pinned_list) to { showPinned() })
+        // 12 (ніч), розділ 22.8.
+        items.add(getString(R.string.export_title) to { ChatExport.start(this, chatId) })
         val planned = m.scheduled(chatId)
         if (planned.isNotEmpty()) items.add(getString(R.string.scheduled_list, planned.size) to { showScheduled() })
         if (!isSaved) items.add(getString(R.string.autodelete_state, m.ttlText(chat.ttl)) to { autoDelete() })
@@ -1136,6 +1138,7 @@ class ChatActivity : BaseActivity() {
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         if (requestCode == Extras.REQ_CONTACT) { Extras.onContactPicked(this, chatId, uri); return }
+        if (requestCode == ChatExport.REQ) { ChatExport.onResult(this, uri); return }
         Attachments.send(this, chatId, uri, photo = requestCode == 10)
     }
 
