@@ -6,7 +6,7 @@ import { emailEnabled, emailHmac, cleanEmail, sendCode } from "./email";
 import type { Env } from "./env";
 import { Directory } from "./directory";
 import { Mailbox, type Incoming, type RateLimit } from "./mailbox";
-import { Group, MAX_ROOM_PEOPLE, type Role } from "./group";
+import { Group, MAX_ROOM_PEOPLE, MAX_HALL_ROOMS, ROOM_CAPS, type Role } from "./group";
 import { Blob, MAX_BLOB } from "./blob";
 import { DAY, HttpError, checkHandle, checkPow, cleanName, json, now, randomId, sha256b64, verifyEd25519 } from "./util";
 import { landingPage, homePage, privacyPage, downloadUrl, googleOffPage } from "./pages";
@@ -33,9 +33,12 @@ function userLimit(path: string, m: string): RateLimit | undefined {
   if (path === "/v1/send" || /^\/v1\/groups\/[a-z0-9]+\/send$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
   // 12: сигнали з'єднання й повідомлення між людьми з кімнати — той самий ліміт, що й звичайні повідомлення.
   if (/^\/v1\/rooms\/[a-z0-9]+\/(olm|here)$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
+  // 14: коридори. Вхід у кімнату (там перевіряється пароль) — окремий ліміт; сама пауза після 5 спроб — у коридорі.
+  if (/^\/v1\/halls\/[a-z0-9]+\/(ping|exit|rooms\/[a-z0-9]+\/olm)$/.test(path)) return { key: "send", n: 2000, windowMs: HOUR };
+  if (/^\/v1\/halls\/[a-z0-9]+\/rooms\/[a-z0-9]+\/enter$/.test(path)) return { key: "room_enter", n: 600, windowMs: HOUR };
   const table: Record<string, [number, number]> = {
     "/v1/keys/claim": [300, HOUR], "/v1/invites/accept": [30, HOUR], "/v1/friends/request": [50, DAY],
-    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/rooms": [10, DAY], "/v1/rooms/join": [30, HOUR], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY], "/v1/turn/usage": [300, DAY],
+    "/v1/report": [20, DAY], "/v1/groups": [30, DAY], "/v1/rooms": [10, DAY], "/v1/rooms/join": [30, HOUR], "/v1/halls": [10, DAY], "/v1/halls/join": [30, HOUR], "/v1/blobs": [300, DAY], "/v1/turn": [300, DAY], "/v1/turn/usage": [300, DAY],
   };
   const t = table[path];
   return t ? { key: path, n: t[0], windowMs: t[1] } : undefined;
@@ -202,6 +205,155 @@ async function roomInfoFor(env: Env, rid: string, viewer: string) {
     for (const u of await g.roomPeopleIds()) names[u] = await mb(env, u).roomIdentity();
   }
   return g.roomInfo(viewer, names);
+}
+
+/** 14: повний опис коридору для людини: кімнати, хто де, доступ; адміністратор бачить обидва імені. */
+async function hallInfoFor(env: Env, hid: string, viewer: string) {
+  const g = grp(env, hid);
+  let names: Record<string, { name: string; handle: string | null }> | undefined;
+  const s = await g.roomSummary(viewer);
+  if (!s) return null;
+  if (s.owner === viewer) {
+    names = {};
+    for (const u of await g.roomPeopleIds()) names[u] = await mb(env, u).roomIdentity();
+  }
+  return g.hallInfo(viewer, names);
+}
+
+function hallLimits() { return { own: MAX_OWN_ROOMS, rooms: MAX_HALL_ROOMS, people: MAX_ROOM_PEOPLE, caps: ROOM_CAPS }; }
+
+/**
+ * Дії коридору, спільні для старих шляхів /v1/rooms/{id} (програми 12 і 13) і нових /v1/halls/{id}.
+ * fresh — новий шлях: у відповідь іде повний опис коридору (hallInfo), а не опис «однієї кімнати».
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function roomsLegacy(req: Request, env: Env, me: string, box: DurableObjectStub<Mailbox>, rid: string, action: string, b: any, fresh = true): Promise<Response> {
+  const m = req.method;
+  const g = grp(env, rid);
+  const infoFor = (id: string, who: string) => (fresh ? hallInfoFor(env, id, who) : roomInfoFor(env, id, who));
+  const changed = async (extra: Record<string, unknown> = {}) => { await g.roomBroadcast({ kind: "room_changed", room: rid, ...extra }); };
+    if (action === "/here" && m === "POST") {
+      const inside = b.inside !== false;
+      const r = await g.roomHere(me, inside);
+      if (r.changed) await g.presence(inside ? "enter" : "leave", me, r.room);
+      return json({ here: r.here });
+    }
+    if (action === "/testage" && m === "POST" && env.TEST_HOOKS === "1") { await g.roomTestAge(String(b.user ?? me), Number(b.ms ?? 0)); return json({ ok: true }); }
+    if (action === "/olm" && m === "POST") {
+      // Сигнал з'єднання або повідомлення людині з кімнати. Сервер сам перевіряє, що обоє зараз прийняті в цю кімнату.
+      const to = String(b.to ?? "");
+      if (to === me || !(await g.isMember(to))) throw new HttpError(403, "not_member");
+      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
+      const type = Number(b.type);
+      if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
+      return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: rid }));
+    }
+    if (action === "/nick" && m === "POST") {
+      const nick = cleanName(b.nick, 40);
+      if (!nick) throw new HttpError(400, "bad_name");
+      await g.roomSetNick(me, nick);
+      await changed();
+      return json({ info: await infoFor(rid, me) });
+    }
+    if (action === "/leave" && m === "POST") {
+      await g.roomLeave(me);
+      await box.roomDrop(rid);
+      await changed({ event: "left", user: me });
+      return json({ ok: true });
+    }
+    if (action === "/invite" && m === "POST") {
+      if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
+      const s = await g.roomSummary(me);
+      if (s?.owner !== me) throw new HttpError(403, "not_admin");
+      const old = await g.invite();
+      await g.roomSetInvite(me, b.hash);
+      if (old) await dir(env).removeInvite(old, me);
+      await dir(env).addInvite(b.hash, me, "room", rid, 3650, 100000);
+      return json({ ok: true });
+    }
+    if (action === "/uninvite" && m === "POST") {
+      const old = await g.invite();
+      await g.roomSetInvite(me, null);
+      if (old) await dir(env).removeInvite(old, me);
+      return json({ ok: true });
+    }
+    if (action === "/answer" && m === "POST") {
+      const user = String(b.user ?? "");
+      const r = await g.roomAnswer(me, user, !!b.ok);
+      if (r === "full") throw new HttpError(409, "room_full");
+      if (r === "added") {
+        await mb(env, user).roomAdd(rid);
+        const s = await g.roomSummary(me);
+        await sys(env, user, { kind: "room_added", room: rid, name: s?.name ?? "", hall: (await g.info())?.name ?? "" });
+        await changed({ event: "added", user });
+      }
+      return json({ result: r, info: await infoFor(rid, me) });
+    }
+    if (action === "/remove" && m === "POST") {
+      const user = String(b.user ?? "");
+      await g.roomRemove(me, user);
+      await mb(env, user).roomDrop(rid);
+      await sys(env, user, { kind: "room_removed", room: rid });
+      await changed({ event: "removed", user });
+      return json({ info: await infoFor(rid, me) });
+    }
+    if (action === "/unban" && m === "POST") {
+      const user = String(b.user ?? "");
+      const r = await g.roomUnban(me, user);
+      if (r === "full") throw new HttpError(409, "room_full");
+      if (r === "added") {
+        await mb(env, user).roomAdd(rid);
+        const s = await g.roomSummary(me);
+        await sys(env, user, { kind: "room_added", room: rid, name: s?.name ?? "", hall: (await g.info())?.name ?? "" });
+        await changed({ event: "added", user });
+      }
+      return json({ result: r, info: await infoFor(rid, me) });
+    }
+    if (action === "/name" && m === "POST") {
+      const name = cleanName(b.name, 60);
+      if (!name) throw new HttpError(400, "bad_name");
+      await g.roomSetName(me, name);
+      await changed();
+      return json({ info: await infoFor(rid, me) });
+    }
+    if (action === "/playing" && m === "POST") {
+      let p: Record<string, unknown> | null = null;
+      if (b.type === "radio") {
+        const url = String(b.url ?? "");
+        if (!/^https?:\/\/[^\s]{3,1000}$/.test(url)) throw new HttpError(400, "bad_url");
+        p = { type: "radio", url, title: cleanName(b.title, 100) };
+      } else if (b.type === "music") p = { type: "music", title: cleanName(b.title, 200) };
+      await g.roomSetPlaying(me, p);
+      await changed({ event: "playing" });
+      return json({ info: await infoFor(rid, me) });
+    }
+    if (action === "/board" && m === "POST") {
+      const op = String(b.op ?? "");
+      const id = op === "add" ? randomId(8) : String(b.id ?? "");
+      const text = String(b.text ?? "").trim().slice(0, 500);
+      if (op !== "delete" && !text) throw new HttpError(400, "bad_text");
+      await g.roomBoard(me, op, id, text);
+      await changed({ event: op === "add" ? "board" : "board_edit" });
+      return json({ info: await infoFor(rid, me) });
+    }
+    if (action === "/callall" && m === "POST") {
+      const who = await g.roomCallAll(me);
+      const s = await g.roomSummary(me);
+      await g.roomBroadcast({ kind: "room_call", room: rid, name: s?.name ?? "", nick: s?.nick ?? "" }, who);
+      return json({ called: who.length });
+    }
+    if (action === "/delete" && m === "POST") {
+      const s = await g.roomSummary(me);
+      if (s?.owner !== me) throw new HttpError(403, "not_admin");
+      const ids = await g.memberIds();
+      const old = await g.invite();
+      if (old) await dir(env).removeInvite(old, me);
+      await g.roomBroadcast({ kind: "room_deleted", room: rid, name: s.name }, ids.filter((u) => u !== me));
+      await Promise.all(ids.map((u) => mb(env, u).roomDrop(rid)));
+      await g.wipe();
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "not_found");
 }
 
 async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
@@ -779,23 +931,46 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
   if (gm) {
     const gid = gm[1];
     const action = gm[2] ?? "";
-    const g = grp(env, gid);
+    // 14: кімната коридору має id «коридор + 0 + 8 знаків»; її чат живе в об'єкті коридору.
+    const sub = gid.match(/^([a-z2-9]{16})0[a-z2-9]{8}$/);
+    const g = grp(env, sub ? sub[1] : gid);
     if (!(await g.isMember(me))) throw new HttpError(403, "not_member");
     // 12: кімната живе в тому самому об'єкті, але через /groups доступні лише чат кімнати (Megolm) і його ключі.
     // Так сервер не віддає звичайним учасникам справжніх імен інших людей.
-    if ((await g.isRoom()) && !(m === "POST" && (action === "/send" || action === "/key"))) throw new HttpError(404, "not_found");
+    const isRoom = await g.isRoom();
+    if (sub && !isRoom) throw new HttpError(404, "not_found");
+    if (isRoom && !(m === "POST" && (action === "/send" || action === "/key"))) throw new HttpError(404, "not_found");
+    const b = isRoom ? await body(req) : {};
+    if (isRoom) {
+      // 14: чат кімнати бачать лише ті, хто має в неї доступ (з паролем — хто його ввів). Перевіряє сервер.
+      const allowed = await g.roomChatIds(gid);
+      if (!allowed || !allowed.includes(me)) throw new HttpError(403, "no_access");
+      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > (action === "/send" ? 256 : 64) * 1024) throw new HttpError(400, "bad_message");
+      if (action === "/send") {
+        await g.checkSend(me);
+        const ids = allowed.filter((u) => u !== me);
+        const msg = { id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming;
+        await Promise.all(ids.map((u) => mb(env, u).deliver(msg)));
+        return json({ ok: true, delivered: ids.length });
+      }
+      const to = String(b.to ?? "");
+      if (!allowed.includes(to)) throw new HttpError(403, "not_member");
+      const type = Number(b.type);
+      if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
+      return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: gid }));
+    }
     if (action === "" && m === "GET") return json({ info: await g.info() });
-    const b = m === "GET" ? {} : await body(req);
+    const b2 = m === "GET" ? {} : await body(req);
     if (action === "/send" && m === "POST") {
-      if (!(await g.canSend(me, b.comment === true))) throw new HttpError(403, "read_only");
+      if (!(await g.canSend(me, b2.comment === true))) throw new HttpError(403, "read_only");
       await g.checkSend(me);
-      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
+      if (typeof b2.id !== "string" || b2.id.length > 64 || typeof b2.body !== "string" || b2.body.length > 256 * 1024) throw new HttpError(400, "bad_message");
       const ids = (await g.memberIds()).filter((u) => u !== me);
-      const msg = { id: b.id, sender: me, type: 10, body: b.body, group: gid } as Incoming;
-      if (b.store === true && b.comment !== true && (await g.isChannel())) {
+      const msg = { id: b2.id, sender: me, type: 10, body: b2.body, group: gid } as Incoming;
+      if (b2.store === true && b2.comment !== true && (await g.isChannel())) {
         // 5.2: допис каналу — один раз на сервері; підписникам лише короткий знак, стара програма отримує повний.
-        await g.storePost(b.id, me, b.body);
-        const notice = { id: b.id, sender: me, type: 11, body: "", group: gid } as Incoming;
+        await g.storePost(b2.id, me, b2.body);
+        const notice = { id: b2.id, sender: me, type: 11, body: "", group: gid } as Incoming;
         const need = await Promise.all(ids.map(async (u) => ((await mb(env, u).deliverPost(notice)) ? null : u)));
         const full = need.filter((u): u is string => u !== null);
         await Promise.all(full.map((u) => mb(env, u).deliver(msg)));
@@ -806,55 +981,55 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     }
     if (action === "/key" && m === "POST") {
       // Ключ групи для одного учасника, зашифрований Olm. Учасники можуть не бути друзями.
-      const to = String(b.to ?? "");
+      const to = String(b2.to ?? "");
       if (!(await g.isMember(to))) throw new HttpError(403, "not_member");
-      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
-      const type = Number(b.type);
+      if (typeof b2.id !== "string" || b2.id.length > 64 || typeof b2.body !== "string" || b2.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
+      const type = Number(b2.type);
       if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
-      return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: gid }));
+      return json(await mb(env, to).deliver({ id: b2.id, sender: me, type, body: b2.body, group: gid }));
     }
     if (action === "/add" && m === "POST") {
       const contacts = new Map((await box.contacts()).map((c) => [c.user as string, c]));
-      const add = (await allowGroupAdd(env, (b.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend"))).map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
+      const add = (await allowGroupAdd(env, (b2.users ?? []).map(String).filter((u: string) => contacts.get(u)?.state === "friend"))).map((u: string) => ({ id: u, name: (contacts.get(u)!.name as string) ?? "" }));
       await g.add(me, add);
       await groupEvent(env, gid, { event: "added", by: me, users: add.map((a: { id: string }) => a.id) });
       return json({ info: await g.info() });
     }
     if (action === "/remove" && m === "POST") {
-      const user = String(b.user ?? me);
+      const user = String(b2.user ?? me);
       await g.remove(me, user);
       await groupEvent(env, gid, { event: user === me ? "left" : "removed", by: me, user }, [user]);
       return json({ info: await g.info() });
     }
     if (action === "/role" && m === "POST") {
-      await g.setRole(me, String(b.user), b.role as Role);
-      await groupEvent(env, gid, { event: "role", by: me, user: b.user, role: b.role });
+      await g.setRole(me, String(b2.user), b2.role as Role);
+      await groupEvent(env, gid, { event: "role", by: me, user: b2.user, role: b2.role });
       return json({ info: await g.info() });
     }
     if (action === "/rights" && m === "POST") {
       // 6.2: права адміністратора (лише власник).
-      await g.setRights(me, String(b.user ?? ""), cleanFlags(b.rights, ["info", "members", "links", "admins", "delete", "pin"]));
+      await g.setRights(me, String(b2.user ?? ""), cleanFlags(b2.rights, ["info", "members", "links", "admins", "delete", "pin"]));
       await groupEvent(env, gid, { event: "updated", by: me });
       return json({ info: await g.info() });
     }
     if (action === "/mperms" && m === "POST") {
       // 6.2: обмеження окремого учасника.
-      await g.setMemberPerms(me, String(b.user ?? ""), cleanFlags(b.perms, ["m_text", "m_voice", "m_media", "m_files", "m_links", "m_polls", "m_react"]));
+      await g.setMemberPerms(me, String(b2.user ?? ""), cleanFlags(b2.perms, ["m_text", "m_voice", "m_media", "m_files", "m_links", "m_polls", "m_react"]));
       await groupEvent(env, gid, { event: "updated", by: me });
       return json({ info: await g.info() });
     }
     if (action === "/requests" && m === "GET") return json({ requests: await g.requestList(me) });
     if (action === "/answer" && m === "POST") {
-      const user = String(b.user ?? "");
-      const ok = await g.answerRequest(me, user, !!b.ok);
+      const user = String(b2.user ?? "");
+      const ok = await g.answerRequest(me, user, !!b2.ok);
       if (ok) await groupEvent(env, gid, { event: "approved", by: me, user }, [user]);
       else await groupEvent(env, gid, { event: "declined_silent", by: me }, []);
       return json({ info: await g.info() });
     }
     if (action === "/ban" && m === "POST") {
-      const user = String(b.user ?? "");
-      const on = b.on !== false;
-      await g.ban(me, user, on, Math.max(0, Math.min(24 * 365, Number(b.hours) || 0)));
+      const user = String(b2.user ?? "");
+      const on = b2.on !== false;
+      await g.ban(me, user, on, Math.max(0, Math.min(24 * 365, Number(b2.hours) || 0)));
       await groupEvent(env, gid, { event: on ? "banned" : "unbanned", by: me, user }, on ? [user] : []);
       return json({ info: await g.info() });
     }
@@ -866,15 +1041,15 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       return json({ links: out });
     }
     if (action === "/links" && m === "POST") {
-      if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
-      const days = Math.max(1, Math.min(365, Number(b.days) || 7));
-      const max = Math.max(1, Math.min(100000, Number(b.max) || 100000));
-      await g.addLink(me, b.hash, cleanName(String(b.name ?? ""), 40) || "Посилання", Date.now() + days * 86400_000, max);
-      await dir(env).addInvite(b.hash, me, "group", gid, days, max);
+      if (typeof b2.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b2.hash)) throw new HttpError(400, "bad_hash");
+      const days = Math.max(1, Math.min(365, Number(b2.days) || 7));
+      const max = Math.max(1, Math.min(100000, Number(b2.max) || 100000));
+      await g.addLink(me, b2.hash, cleanName(String(b2.name ?? ""), 40) || "Посилання", Date.now() + days * 86400_000, max);
+      await dir(env).addInvite(b2.hash, me, "group", gid, days, max);
       return json({ ok: true });
     }
     if (action === "/unlink" && m === "POST") {
-      const hash = String(b.hash ?? "");
+      const hash = String(b2.hash ?? "");
       await g.removeLink(me, hash);
       await dir(env).removeInviteAny(hash);
       return json({ ok: true });
@@ -883,20 +1058,20 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
       const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
       return json({ posts: await g.posts(me, after, Number(url.searchParams.get("limit") ?? 100) || 100) });
     }
-    if (action === "/seen" && m === "POST") { await g.seen(me, Array.isArray(b.posts) ? b.posts.map(String) : []); return json({ ok: true }); }
-    if (action === "/views" && m === "POST") return json({ views: await g.viewCounts(me, Array.isArray(b.posts) ? b.posts.map(String) : []) });
+    if (action === "/seen" && m === "POST") { await g.seen(me, Array.isArray(b2.posts) ? b2.posts.map(String) : []); return json({ ok: true }); }
+    if (action === "/views" && m === "POST") return json({ views: await g.viewCounts(me, Array.isArray(b2.posts) ? b2.posts.map(String) : []) });
     if (action === "/log" && m === "GET") return json({ log: await g.adminLog(me) });
     if (action === "/update" && m === "POST") {
       const p: { name?: string; about?: string; only_admins_write?: boolean; slow?: number; approve?: boolean; members_add?: boolean; members_pin?: boolean; comments?: boolean; perms?: string } = {};
-      if (b.perms !== undefined) p.perms = cleanPerms(b.perms);
-      if (b.comments !== undefined) p.comments = !!b.comments;
-      if (b.name !== undefined) p.name = cleanName(b.name, 100);
-      if (b.about !== undefined) p.about = String(b.about);
-      if (b.only_admins_write !== undefined) p.only_admins_write = !!b.only_admins_write;
-      if (b.slow !== undefined) p.slow = Number(b.slow) || 0;
-      if (b.approve !== undefined) p.approve = !!b.approve;
-      if (b.members_add !== undefined) p.members_add = !!b.members_add;
-      if (b.members_pin !== undefined) p.members_pin = !!b.members_pin;
+      if (b2.perms !== undefined) p.perms = cleanPerms(b2.perms);
+      if (b2.comments !== undefined) p.comments = !!b2.comments;
+      if (b2.name !== undefined) p.name = cleanName(b2.name, 100);
+      if (b2.about !== undefined) p.about = String(b2.about);
+      if (b2.only_admins_write !== undefined) p.only_admins_write = !!b2.only_admins_write;
+      if (b2.slow !== undefined) p.slow = Number(b2.slow) || 0;
+      if (b2.approve !== undefined) p.approve = !!b2.approve;
+      if (b2.members_add !== undefined) p.members_add = !!b2.members_add;
+      if (b2.members_pin !== undefined) p.members_pin = !!b2.members_pin;
       await g.update(me, p);
       await groupEvent(env, gid, { event: "updated", by: me });
       return json({ info: await g.info() });
@@ -935,7 +1110,8 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ room: id, info: await roomInfoFor(env, id, me) });
   }
 
-  if (path === "/v1/rooms/join" && m === "POST") {
+  if ((path === "/v1/rooms/join" || path === "/v1/halls/join") && m === "POST") {
+    const fresh = path === "/v1/halls/join";
     // Людина відкрила посилання кімнати і натиснула «Приєднатися». Дозвіл потрібен один раз.
     const b = await body(req);
     const i = await dir(env).invite(String(b.hash ?? ""));
@@ -947,13 +1123,150 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (r === "banned") throw new HttpError(403, "banned");
     if (r === "full") throw new HttpError(409, "room_full");
     if (r === "nick_taken") throw new HttpError(409, "nick_taken");
-    if (r === "member") { await box.roomAdd(i.target!); return json({ state: "member", room: i.target, info: await roomInfoFor(env, i.target!, me) }); }
+    if (r === "member") { await box.roomAdd(i.target!); return json({ state: "member", room: i.target, info: fresh ? await hallInfoFor(env, i.target!, me) : await roomInfoFor(env, i.target!, me) }); }
     await dir(env).useInvite(String(b.hash), me);
     const s = await g.roomSummary(i.inviter);
-    await sys(env, s?.owner ?? i.inviter, { kind: "room_request", room: i.target, name: s?.name ?? "", user: me, nick, user_name: myName });
+    await sys(env, s?.owner ?? i.inviter, { kind: "room_request", room: i.target, name: s?.name ?? "", hall: (await g.info())?.name ?? "", user: me, nick, user_name: myName });
     return json({ state: "requested", room: i.target, name: s?.name ?? "" });
   }
 
+
+  // ---------------------------------------------------------------- 14: коридори «Вітальні»
+  // Старі шляхи /v1/rooms/... лишаються для програм 12 і 13 (вони бачать першу кімнату коридору).
+  if (path === "/v1/halls" && m === "GET") {
+    const out: unknown[] = [];
+    for (const id of await box.rooms()) {
+      const info = await hallInfoFor(env, id, me).catch(() => null);
+      if (info) out.push(info); else await box.roomDrop(id);
+    }
+    return json({ halls: out, own: (await box.ownRooms())[0] ?? null, limits: hallLimits() });
+  }
+
+  if (path === "/v1/halls" && m === "POST") {
+    const b = await body(req);
+    if ((await box.ownRooms()).length >= MAX_OWN_ROOMS) throw new HttpError(409, "own_hall_exists");
+    const name = cleanName(b.name, 60);
+    const room = cleanName(b.room, 60) || name;
+    if (!name) throw new HttpError(400, "bad_name");
+    const myName = await publicName(env, me);
+    const nick = cleanName(b.nick, 40) || myName;
+    const id = randomId(16);
+    await grp(env, id).roomCreate(id, me, myName, nick, name, room);
+    await box.setOwnRoom(id);
+    await box.roomAdd(id);
+    return json({ hall: id, info: await hallInfoFor(env, id, me) });
+  }
+
+  const hm = path.match(/^\/v1\/halls\/([a-z2-9]{16})(?:\/rooms\/([a-z2-9]{16}(?:0[a-z2-9]{8})?))?(\/[a-z]+)?$/);
+  if (hm) {
+    const hid = hm[1];
+    const room = hm[2] ?? null;
+    const action = hm[3] ?? "";
+    const g = grp(env, hid);
+    if (!(await g.isRoom())) throw new HttpError(404, "no_room");
+    if (!(await g.isMember(me))) { if (await g.roomIsBanned(me)) await box.roomDrop(hid); throw new HttpError(403, "not_member"); }
+    const info = async () => json({ info: await hallInfoFor(env, hid, me) });
+    const changed = async (extra: Record<string, unknown> = {}) => { await g.roomBroadcast({ kind: "room_changed", room: hid, ...extra }); };
+    if (action === "" && m === "GET" && !room) return info();
+    const b = m === "GET" ? {} : await body(req);
+
+    if (room) {
+      // ---------- дії з однією кімнатою
+      if (action === "/enter" && m === "POST") {
+        const pw = b.password === undefined || b.password === null ? null : String(b.password);
+        const r = await g.roomEnter(me, room, pw);
+        if (r.result !== "ok") return json({ result: r.result, wait: r.wait ?? 0 });
+        if (r.prev !== room) {
+          if (r.prev) await g.presence("leave", me, r.prev);
+          await g.presence("enter", me, room);
+        }
+        return json({ result: "ok", where: r.where, info: await hallInfoFor(env, hid, me) });
+      }
+      if (action === "/olm" && m === "POST") {
+        // Сигнал з'єднання людині в кімнаті. Обоє мають бути прийняті й мати доступ до цієї кімнати (з паролем — хто ввів).
+        const to = String(b.to ?? "");
+        const allowed = await g.roomChatIds(room);
+        if (!allowed || !allowed.includes(me) || !allowed.includes(to) || to === me) throw new HttpError(403, "no_access");
+        if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
+        const type = Number(b.type);
+        if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
+        return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: room }));
+      }
+      if (action === "/edit" && m === "POST") {
+        const name = b.name === undefined ? null : cleanName(b.name, 60) || null;
+        const cap = b.cap === undefined ? null : Number(b.cap);
+        const pw = b.password === undefined ? undefined : b.password === null ? null : String(b.password);
+        await g.roomEdit(me, room, name, cap, pw);
+        await changed({ event: pw !== undefined ? "password" : "room", sub: room });
+        return info();
+      }
+      if (action === "/delete" && m === "POST") {
+        const r = await g.roomDelete(me, room);
+        for (const u of r.inside) await sys(env, u, { kind: "room_gone", room: hid, sub: room, name: r.name });
+        await changed({ event: "room_deleted", sub: room, name: r.name });
+        return info();
+      }
+      if (action === "/order" && m === "POST") { await g.roomOrder(me, room, Number(b.dir ?? 1)); await changed(); return info(); }
+      if (action === "/playing" && m === "POST") {
+        let p: Record<string, unknown> | null = null;
+        if (b.type === "radio") {
+          const url = String(b.url ?? "");
+          if (!/^https?:\/\/[^\s]{3,1000}$/.test(url)) throw new HttpError(400, "bad_url");
+          p = { type: "radio", url, title: cleanName(b.title, 100) };
+        } else if (b.type === "music") p = { type: "music", title: cleanName(b.title, 200) };
+        await g.roomSetPlaying(me, p, room);
+        await changed({ event: "playing", sub: room });
+        return info();
+      }
+      if (action === "/out" && m === "POST") {
+        const user = String(b.user ?? "");
+        if (await g.roomKickOut(me, room, user)) {
+          await sys(env, user, { kind: "room_out", room: hid, sub: room, name: await g.roomName(room) });
+          await g.presence("leave", user, room);
+        }
+        return info();
+      }
+      if (action === "/move" && m === "POST") {
+        const user = String(b.user ?? "");
+        const r = await g.roomMove(me, user, room);
+        if (r === "full") throw new HttpError(409, "room_full");
+        if (r === "ok") await sys(env, user, { kind: "room_move", room: hid, sub: room, name: await g.roomName(room) });
+        return info();
+      }
+      if (action === "/callall" && m === "POST") {
+        const who = await g.roomCallAll(me, room);
+        await g.roomBroadcast({ kind: "room_call", room: hid, sub: room, name: await g.roomName(room), nick: await g.roomNick(me) }, who);
+        return json({ called: who.length });
+      }
+      throw new HttpError(404, "not_found");
+    }
+
+    // ---------- дії з коридором
+    if (action === "/addroom" && m === "POST") {
+      const name = cleanName(b.name, 60);
+      if (!name) throw new HttpError(400, "bad_name");
+      const id = await g.roomAdd(me, name, Number(b.cap ?? 0), b.password === undefined || b.password === null ? null : String(b.password));
+      await changed({ event: "room_added", sub: id });
+      return json({ room: id, info: await hallInfoFor(env, hid, me) });
+    }
+    if (action === "/ping" && m === "POST") return json(await g.roomPing(me));
+    if (action === "/exit" && m === "POST") {
+      const prev = await g.roomExit(me);
+      if (prev) await g.presence("leave", me, prev);
+      return json({ ok: true });
+    }
+    if (action === "/testage" && m === "POST" && env.TEST_HOOKS === "1") { await g.roomTestAge(String(b.user ?? me), Number(b.ms ?? 0)); return json({ ok: true }); }
+    if (action === "/name" && m === "POST") {
+      const name = cleanName(b.name, 60);
+      if (!name) throw new HttpError(400, "bad_name");
+      await g.hallSetName(me, name);
+      await changed();
+      return info();
+    }
+    if (action === "/maker" && m === "POST") { await g.roomSetMaker(me, String(b.user ?? ""), !!b.on); await changed(); return info(); }
+    // Решта (псевдонім, запрошення, запити, видалення людей, дошка, вийти, видалити коридор) — ті самі, що й у старих шляхах.
+    return roomsLegacy(req, env, me, box, hid, action, b);
+  }
   const rm = path.match(/^\/v1\/rooms\/([a-z0-9]{8,40})(\/[a-z]+)?$/);
   if (rm) {
     const rid = rm[1];
@@ -962,133 +1275,7 @@ async function handleApi(req: Request, env: Env, url: URL): Promise<Response> {
     if (!(await g.isRoom())) throw new HttpError(404, "no_room");
     if (!(await g.isMember(me))) { if (await g.roomIsBanned(me)) await box.roomDrop(rid); throw new HttpError(403, "not_member"); }
     if (action === "" && m === "GET") return json({ info: await roomInfoFor(env, rid, me) });
-    const b = m === "GET" ? {} : await body(req);
-    const changed = async (extra: Record<string, unknown> = {}) => { await g.roomBroadcast({ kind: "room_changed", room: rid, ...extra }); };
-    if (action === "/here" && m === "POST") {
-      const inside = b.inside !== false;
-      const r = await g.roomHere(me, inside);
-      if (r.changed) {
-        const s = await g.roomSummary(me);
-        await g.roomBroadcast({ kind: "room_presence", room: rid, event: inside ? "enter" : "leave", user: me, nick: await g.roomNick(me), here: r.here, name: s?.name ?? "" });
-      }
-      return json({ here: r.here });
-    }
-    if (action === "/testage" && m === "POST" && env.TEST_HOOKS === "1") { await g.roomTestAge(String(b.user ?? me), Number(b.ms ?? 0)); return json({ ok: true }); }
-    if (action === "/olm" && m === "POST") {
-      // Сигнал з'єднання або повідомлення людині з кімнати. Сервер сам перевіряє, що обоє зараз прийняті в цю кімнату.
-      const to = String(b.to ?? "");
-      if (to === me || !(await g.isMember(to))) throw new HttpError(403, "not_member");
-      if (typeof b.id !== "string" || b.id.length > 64 || typeof b.body !== "string" || b.body.length > 64 * 1024) throw new HttpError(400, "bad_message");
-      const type = Number(b.type);
-      if (![0, 1].includes(type)) throw new HttpError(400, "bad_type");
-      return json(await mb(env, to).deliver({ id: b.id, sender: me, type, body: b.body, group: rid }));
-    }
-    if (action === "/nick" && m === "POST") {
-      const nick = cleanName(b.nick, 40);
-      if (!nick) throw new HttpError(400, "bad_name");
-      await g.roomSetNick(me, nick);
-      await changed();
-      return json({ info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/leave" && m === "POST") {
-      await g.roomLeave(me);
-      await box.roomDrop(rid);
-      await changed({ event: "left", user: me });
-      return json({ ok: true });
-    }
-    if (action === "/invite" && m === "POST") {
-      if (typeof b.hash !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(b.hash)) throw new HttpError(400, "bad_hash");
-      const s = await g.roomSummary(me);
-      if (s?.owner !== me) throw new HttpError(403, "not_admin");
-      const old = await g.invite();
-      await g.roomSetInvite(me, b.hash);
-      if (old) await dir(env).removeInvite(old, me);
-      await dir(env).addInvite(b.hash, me, "room", rid, 3650, 100000);
-      return json({ ok: true });
-    }
-    if (action === "/uninvite" && m === "POST") {
-      const old = await g.invite();
-      await g.roomSetInvite(me, null);
-      if (old) await dir(env).removeInvite(old, me);
-      return json({ ok: true });
-    }
-    if (action === "/answer" && m === "POST") {
-      const user = String(b.user ?? "");
-      const r = await g.roomAnswer(me, user, !!b.ok);
-      if (r === "full") throw new HttpError(409, "room_full");
-      if (r === "added") {
-        await mb(env, user).roomAdd(rid);
-        const s = await g.roomSummary(me);
-        await sys(env, user, { kind: "room_added", room: rid, name: s?.name ?? "" });
-        await changed({ event: "added", user });
-      }
-      return json({ result: r, info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/remove" && m === "POST") {
-      const user = String(b.user ?? "");
-      await g.roomRemove(me, user);
-      await mb(env, user).roomDrop(rid);
-      await sys(env, user, { kind: "room_removed", room: rid });
-      await changed({ event: "removed", user });
-      return json({ info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/unban" && m === "POST") {
-      const user = String(b.user ?? "");
-      const r = await g.roomUnban(me, user);
-      if (r === "full") throw new HttpError(409, "room_full");
-      if (r === "added") {
-        await mb(env, user).roomAdd(rid);
-        const s = await g.roomSummary(me);
-        await sys(env, user, { kind: "room_added", room: rid, name: s?.name ?? "" });
-        await changed({ event: "added", user });
-      }
-      return json({ result: r, info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/name" && m === "POST") {
-      const name = cleanName(b.name, 60);
-      if (!name) throw new HttpError(400, "bad_name");
-      await g.roomSetName(me, name);
-      await changed();
-      return json({ info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/playing" && m === "POST") {
-      let p: Record<string, unknown> | null = null;
-      if (b.type === "radio") {
-        const url = String(b.url ?? "");
-        if (!/^https?:\/\/[^\s]{3,1000}$/.test(url)) throw new HttpError(400, "bad_url");
-        p = { type: "radio", url, title: cleanName(b.title, 100) };
-      } else if (b.type === "music") p = { type: "music", title: cleanName(b.title, 200) };
-      await g.roomSetPlaying(me, p);
-      await changed({ event: "playing" });
-      return json({ info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/board" && m === "POST") {
-      const op = String(b.op ?? "");
-      const id = op === "add" ? randomId(8) : String(b.id ?? "");
-      const text = String(b.text ?? "").trim().slice(0, 500);
-      if (op !== "delete" && !text) throw new HttpError(400, "bad_text");
-      await g.roomBoard(me, op, id, text);
-      await changed({ event: op === "add" ? "board" : "board_edit" });
-      return json({ info: await roomInfoFor(env, rid, me) });
-    }
-    if (action === "/callall" && m === "POST") {
-      const who = await g.roomCallAll(me);
-      const s = await g.roomSummary(me);
-      await g.roomBroadcast({ kind: "room_call", room: rid, name: s?.name ?? "", nick: s?.nick ?? "" }, who);
-      return json({ called: who.length });
-    }
-    if (action === "/delete" && m === "POST") {
-      const s = await g.roomSummary(me);
-      if (s?.owner !== me) throw new HttpError(403, "not_admin");
-      const ids = await g.memberIds();
-      const old = await g.invite();
-      if (old) await dir(env).removeInvite(old, me);
-      await g.roomBroadcast({ kind: "room_deleted", room: rid, name: s.name }, ids.filter((u) => u !== me));
-      await Promise.all(ids.map((u) => mb(env, u).roomDrop(rid)));
-      await g.wipe();
-      return json({ ok: true });
-    }
-    throw new HttpError(404, "not_found");
+    return roomsLegacy(req, env, me, box, rid, action, m === "GET" ? {} : await body(req), false);
   }
 
   // зашифровані файли
