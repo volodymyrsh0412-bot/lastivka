@@ -1335,7 +1335,7 @@ E = {
 "room_invite_gone": "This invitation no longer works. Ask for a new one.",
 "room_join": "Join",
 "room_banned": "You were removed from this room. You can come back only if the admin allows you again.",
-"room_request_who": "%1$s, in Lastivka %2$s",
+"room_request_who": "%1$s (in Lastivka %2$s)",
 "room_request_note": "%1$s wants to join «%2$s»",
 "room_request_line": "%1$s wants to join",
 "room_allow": "Allow",

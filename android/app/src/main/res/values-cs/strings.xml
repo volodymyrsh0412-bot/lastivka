@@ -1334,7 +1334,7 @@
     <string name="room_invite_gone">Tato pozvánka už neplatí. Požádejte o novou.</string>
     <string name="room_join">Připojit se</string>
     <string name="room_banned">Z této místnosti vás odebrali. Vrátit se můžete, jen když to správce znovu povolí.</string>
-    <string name="room_request_who">%1$s, v aplikaci Ластівка %2$s</string>
+    <string name="room_request_who">%1$s (v aplikaci Ластівка %2$s)</string>
     <string name="room_request_note">%1$s chce vstoupit do „%2$s“</string>
     <string name="room_request_line">%1$s chce vstoupit</string>
     <string name="room_allow">Povolit</string>

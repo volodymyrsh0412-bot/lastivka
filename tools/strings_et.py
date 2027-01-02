@@ -1356,7 +1356,7 @@ P = {
 'room_invite_gone': 'See kutse enam ei kehti. Küsige uut.',
 'room_join': 'Liitu',
 'room_banned': 'Teid eemaldati sellest toast. Tagasi saab tulla ainult siis, kui administraator uuesti lubab.',
-'room_request_who': '%1$s, rakenduses Ластівка %2$s',
+'room_request_who': '%1$s (rakenduses Ластівка %2$s)',
 'room_request_note': '%1$s tahab siseneda tuppa „%2$s“',
 'room_request_line': '%1$s tahab siseneda',
 'room_allow': 'Luba',

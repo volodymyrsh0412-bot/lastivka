@@ -1334,7 +1334,7 @@
     <string name="room_invite_gone">Оваа покана повеќе не важи. Побарајте нова.</string>
     <string name="room_join">Приклучи се</string>
     <string name="room_banned">Отстранети сте од оваа соба. Може да се вратите само ако администраторот повторно дозволи.</string>
-    <string name="room_request_who">%1$s, во апликацијата Ластівка %2$s</string>
+    <string name="room_request_who">%1$s (во апликацијата Ластівка %2$s)</string>
     <string name="room_request_note">%1$s сака да влезе во „%2$s“</string>
     <string name="room_request_line">%1$s сака да влезе</string>
     <string name="room_allow">Дозволи</string>

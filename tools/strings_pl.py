@@ -1335,7 +1335,7 @@ P = {
 "room_invite_gone": "To zaproszenie już nie działa. Poproś o nowe.",
 "room_join": "Dołącz",
 "room_banned": "Usunięto cię z tego pokoju. Możesz wrócić tylko wtedy, gdy administrator znowu pozwoli.",
-"room_request_who": "%1$s, w aplikacji Ластівка %2$s",
+"room_request_who": "%1$s (w aplikacji Ластівка %2$s)",
 "room_request_note": "%1$s chce wejść do «%2$s»",
 "room_request_line": "%1$s chce wejść",
 "room_allow": "Pozwól",

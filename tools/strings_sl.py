@@ -1358,7 +1358,7 @@ P = {
 'room_invite_gone': 'To povabilo ne velja več. Prosite za novo.',
 'room_join': 'Pridruži se',
 'room_banned': 'Iz te sobe ste odstranjeni. Vrnete se lahko samo, če skrbnik to znova dovoli.',
-'room_request_who': '%1$s, v aplikaciji Ластівка %2$s',
+'room_request_who': '%1$s (v aplikaciji Ластівка %2$s)',
 'room_request_note': '%1$s želi vstopiti v »%2$s«',
 'room_request_line': '%1$s želi vstopiti',
 'room_allow': 'Dovoli',

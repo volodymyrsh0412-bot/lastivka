@@ -1334,7 +1334,7 @@
     <string name="room_invite_gone">Šis uzaicinājums vairs nav derīgs. Palūdziet jaunu.</string>
     <string name="room_join">Pievienoties</string>
     <string name="room_banned">Jūs izņēma no šīs istabas. Atgriezties var tikai tad, ja administrators atkal atļaus.</string>
-    <string name="room_request_who">%1$s, lietotnē Ластівка %2$s</string>
+    <string name="room_request_who">%1$s (lietotnē Ластівка %2$s)</string>
     <string name="room_request_note">%1$s vēlas ienākt “%2$s”</string>
     <string name="room_request_line">%1$s vēlas ienākt</string>
     <string name="room_allow">Atļaut</string>

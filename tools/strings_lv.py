@@ -1357,7 +1357,7 @@ P = {
 'room_invite_gone': 'Šis uzaicinājums vairs nav derīgs. Palūdziet jaunu.',
 'room_join': 'Pievienoties',
 'room_banned': 'Jūs izņēma no šīs istabas. Atgriezties var tikai tad, ja administrators atkal atļaus.',
-'room_request_who': '%1$s, lietotnē Ластівка %2$s',
+'room_request_who': '%1$s (lietotnē Ластівка %2$s)',
 'room_request_note': '%1$s vēlas ienākt “%2$s”',
 'room_request_line': '%1$s vēlas ienākt',
 'room_allow': 'Atļaut',

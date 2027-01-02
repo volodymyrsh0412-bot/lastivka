@@ -1357,7 +1357,7 @@ P = {
 'room_invite_gone': 'Šis kvietimas nebegalioja. Paprašykite naujo.',
 'room_join': 'Prisijungti',
 'room_banned': 'Jus pašalino iš šio kambario. Grįžti galima tik tada, jei administratorius vėl leis.',
-'room_request_who': '%1$s, programoje Ластівка %2$s',
+'room_request_who': '%1$s (programoje Ластівка %2$s)',
 'room_request_note': '%1$s nori įeiti į „%2$s“',
 'room_request_line': '%1$s nori įeiti',
 'room_allow': 'Leisti',

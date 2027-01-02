@@ -160,12 +160,14 @@ class ScreensTest {
         // 14: налаштування коридору, «Інші кімнати», пароль.
         s(open(RoomSettingsActivity::class.java, Intent().putExtra("hall", KAMIN)), "63a-nalashtuvannia-korydoru", "налаштування коридору")
         val other = open(RoomActivity::class.java, Intent().putExtra("room", KAMIN))
-        findByText(other.window.decorView, app().getString(R.string.room_other_rooms))?.performClick(); idle()
-        dialogShot(p + "61a-inshi-kimnaty", "інші кімнати", cut)
+        var before = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val ob = findByText(other.window.decorView, other.getString(R.string.room_other_rooms)); assertTrue("немає кнопки «Інші кімнати» ($p)", ob != null); ob!!.performClick(); idle()
+        dialogShot(p + "61a-inshi-kimnaty", "інші кімнати", cut, before)
         val lounge = open(MainActivity::class.java)
         clickAnyTab(lounge, 1)
+        before = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         RoomFlows.open(lounge as BaseActivity, HELP); idle()
-        dialogShot(p + "60a-parol", "пароль", cut)
+        dialogShot(p + "60a-parol", "пароль", cut, before)
         s(open(JoinRoomActivity::class.java, Intent().putExtra("code", "c".repeat(32)).putExtra("name", "Вітальня з каміном").putExtra("inviter", "Катерина")), "65-pryiednatysia", "приєднатися")
         s(open(CallLogActivity::class.java), "66-zhurnal-dzvinkiv", "журнал дзвінків")
         // Доповнення 1: «Пам'ять і копії» з двома повзунками і «Звільнити місце».
@@ -174,8 +176,10 @@ class ScreensTest {
     }
 
     /** Знімок відкритого вікна (діалогу) поверх екрана; обрізані написи — у cut. */
-    private fun dialogShot(name: String, what: String, cut: MutableList<String>?) {
-        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog() ?: return
+    private fun dialogShot(name: String, what: String, cut: MutableList<String>?, before: android.app.AlertDialog? = null) {
+        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("вікно «$what» не відкрилося ($name)", d != null && d !== before && d.isShowing)
+        d!!
         val v = d.window!!.decorView
         val bmp = Bitmap.createBitmap(maxOf(1, v.width), maxOf(1, v.height), Bitmap.Config.ARGB_8888)
         v.draw(Canvas(bmp))

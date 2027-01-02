@@ -1334,7 +1334,7 @@
     <string name="room_invite_gone">To zaproszenie już nie działa. Poproś o nowe.</string>
     <string name="room_join">Dołącz</string>
     <string name="room_banned">Usunięto cię z tego pokoju. Możesz wrócić tylko wtedy, gdy administrator znowu pozwoli.</string>
-    <string name="room_request_who">%1$s, w aplikacji Ластівка %2$s</string>
+    <string name="room_request_who">%1$s (w aplikacji Ластівка %2$s)</string>
     <string name="room_request_note">%1$s chce wejść do «%2$s»</string>
     <string name="room_request_line">%1$s chce wejść</string>
     <string name="room_allow">Pozwól</string>

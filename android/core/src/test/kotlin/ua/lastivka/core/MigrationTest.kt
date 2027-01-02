@@ -42,7 +42,14 @@ class MigrationTest {
             val inbox = api(b.store.get("token")!!).get("/v1/inbox").getJSONArray("messages")
             // Вхід на новому телефоні на старому сервері: питання «Це ви?» ще не відповіли.
             val n = phone(); n.login(a.handle, null, password, "Новий до оновлення")
-            stateFile.writeText(JSONObject()
+            // 14: кімната «Вітальні» старого сервера (є з 12) з оголошенням — має стати першою кімнатою коридору.
+            val oldRoom = runCatching {
+                val ra = api(a.store.get("token")!!)
+                val rid = ra.post("/v1/rooms", JSONObject().put("name", "Стара кімната").put("nick", "Аня")).getString("room")
+                ra.post("/v1/rooms/$rid/board", JSONObject().put("op", "add").put("text", "оголошення до оновлення"))
+                rid
+            }.getOrDefault("")
+            stateFile.writeText(JSONObject().put("old_room", oldRoom)
                 .put("a", a.userId).put("a_token", a.store.get("token")).put("a_handle", a.handle)
                 .put("b", b.userId).put("b_token", b.store.get("token"))
                 .put("n_token", n.store.get("token")).put("n_device", n.store.get("device_id")).put("group", g.id)
@@ -84,5 +91,25 @@ class MigrationTest {
         val room = b.post("/v1/rooms", JSONObject().put("name", "Після оновлення").put("nick", "Борис")).getJSONObject("info")
         assertEquals("Після оновлення", room.getString("name"))
         assertEquals(2, b.get("/v1/groups/$gid").getJSONObject("info").getJSONArray("members").length())
+        // 14: стара кімната стала коридором з першою кімнатою під тим самим номером; оголошення на місці;
+        // старі програми (шлях /v1/rooms) бачать її як раніше.
+        val oldRoom = s.optString("old_room")
+        if (oldRoom.isNotEmpty()) {
+            val a = api(s.getString("a_token"))
+            val halls = a.get("/v1/halls").getJSONArray("halls")
+            val h = (0 until halls.length()).map { halls.getJSONObject(it) }.single { it.getString("id") == oldRoom }
+            assertEquals("Стара кімната", h.getString("name"))
+            val rooms = h.getJSONArray("rooms")
+            assertEquals(1, rooms.length())
+            assertEquals(oldRoom, rooms.getJSONObject(0).getString("id"))
+            assertEquals("Стара кімната", rooms.getJSONObject(0).getString("name"))
+            assertEquals("оголошення до оновлення", h.getJSONArray("board").getJSONObject(0).getString("text"))
+            assertEquals("Аня", h.getString("nick"))
+            val legacy = a.get("/v1/rooms").getJSONArray("rooms")
+            assertTrue((0 until legacy.length()).any { legacy.getJSONObject(it).getString("id") == oldRoom && legacy.getJSONObject(it).getString("name") == "Стара кімната" })
+            // Друга кімната в старому коридорі створюється.
+            val r2 = a.post("/v1/halls/$oldRoom/addroom", JSONObject().put("name", "Друга").put("cap", 6))
+            assertEquals(2, r2.getJSONObject("info").getJSONArray("rooms").length())
+        }
     }
 }
