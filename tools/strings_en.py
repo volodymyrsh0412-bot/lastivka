@@ -1733,6 +1733,25 @@ E = {
 "help_once_title": "View once",
 "help_once_text": "In a chat between two people: «Attach a file» › «A view-once photo or video». For a voice message: after recording, pick «Send as view once».\n\nThe recipient opens it once. After closing, it disappears from their phone and from yours. Screenshots are blocked in Lastivka, but someone can still photograph the screen with another phone.\n\nSuch messages do not go into backups, Google Drive, «Saved», a chat file or forwarding. Old versions of Lastivka only show a note asking to update.",
 "once_voice_title": "View-once voice message, playing",
+"live_attach": "Where I am now (live location)",
+"live_15": "15 minutes",
+"live_60": "An hour",
+"live_480": "8 hours",
+"live_how_long": "How long to share",
+"live_q": "Share your location in this chat: %1$s? A notification with a «Stop» button stays the whole time. It updates at most once a minute and only when you move.",
+"live_share": "Share",
+"live_notify_title": "You are sharing your location",
+"live_notify_text": "Until %1$s, chat «%2$s»",
+"live_stop": "Stop",
+"live_stop_action": "Stop sharing location",
+"live_stopped": "Location sharing stopped",
+"live_desc_near": "Live location: %1$s from you, updated %2$s",
+"live_desc": "Live location, updated %1$s",
+"live_desc_over": "Live location ended, last updated %1$s",
+"live_desc_mine": "You are sharing your location until %1$s",
+"live_km": "%1$s km",
+"help_live_title": "Where I am now",
+"help_live_text": "«Attach a file» › «Where I am now (live location)»: 15 minutes, an hour or 8 hours. The phone asks for location permission only when you turn this on. A notification with a «Stop» button stays the whole time, and at the end sharing stops by itself. The location is sent at most once a minute and only when you move.\n\nThe recipient hears, for example, «300 metres from you, updated a minute ago» and can open it in maps. The distance is counted only if their phone already knows its own location.\n\nThe server does not see the location: it goes encrypted like a normal message.",
 }
 PL = {
 'days_n': ('%d day', '%d days', '%d days', '%d days'),
@@ -1740,6 +1759,7 @@ PL = {
 'new_count': ('%d new', '%d new', '%d new', '%d new'),
 "room_people": ("%d person", "%d people", "%d people", "%d people"),
 "room_msgs_n": ("%d new message in the room", "%d new messages in the room", "%d new messages in the room", "%d new messages in the room"),
+"live_m": ("%d metre", "%d metres", "%d metres", "%d metres"),
 }
 
 if __name__ == "__main__":

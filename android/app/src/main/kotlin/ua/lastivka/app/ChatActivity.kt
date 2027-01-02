@@ -1066,7 +1066,7 @@ class ChatActivity : BaseActivity() {
         if (requestCode == Extras.REQ_LOCATION) {
             val chat = pendingLocationChat; pendingLocationChat = null
             if (grantResults.any { it == PackageManager.PERMISSION_GRANTED } && chat != null) Extras.findAndSend(this, chat)
-            else info(getString(R.string.attach_location), getString(R.string.location_denied))
+            else { LiveLocation.pendingMinutes = 0; info(getString(R.string.attach_location), getString(R.string.location_denied)) }
         }
     }
 
@@ -1139,9 +1139,15 @@ class ChatActivity : BaseActivity() {
     private fun attach() {
         if (BuildInfo.LEVEL < 2) { info(getString(R.string.attach), getString(R.string.files_later)); return }
         if (!canWrite("any")) return
+        // 12 (ніч), розділ 22: список справ, один перегляд, місце наживо — у кінці списку, старі пункти на своїх місцях.
+        val night = listOfNotNull<Pair<String, () -> Unit>>(
+            getString(R.string.todo_attach) to { if (canWrite("polls")) Night12.newTodo(this, chatId) },
+            if (!isGroup && !isSaved) getString(R.string.once_attach) to { if (canWrite("media")) ViewOnce.startPick(this, chatId, isGroup) } else null,
+            if (!isSaved) getString(R.string.live_attach) to { LiveLocation.start(this, chatId) } else null)
+        val nightStart = 8 + if (isGroup) 1 else 0
         val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
             getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList()) +
-            listOf(getString(R.string.todo_attach)) + (if (!isGroup && !isSaved) listOf(getString(R.string.once_attach)) else emptyList())
+            night.map { it.first }
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
@@ -1150,9 +1156,9 @@ class ChatActivity : BaseActivity() {
                 5 -> { Extras.sendLocation(this, chatId); return@choose }
                 6 -> { sendLater(); return@choose }
                 7 -> { sendSilent(); return@choose }
-                8 -> { if (isGroup) { mentionMember(); return@choose } else { if (canWrite("polls")) Night12.newTodo(this, chatId); return@choose } }
-                9 -> { if (isGroup) { if (canWrite("polls")) Night12.newTodo(this, chatId) } else if (canWrite("media")) ViewOnce.startPick(this, chatId, isGroup); return@choose }
+                8 -> if (isGroup) { mentionMember(); return@choose }
             }
+            if (i >= nightStart) { night.getOrNull(i - nightStart)?.second?.invoke(); return@choose }
             if (!canWrite(if (i == 0) "media" else "files")) return@choose
             // 7.2: «Фото або відео» — обидва види; «Файл» — будь-що (аудіо, документи, відео).
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -1190,6 +1196,11 @@ class ChatActivity : BaseActivity() {
                     a.add(getString(R.string.contact_call) to { Extras.callContact(this, msg) })
                     a.add(getString(R.string.contact_save) to { Extras.saveContact(this, msg) })
                 }
+                MsgKind.LOCATION -> if (msg.outgoing && m.liveActive(msg)) a.add(getString(R.string.live_stop_action) to {
+                    bg { m.liveStop(msg) }; LiveLocationService.start(this); announce(getString(R.string.live_stopped))
+                })
+            }
+            when (msg.kind) {
                 MsgKind.LOCATION -> a.add(getString(R.string.location_open) to {
                     val lat = msg.extra.optDouble("lat"); val lon = msg.extra.optDouble("lon")
                     try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lon?q=$lat,$lon"))) } catch (e: Exception) { Links.open(this, m.mapLink(lat, lon)) }
@@ -1390,7 +1401,7 @@ class ChatActivity : BaseActivity() {
             msg.kind == MsgKind.POLL -> Extras.pollText(this, msg)
             msg.kind == MsgKind.TODO -> Night12.todoText(this, msg)
             msg.kind == MsgKind.CONTACT -> getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p"))
-            msg.kind == MsgKind.LOCATION -> getString(R.string.location_desc) + ", ± ${msg.extra.optDouble("acc", 0.0).toInt()} м"
+            msg.kind == MsgKind.LOCATION -> LiveLocation.describe(this, m, msg) ?: (getString(R.string.location_desc) + ", ± ${msg.extra.optDouble("acc", 0.0).toInt()} м")
             msg.kind == MsgKind.FILE -> getString(R.string.file_desc, msg.media?.name ?: "", Attachments.size(this, msg.media?.size ?: 0)) + if (msg.media?.local.isNullOrEmpty()) ", " + getString(R.string.not_downloaded) else ""
             else -> if (msg.msgId in revealed) msg.text else ua.lastivka.core.TextFormat.readable(msg.text, msg.extra.optJSONArray("fmt"), getString(R.string.fmt_hidden_word))
         })

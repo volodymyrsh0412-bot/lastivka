@@ -14,7 +14,7 @@ object WordsRu : WordTable {
         "month_1" to "января", "month_2" to "февраля", "month_3" to "марта", "month_4" to "апреля", "month_5" to "мая", "month_6" to "июня",
         "month_7" to "июля", "month_8" to "августа", "month_9" to "сентября", "month_10" to "октября", "month_11" to "ноября", "month_12" to "декабря",
         "msg_deleted" to "Сообщение удалено", "kind_voice" to "голосовое", "kind_photo" to "фото", "kind_video" to "видео", "kind_file" to "файл",
-        "kind_undecryptable" to "не удалось расшифровать", "kind_poll" to "опрос", "once_update" to "Фото, видео или голосовое на один просмотр. Чтобы посмотреть, обновите Ласточку.", "once_kind" to "на один просмотр", "once_done" to "просмотрено", "hidden_text" to "скрытый текст", "kind_todo" to "список дел", "todo_update" to "(Чтобы отмечать пункты, обновите Ласточку.)", "kind_location" to "место на карте", "kind_contact" to "контакт",
+        "kind_undecryptable" to "не удалось расшифровать", "kind_poll" to "опрос", "live_fallback" to "Моё место онлайн (обновляется). Чтобы видеть изменения, обновите Ласточку:", "once_update" to "Фото, видео или голосовое на один просмотр. Чтобы посмотреть, обновите Ласточку.", "once_kind" to "на один просмотр", "once_done" to "просмотрено", "hidden_text" to "скрытый текст", "kind_todo" to "список дел", "todo_update" to "(Чтобы отмечать пункты, обновите Ласточку.)", "kind_location" to "место на карте", "kind_contact" to "контакт",
         "key_changed" to "Ключ безопасности изменился. Возможно, {name} переустановил приложение или имеет новый телефон. Проверьте код безопасности.",
         "unknown" to "Неизвестный",
         "not_sent_friends" to "Не отправлено: этот человек принимает сообщения только от друзей.",

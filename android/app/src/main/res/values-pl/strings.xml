@@ -1732,6 +1732,25 @@
     <string name="help_once_title">Wyświetl raz</string>
     <string name="help_once_text">W rozmowie dwóch osób: «Dodaj plik» › «Zdjęcie lub wideo do jednorazowego wyświetlenia». Dla głosowej: po nagraniu pozycja «Wyślij do jednorazowego wyświetlenia».\n\nOdbiorca otwiera to raz. Po zamknięciu znika z jego telefonu i z twojego. Zrzut ekranu w Jaskółce jest zablokowany, ale sfotografować ekran innym telefonem wciąż można.\n\nTakie wiadomości nie trafiają do kopii, na Dysk Google, do «Zapisanych», do pliku rozmowy ani do przekazania. Stare wersje Jaskółki pokażą tylko napis z prośbą o aktualizację.</string>
     <string name="once_voice_title">Głosowa do jednorazowego wyświetlenia, odtwarzanie</string>
+    <string name="live_attach">Gdzie jestem teraz (na żywo)</string>
+    <string name="live_15">15 minut</string>
+    <string name="live_60">Godzinę</string>
+    <string name="live_480">8 godzin</string>
+    <string name="live_how_long">Jak długo pokazywać</string>
+    <string name="live_q">Pokazywać twoje miejsce w tym czacie: %1$s? Cały czas będzie powiadomienie z przyciskiem «Zatrzymaj». Miejsce aktualizuje się najwyżej raz na minutę i tylko gdy się poruszasz.</string>
+    <string name="live_share">Pokazuj</string>
+    <string name="live_notify_title">Pokazujesz swoje miejsce</string>
+    <string name="live_notify_text">Do %1$s, czat «%2$s»</string>
+    <string name="live_stop">Zatrzymaj</string>
+    <string name="live_stop_action">Zatrzymaj pokazywanie miejsca</string>
+    <string name="live_stopped">Pokazywanie miejsca zatrzymane</string>
+    <string name="live_desc_near">Miejsce na żywo: %1$s od ciebie, zaktualizowano %2$s</string>
+    <string name="live_desc">Miejsce na żywo, zaktualizowano %1$s</string>
+    <string name="live_desc_over">Miejsce na żywo zakończone, ostatnio zaktualizowano %1$s</string>
+    <string name="live_desc_mine">Pokazujesz swoje miejsce do %1$s</string>
+    <string name="live_km">%1$s km</string>
+    <string name="help_live_title">Gdzie jestem teraz</string>
+    <string name="help_live_text">«Dodaj plik» › «Gdzie jestem teraz (na żywo)»: 15 minut, godzina lub 8 godzin. O zgodę na lokalizację telefon pyta dopiero, gdy to włączasz. Cały czas jest powiadomienie z przyciskiem «Zatrzymaj», a na końcu pokazywanie kończy się samo. Miejsce wysyła się najwyżej raz na minutę i tylko gdy się poruszasz.\n\nOdbiorca słyszy np. «300 metrów od ciebie, zaktualizowano minutę temu» i może otworzyć je w mapach. Odległość liczy się tylko, gdy jego telefon zna już swoje miejsce.\n\nSerwer nie widzi miejsca: idzie zaszyfrowane jak zwykła wiadomość.</string>
     <plurals name="days_n">
         <item quantity="one">%d dzień</item>
         <item quantity="few">%d dni</item>
@@ -1761,5 +1780,11 @@
         <item quantity="few">%d nowe wiadomości w pokoju</item>
         <item quantity="many">%d nowych wiadomości w pokoju</item>
         <item quantity="other">%d nowej wiadomości w pokoju</item>
+    </plurals>
+    <plurals name="live_m">
+        <item quantity="one">%d metr</item>
+        <item quantity="few">%d metry</item>
+        <item quantity="many">%d metrów</item>
+        <item quantity="other">%d metra</item>
     </plurals>
 </resources>

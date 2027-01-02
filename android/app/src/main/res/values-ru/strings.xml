@@ -1732,6 +1732,25 @@
     <string name="help_once_title">Просмотреть один раз</string>
     <string name="help_once_text">В разговоре двоих: «Добавить файл» › «Фото или видео на один просмотр». Для голосового: после записи пункт «Отправить на один просмотр».\n\nПолучатель открывает это один раз. После закрытия оно исчезает с его телефона и с вашего. Снимок экрана в Ласточке запрещён, но снять экран другим телефоном всё равно можно.\n\nТакое не попадает в копию, на диск Google, в «Сохранённое», в файл разговора и в пересылку. Старые версии Ласточки покажут только надпись с просьбой обновиться.</string>
     <string name="once_voice_title">Голосовое на один просмотр, играет</string>
+    <string name="live_attach">Где я сейчас (место онлайн)</string>
+    <string name="live_15">15 минут</string>
+    <string name="live_60">Час</string>
+    <string name="live_480">8 часов</string>
+    <string name="live_how_long">Сколько показывать</string>
+    <string name="live_q">Показывать ваше место в этом чате: %1$s? Всё время будет уведомление с кнопкой «Остановить». Место обновляется не чаще раза в минуту и только когда вы двигаетесь.</string>
+    <string name="live_share">Показывать</string>
+    <string name="live_notify_title">Вы показываете своё место</string>
+    <string name="live_notify_text">До %1$s, чат «%2$s»</string>
+    <string name="live_stop">Остановить</string>
+    <string name="live_stop_action">Остановить показ места</string>
+    <string name="live_stopped">Показ места остановлен</string>
+    <string name="live_desc_near">Место онлайн: в %1$s от вас, обновлено %2$s</string>
+    <string name="live_desc">Место онлайн, обновлено %1$s</string>
+    <string name="live_desc_over">Место онлайн закончилось, последнее обновлено %1$s</string>
+    <string name="live_desc_mine">Вы показываете своё место до %1$s</string>
+    <string name="live_km">%1$s км</string>
+    <string name="help_live_title">Где я сейчас</string>
+    <string name="help_live_text">«Добавить файл» › «Где я сейчас (место онлайн)»: 15 минут, час или 8 часов. Разрешение на место телефон спрашивает только тогда, когда вы это включаете. Всё время есть уведомление с кнопкой «Остановить», а в конце показ заканчивается сам. Место отправляется не чаще раза в минуту и только когда вы двигаетесь.\n\nПолучатель слышит, например, «В 300 метрах от вас, обновлено минуту назад» и может открыть место на карте. Расстояние считается, только если его телефон уже знает своё место.\n\nСервер места не видит: оно идёт зашифрованным, как обычное сообщение.</string>
     <plurals name="days_n">
         <item quantity="one">%d день</item>
         <item quantity="few">%d дня</item>
@@ -1761,5 +1780,11 @@
         <item quantity="few">%d новых сообщения в комнате</item>
         <item quantity="many">%d новых сообщений в комнате</item>
         <item quantity="other">%d нового сообщения в комнате</item>
+    </plurals>
+    <plurals name="live_m">
+        <item quantity="one">%d метр</item>
+        <item quantity="few">%d метра</item>
+        <item quantity="many">%d метров</item>
+        <item quantity="other">%d метра</item>
     </plurals>
 </resources>

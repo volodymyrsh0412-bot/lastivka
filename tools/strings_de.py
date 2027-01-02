@@ -1733,6 +1733,25 @@ D = {
 "help_once_title": "Einmal ansehen",
 "help_once_text": "Im Chat zu zweit: «Datei anhängen» › «Foto oder Video zum einmaligen Ansehen». Für eine Sprachnachricht: nach der Aufnahme «Zum einmaligen Ansehen senden».\n\nDer Empfänger öffnet es einmal. Nach dem Schließen verschwindet es von seinem und Ihrem Handy. Bildschirmfotos sind in Lastivka gesperrt, aber man kann den Bildschirm trotzdem mit einem anderen Handy fotografieren.\n\nSolche Nachrichten kommen nicht in Sicherungen, auf Google Drive, in «Gespeichert», in eine Chat-Datei oder ins Weiterleiten. Ältere Versionen von Lastivka zeigen nur einen Hinweis zum Aktualisieren.",
 "once_voice_title": "Sprachnachricht zum einmaligen Ansehen, läuft",
+"live_attach": "Wo ich gerade bin (Live-Standort)",
+"live_15": "15 Minuten",
+"live_60": "Eine Stunde",
+"live_480": "8 Stunden",
+"live_how_long": "Wie lange teilen",
+"live_q": "Ihren Standort in diesem Chat teilen: %1$s? Die ganze Zeit gibt es eine Benachrichtigung mit «Anhalten». Er wird höchstens einmal pro Minute aktualisiert und nur, wenn Sie sich bewegen.",
+"live_share": "Teilen",
+"live_notify_title": "Sie teilen Ihren Standort",
+"live_notify_text": "Bis %1$s, Chat «%2$s»",
+"live_stop": "Anhalten",
+"live_stop_action": "Teilen des Standorts beenden",
+"live_stopped": "Teilen des Standorts beendet",
+"live_desc_near": "Live-Standort: %1$s von Ihnen entfernt, aktualisiert %2$s",
+"live_desc": "Live-Standort, aktualisiert %1$s",
+"live_desc_over": "Live-Standort beendet, zuletzt aktualisiert %1$s",
+"live_desc_mine": "Sie teilen Ihren Standort bis %1$s",
+"live_km": "%1$s km",
+"help_live_title": "Wo ich gerade bin",
+"help_live_text": "«Datei anhängen» › «Wo ich gerade bin (Live-Standort)»: 15 Minuten, eine Stunde oder 8 Stunden. Das Handy fragt nach der Standortberechtigung erst, wenn Sie es einschalten. Die ganze Zeit gibt es eine Benachrichtigung mit «Anhalten», und am Ende endet das Teilen von selbst. Der Standort wird höchstens einmal pro Minute gesendet und nur, wenn Sie sich bewegen.\n\nDer Empfänger hört zum Beispiel «300 Meter von Ihnen entfernt, vor einer Minute aktualisiert» und kann ihn in Karten öffnen. Die Entfernung wird nur berechnet, wenn sein Handy seinen eigenen Standort schon kennt.\n\nDer Server sieht den Standort nicht: er geht verschlüsselt wie eine normale Nachricht.",
 }
 PL = {
 'days_n': ('%d Tag', '%d Tage', '%d Tage', '%d Tage'),
@@ -1740,6 +1759,7 @@ PL = {
 'new_count': ('%d neu', '%d neu', '%d neu', '%d neu'),
 "room_people": ("%d Person", "%d Personen", "%d Personen", "%d Personen"),
 "room_msgs_n": ("%d neue Nachricht im Raum", "%d neue Nachrichten im Raum", "%d neue Nachrichten im Raum", "%d neue Nachrichten im Raum"),
+"live_m": ("%d Meter", "%d Meter", "%d Meter", "%d Meter"),
 }
 
 if __name__ == "__main__":

@@ -1732,6 +1732,25 @@
     <string name="help_once_title">Переглянути один раз</string>
     <string name="help_once_text">У розмові двох: «Додати файл» › «Фото або відео на один перегляд». Для голосового: після запису пункт «Надіслати на один перегляд».\n\nОтримувач відкриває це один раз. Після закриття воно зникає з його телефона і з вашого. Знімок екрана в Ластівці заборонено, але зняти екран іншим телефоном усе одно можна.\n\nТаке не потрапляє в копію, на диск Google, у «Збережене», у файл розмови і в пересилання. Старі версії Ластівки покажуть лише напис із проханням оновитися.</string>
     <string name="once_voice_title">Голосове на один перегляд, грає</string>
+    <string name="live_attach">Де я зараз (місце наживо)</string>
+    <string name="live_15">15 хвилин</string>
+    <string name="live_60">Годину</string>
+    <string name="live_480">8 годин</string>
+    <string name="live_how_long">Скільки показувати</string>
+    <string name="live_q">Показувати ваше місце в цьому чаті: %1$s? Весь час буде сповіщення з кнопкою «Зупинити». Місце оновлюється не частіше ніж раз на хвилину і лише коли ви рухаєтеся.</string>
+    <string name="live_share">Показувати</string>
+    <string name="live_notify_title">Ви показуєте своє місце</string>
+    <string name="live_notify_text">До %1$s, чат «%2$s»</string>
+    <string name="live_stop">Зупинити</string>
+    <string name="live_stop_action">Зупинити показ місця</string>
+    <string name="live_stopped">Показ місця зупинено</string>
+    <string name="live_desc_near">Місце наживо: за %1$s від вас, оновлено %2$s</string>
+    <string name="live_desc">Місце наживо, оновлено %1$s</string>
+    <string name="live_desc_over">Місце наживо закінчилося, останнє оновлено %1$s</string>
+    <string name="live_desc_mine">Ви показуєте своє місце до %1$s</string>
+    <string name="live_km">%1$s км</string>
+    <string name="help_live_title">Де я зараз</string>
+    <string name="help_live_text">«Додати файл» › «Де я зараз (місце наживо)»: 15 хвилин, година або 8 годин. Дозвіл на місце телефон питає лише тоді, коли ви це вмикаєте. Весь час є сповіщення з кнопкою «Зупинити», а в кінці показ закінчується сам. Місце надсилається не частіше ніж раз на хвилину і лише коли ви рухаєтеся.\n\nОтримувач чує, наприклад, «За 300 метрів від вас, оновлено хвилину тому» і може відкрити місце в картах. Відстань рахується, лише якщо його телефон уже знає своє місце.\n\nСервер місця не бачить: воно йде зашифрованим, як звичайне повідомлення.</string>
     <plurals name="days_n">
         <item quantity="one">%d день</item>
         <item quantity="few">%d дні</item>
@@ -1761,5 +1780,11 @@
         <item quantity="few">%d нові повідомлення в кімнаті</item>
         <item quantity="many">%d нових повідомлень у кімнаті</item>
         <item quantity="other">%d нового повідомлення в кімнаті</item>
+    </plurals>
+    <plurals name="live_m">
+        <item quantity="one">%d метр</item>
+        <item quantity="few">%d метри</item>
+        <item quantity="many">%d метрів</item>
+        <item quantity="other">%d метра</item>
     </plurals>
 </resources>

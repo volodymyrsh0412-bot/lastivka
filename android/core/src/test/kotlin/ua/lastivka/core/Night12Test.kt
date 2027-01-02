@@ -150,3 +150,29 @@ class ViewOnceTest {
         assertTrue(Backup.mediaForDrive(b, Backup.Options(true, true, true, true)).none { it.msgId == sent.msgId })
     }
 }
+
+class LiveLocationTest {
+    @Test fun distance() {
+        // Київ, Майдан — Софійська площа: приблизно 550 м.
+        val d = Geo.meters(50.4501, 30.5234, 50.4535, 30.5165)
+        assertTrue(d in 500.0..650.0, "$d")
+    }
+
+    @Test fun updatesAndStop() {
+        val server = System.getProperty("lastivka.server").orEmpty(); if (server.isEmpty()) return
+        fun phone(n: String) = Messenger(ua.lastivka.core.store.MemoryStore(), ua.lastivka.core.net.Api(server), ua.lastivka.core.crypto.Crypto.random(32), java.nio.file.Files.createTempDirectory("l").toFile()).also { it.register(n) }
+        val a = phone("А"); val b = phone("Б")
+        val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
+        val sent = a.sendLive(b.userId, 50.45, 30.52, 10f, 15)
+        b.sync()
+        assertTrue(b.liveActive(b.store.message(a.userId, sent.msgId)!!))
+        Thread.sleep(5)
+        a.liveUpdate(a.store.message(b.userId, sent.msgId)!!, 50.46, 30.53, 8f)
+        b.sync()
+        assertEquals(50.46, b.store.message(a.userId, sent.msgId)!!.extra.getDouble("lat"), 1e-9)
+        a.liveStop(a.store.message(b.userId, sent.msgId)!!)
+        b.sync()
+        assertFalse(b.liveActive(b.store.message(a.userId, sent.msgId)!!))
+        assertTrue(a.myLive().isEmpty())
+    }
+}

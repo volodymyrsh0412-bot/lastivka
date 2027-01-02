@@ -1732,6 +1732,25 @@
     <string name="help_once_title">Einmal ansehen</string>
     <string name="help_once_text">Im Chat zu zweit: «Datei anhängen» › «Foto oder Video zum einmaligen Ansehen». Für eine Sprachnachricht: nach der Aufnahme «Zum einmaligen Ansehen senden».\n\nDer Empfänger öffnet es einmal. Nach dem Schließen verschwindet es von seinem und Ihrem Handy. Bildschirmfotos sind in Lastivka gesperrt, aber man kann den Bildschirm trotzdem mit einem anderen Handy fotografieren.\n\nSolche Nachrichten kommen nicht in Sicherungen, auf Google Drive, in «Gespeichert», in eine Chat-Datei oder ins Weiterleiten. Ältere Versionen von Lastivka zeigen nur einen Hinweis zum Aktualisieren.</string>
     <string name="once_voice_title">Sprachnachricht zum einmaligen Ansehen, läuft</string>
+    <string name="live_attach">Wo ich gerade bin (Live-Standort)</string>
+    <string name="live_15">15 Minuten</string>
+    <string name="live_60">Eine Stunde</string>
+    <string name="live_480">8 Stunden</string>
+    <string name="live_how_long">Wie lange teilen</string>
+    <string name="live_q">Ihren Standort in diesem Chat teilen: %1$s? Die ganze Zeit gibt es eine Benachrichtigung mit «Anhalten». Er wird höchstens einmal pro Minute aktualisiert und nur, wenn Sie sich bewegen.</string>
+    <string name="live_share">Teilen</string>
+    <string name="live_notify_title">Sie teilen Ihren Standort</string>
+    <string name="live_notify_text">Bis %1$s, Chat «%2$s»</string>
+    <string name="live_stop">Anhalten</string>
+    <string name="live_stop_action">Teilen des Standorts beenden</string>
+    <string name="live_stopped">Teilen des Standorts beendet</string>
+    <string name="live_desc_near">Live-Standort: %1$s von Ihnen entfernt, aktualisiert %2$s</string>
+    <string name="live_desc">Live-Standort, aktualisiert %1$s</string>
+    <string name="live_desc_over">Live-Standort beendet, zuletzt aktualisiert %1$s</string>
+    <string name="live_desc_mine">Sie teilen Ihren Standort bis %1$s</string>
+    <string name="live_km">%1$s km</string>
+    <string name="help_live_title">Wo ich gerade bin</string>
+    <string name="help_live_text">«Datei anhängen» › «Wo ich gerade bin (Live-Standort)»: 15 Minuten, eine Stunde oder 8 Stunden. Das Handy fragt nach der Standortberechtigung erst, wenn Sie es einschalten. Die ganze Zeit gibt es eine Benachrichtigung mit «Anhalten», und am Ende endet das Teilen von selbst. Der Standort wird höchstens einmal pro Minute gesendet und nur, wenn Sie sich bewegen.\n\nDer Empfänger hört zum Beispiel «300 Meter von Ihnen entfernt, vor einer Minute aktualisiert» und kann ihn in Karten öffnen. Die Entfernung wird nur berechnet, wenn sein Handy seinen eigenen Standort schon kennt.\n\nDer Server sieht den Standort nicht: er geht verschlüsselt wie eine normale Nachricht.</string>
     <plurals name="days_n">
         <item quantity="one">%d Tag</item>
         <item quantity="few">%d Tage</item>
@@ -1761,5 +1780,11 @@
         <item quantity="few">%d neue Nachrichten im Raum</item>
         <item quantity="many">%d neue Nachrichten im Raum</item>
         <item quantity="other">%d neue Nachrichten im Raum</item>
+    </plurals>
+    <plurals name="live_m">
+        <item quantity="one">%d Meter</item>
+        <item quantity="few">%d Meter</item>
+        <item quantity="many">%d Meter</item>
+        <item quantity="other">%d Meter</item>
     </plurals>
 </resources>

@@ -1050,6 +1050,38 @@ class Messenger(
         return sendSpecial(chatId, MsgKind.LOCATION, link, "Моє місце: $link", "loc", data)
     }
 
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.9: де я зараз (місце наживо)
+
+    /** Почати: звичайне «місце» (стара програма побачить його й посилання), плюс до якого часу воно оновлюється. */
+    fun sendLive(chatId: String, lat: Double, lon: Double, accuracy: Float, minutes: Int): Message {
+        val now = System.currentTimeMillis()
+        val until = now + minutes * 60_000L
+        val data = JSONObject().put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("live", until).put("upd", now)
+        val link = mapLink(lat, lon)
+        return sendSpecial(chatId, MsgKind.LOCATION, link, w("live_fallback") + " " + link, "loc", data)
+    }
+
+    fun liveUntil(m: Message): Long = m.extra.optLong("live")
+    fun liveActive(m: Message, now: Long = System.currentTimeMillis()) = m.kind == MsgKind.LOCATION && liveUntil(m) > now && !m.extra.optBoolean("stopped")
+
+    /** Нове місце. Надсилає лише телефон, що показує (служба сама стежить: не частіше ніж раз на хвилину і лише коли рухається). */
+    fun liveUpdate(m: Message, lat: Double, lon: Double, accuracy: Float) {
+        if (!m.outgoing || !liveActive(m)) return
+        val now = System.currentTimeMillis()
+        m.extra.put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("upd", now)
+        m.text = mapLink(lat, lon); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("loc_upd", newMsgId(), now).put("target", m.msgId).put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("at", now))
+    }
+
+    fun liveStop(m: Message) {
+        if (!m.outgoing || m.kind != MsgKind.LOCATION || liveUntil(m) == 0L) return
+        m.extra.put("stopped", true); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("loc_upd", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("stop", true))
+    }
+
+    /** Мої місця наживо, що ще тривають (для служби після перезапуску). */
+    fun myLive(): List<Message> = store.allMessages().filter { it.outgoing && liveActive(it) }
+
     // ---------------------------------------------------------------- автовидалення (Б4), закріплення (Б7), пізніше (Б6)
 
     fun ttlText(ttl: Long): String = when {
@@ -1736,6 +1768,17 @@ class Messenger(
                 emit(Event.ChatsChanged)
             }
             "once_open" -> if (group == null) store.message(chatId, p.optString("target"))?.takeIf { isOnce(it) && it.outgoing }?.let { forgetOnce(it) }
+            "loc_upd" -> store.message(chatId, p.optString("target"))?.takeIf { it.kind == MsgKind.LOCATION && it.sender == sender && liveUntil(it) > 0 }?.let {
+                if (p.optBoolean("stop")) it.extra.put("stopped", true)
+                else {
+                    val at = p.optLong("at", serverTs)
+                    if (at < it.extra.optLong("upd")) return@let
+                    val lat = p.optDouble("lat"); val lon = p.optDouble("lon")
+                    if (lat.isNaN() || lon.isNaN() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return@let
+                    it.extra.put("lat", lat).put("lon", lon).put("acc", p.optDouble("acc", 0.0)).put("upd", at); it.text = mapLink(lat, lon)
+                }
+                store.updateMessage(it); emit(Event.MessagesChanged(chatId))
+            }
             "todo_mark" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayMark(it, sender) }?.let {
                 if (applyTodoMark(it, p.optString("item"), p.optBoolean("on"), sender, p.optLong("at", serverTs))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
             }
@@ -2292,5 +2335,15 @@ object TextFormat {
         val out = ArrayList<String>(); var st = it.first(); var en = it.next()
         while (en != java.text.BreakIterator.DONE) { text.substring(st, en).trim().takeIf { s -> s.isNotEmpty() }?.let(out::add); st = en; en = it.next() }
         return out
+    }
+}
+
+/** 12 (ніч), 22.9: відстань між двома точками, метри (формула гаверсинусів). */
+object Geo {
+    fun meters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1); val dLon = Math.toRadians(lon2 - lon1)
+        val a = Math.sin(dLat / 2).let { it * it } + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2).let { it * it }
+        return 2 * r * Math.asin(Math.sqrt(a))
     }
 }

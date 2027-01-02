@@ -1733,6 +1733,25 @@ P = {
 "help_once_title": "Wyświetl raz",
 "help_once_text": "W rozmowie dwóch osób: «Dodaj plik» › «Zdjęcie lub wideo do jednorazowego wyświetlenia». Dla głosowej: po nagraniu pozycja «Wyślij do jednorazowego wyświetlenia».\n\nOdbiorca otwiera to raz. Po zamknięciu znika z jego telefonu i z twojego. Zrzut ekranu w Jaskółce jest zablokowany, ale sfotografować ekran innym telefonem wciąż można.\n\nTakie wiadomości nie trafiają do kopii, na Dysk Google, do «Zapisanych», do pliku rozmowy ani do przekazania. Stare wersje Jaskółki pokażą tylko napis z prośbą o aktualizację.",
 "once_voice_title": "Głosowa do jednorazowego wyświetlenia, odtwarzanie",
+"live_attach": "Gdzie jestem teraz (na żywo)",
+"live_15": "15 minut",
+"live_60": "Godzinę",
+"live_480": "8 godzin",
+"live_how_long": "Jak długo pokazywać",
+"live_q": "Pokazywać twoje miejsce w tym czacie: %1$s? Cały czas będzie powiadomienie z przyciskiem «Zatrzymaj». Miejsce aktualizuje się najwyżej raz na minutę i tylko gdy się poruszasz.",
+"live_share": "Pokazuj",
+"live_notify_title": "Pokazujesz swoje miejsce",
+"live_notify_text": "Do %1$s, czat «%2$s»",
+"live_stop": "Zatrzymaj",
+"live_stop_action": "Zatrzymaj pokazywanie miejsca",
+"live_stopped": "Pokazywanie miejsca zatrzymane",
+"live_desc_near": "Miejsce na żywo: %1$s od ciebie, zaktualizowano %2$s",
+"live_desc": "Miejsce na żywo, zaktualizowano %1$s",
+"live_desc_over": "Miejsce na żywo zakończone, ostatnio zaktualizowano %1$s",
+"live_desc_mine": "Pokazujesz swoje miejsce do %1$s",
+"live_km": "%1$s km",
+"help_live_title": "Gdzie jestem teraz",
+"help_live_text": "«Dodaj plik» › «Gdzie jestem teraz (na żywo)»: 15 minut, godzina lub 8 godzin. O zgodę na lokalizację telefon pyta dopiero, gdy to włączasz. Cały czas jest powiadomienie z przyciskiem «Zatrzymaj», a na końcu pokazywanie kończy się samo. Miejsce wysyła się najwyżej raz na minutę i tylko gdy się poruszasz.\n\nOdbiorca słyszy np. «300 metrów od ciebie, zaktualizowano minutę temu» i może otworzyć je w mapach. Odległość liczy się tylko, gdy jego telefon zna już swoje miejsce.\n\nSerwer nie widzi miejsca: idzie zaszyfrowane jak zwykła wiadomość.",
 }
 PL = {
 'days_n': ('%d dzień', '%d dni', '%d dni', '%d dnia'),
@@ -1740,6 +1759,7 @@ PL = {
 'new_count': ('%d nowa', '%d nowe', '%d nowych', '%d nowej'),
 "room_people": ("%d osoba", "%d osoby", "%d osób", "%d osoby"),
 "room_msgs_n": ("%d nowa wiadomość w pokoju", "%d nowe wiadomości w pokoju", "%d nowych wiadomości w pokoju", "%d nowej wiadomości w pokoju"),
+"live_m": ("%d metr", "%d metry", "%d metrów", "%d metra"),
 }
 
 if __name__ == "__main__":

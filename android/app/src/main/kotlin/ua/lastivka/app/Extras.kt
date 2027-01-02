@@ -94,6 +94,7 @@ object Extras {
         a.say(a.getString(R.string.location_finding)); a.toast(a.getString(R.string.location_finding))
         var done = false
         val confirmSend = { l: Location ->
+            if (!done && LiveLocation.pendingMinutes > 0) { done = true; LiveLocation.confirm(a, chatId, l) }
             if (!done) {
                 done = true
                 a.confirm(a.getString(R.string.attach_location), a.getString(R.string.location_send_q, l.accuracy.toInt()), a.getString(R.string.send)) {

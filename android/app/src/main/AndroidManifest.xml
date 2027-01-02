@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <!-- 12 (ніч), розділ 22.9: «Де я зараз», поки людина сама показує своє місце. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <!-- Оновлення (розділ 11): встановлення нової версії поверх поточної -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -94,6 +96,7 @@
         <activity android:name=".SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".LockSettingsActivity" android:exported="false"/>
         <activity android:name=".RemindersActivity" android:exported="false"/>
+        <service android:name=".LiveLocationService" android:exported="false" android:foregroundServiceType="location"/>
         <activity android:name=".ViewOnceActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".DevicesActivity" android:exported="false"/>
         <activity android:name=".TfaActivity" android:exported="false"/>
