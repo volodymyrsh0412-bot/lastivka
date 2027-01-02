@@ -10,6 +10,17 @@ import java.util.Locale
  */
 object Lang {
     const val UK = "uk"; const val RU = "ru"; const val EN = "en"; const val PL = "pl"; const val DE = "de"; const val SYSTEM = "system"
+    // 13: ще дев'ять мов.
+    const val BE = "be"; const val LT = "lt"; const val LV = "lv"; const val ET = "et"; const val CS = "cs"
+    const val SK = "sk"; const val SL = "sl"; const val HR = "hr"; const val MK = "mk"
+
+    /**
+     * 13: мови у виборі, по порядку: ті, що вже були, далі нові. «Як у телефоні» додає сам список (останнім).
+     * Нова мова стоїть тут, лише коли її переклад готовий повністю (tools/strings_КОД.py пройшов tools/check_strings.py).
+     */
+    val CHOICES: List<Pair<String, Int>> = listOf(
+        UK to R.string.lang_uk, RU to R.string.lang_ru, EN to R.string.lang_en, PL to R.string.lang_pl, DE to R.string.lang_de,
+    )
 
     fun code(ctx: Context): String = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", UK) ?: UK
 

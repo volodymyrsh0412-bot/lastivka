@@ -34,6 +34,15 @@
     <string name="chat_snd_pick_for">%1$s, вибраний звук: %2$s. Змінити</string>
     <string name="lang_pl">Polski</string>
     <string name="lang_de">Deutsch</string>
+    <string name="lang_be">Беларуская</string>
+    <string name="lang_lt">Lietuvių</string>
+    <string name="lang_lv">Latviešu</string>
+    <string name="lang_et">Eesti</string>
+    <string name="lang_cs">Čeština</string>
+    <string name="lang_sk">Slovenčina</string>
+    <string name="lang_sl">Slovenščina</string>
+    <string name="lang_hr">Hrvatski</string>
+    <string name="lang_mk">Македонски</string>
     <string name="snd_sent_1">Щиглик</string>
     <string name="snd_sent_2">Краплина</string>
     <string name="snd_sent_3">Дзвіночок</string>

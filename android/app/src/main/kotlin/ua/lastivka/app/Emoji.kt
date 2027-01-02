@@ -38,7 +38,7 @@ import ua.lastivka.core.Messenger
 class EmojiEntry(val e: String, val cat: Int, val tone: Boolean, val names: Array<String>, val words: Array<String>)
 
 object EmojiData {
-    private val LANGS = listOf("uk", "ru", "en", "pl", "de")
+    private val LANGS = listOf("uk", "ru", "en", "pl", "de", "be", "lt", "lv", "et", "cs", "sk", "sl", "hr", "mk")
     val TONES = listOf("\uD83C\uDFFB", "\uD83C\uDFFC", "\uD83C\uDFFD", "\uD83C\uDFFE", "\uD83C\uDFFF")
     const val CATEGORIES = 10
     @Volatile private var all: List<EmojiEntry>? = null
@@ -51,9 +51,9 @@ object EmojiData {
         val out = ArrayList<EmojiEntry>(2000)
         ctx.assets.open("emoji/emoji.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (ln in lines) {
-                val c = ln.split('\t'); if (c.size < 13) continue
+                val c = ln.split('\t'); if (c.size < 3 + 2 * LANGS.size) continue
                 if (!canDraw(c[0])) continue
-                out.add(EmojiEntry(c[0], c[1].toInt(), c[2] == "1", Array(5) { c[3 + it * 2] }, Array(5) { c[4 + it * 2] }))
+                out.add(EmojiEntry(c[0], c[1].toInt(), c[2] == "1", Array(LANGS.size) { c[3 + it * 2] }, Array(LANGS.size) { c[4 + it * 2] }))
             }
         }
         byKey = out.associateBy { key(it.e) }
