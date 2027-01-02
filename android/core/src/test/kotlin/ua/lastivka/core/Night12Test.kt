@@ -110,3 +110,19 @@ class TextFormatTest {
         assertEquals("так, схований текст", TextFormat.readable(got.text, got.extra.optJSONArray("fmt"), "схований текст"))
     }
 }
+
+class BirthdayTest {
+    @Test fun friendsOnlyAndNobody() {
+        val server = System.getProperty("lastivka.server").orEmpty(); if (server.isEmpty()) return
+        fun phone(n: String) = Messenger(ua.lastivka.core.store.MemoryStore(), ua.lastivka.core.net.Api(server), ua.lastivka.core.crypto.Crypto.random(32), java.nio.file.Files.createTempDirectory("l").toFile()).also { it.register(n) }
+        val a = phone("Олена"); val b = phone("Ігор")
+        val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
+        a.setMyBirthday(5, 3, 0, "nobody"); b.sync()
+        assertEquals(null, b.birthdayOf(a.userId))
+        a.setMyBirthday(5, 3, 0, "friends"); b.sync()
+        assertEquals(Triple(5, 3, 0), b.birthdayOf(a.userId))
+        assertEquals(listOf("Олена"), b.birthdaysOn(5, 3, false).map { it.name })
+        a.setMyBirthday(5, 3, 0, "nobody"); b.sync()
+        assertEquals(null, b.birthdayOf(a.userId))
+    }
+}

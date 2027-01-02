@@ -150,6 +150,7 @@
         <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback"/>
         <receiver android:name=".RoomReceiver" android:exported="false"/>
         <receiver android:name=".ReminderReceiver" android:exported="false"/>
+        <receiver android:name=".BirthdayReceiver" android:exported="false"/>
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>
     </application>

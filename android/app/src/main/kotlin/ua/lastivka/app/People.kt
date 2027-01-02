@@ -26,6 +26,7 @@ class ContactActivity : BaseActivity() {
         body.addView(ui.title(c.name))
         if (c.handle.isNotEmpty()) body.addView(ui.text("@" + c.handle, 16, p.text2))
         if (c.about.isNotEmpty()) body.addView(ui.text(c.about))
+        m.birthdayOf(user)?.let { (d, mo, y) -> body.addView(ui.text(getString(R.string.bday_of, Birthdays.text(this, d, mo, y)), 16)) }
         if (c.keyChanged) body.addView(ui.text(getString(R.string.key_changed_long, c.name), 16, p.danger))
         body.addView(ui.space(8))
         body.addView(ui.title(getString(R.string.safety_code), 20))

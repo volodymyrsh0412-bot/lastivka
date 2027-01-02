@@ -50,7 +50,7 @@ object SettingsMenu {
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9, R.string.nh_title to 7, R.string.help_nh_title to 9,
         R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
         R.string.room_tts_title to 10, R.string.room_tts_engine to 10,
-        R.string.emoji_settings to 3, R.string.emoji_auto_setting to 3, R.string.emoji_speed to 3, R.string.emoji_motion to 3, R.string.help_emoji_title to 9, R.string.help_tg_title to 9, R.string.help_fmt_title to 9, R.string.rem_list to RemindersActivity::class.java, R.string.help_rem_title to 9, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
+        R.string.emoji_settings to 3, R.string.emoji_auto_setting to 3, R.string.emoji_speed to 3, R.string.emoji_motion to 3, R.string.help_emoji_title to 9, R.string.help_tg_title to 9, R.string.bday_title to 0, R.string.bday_notify to 1, R.string.help_bday_title to 9, R.string.help_fmt_title to 9, R.string.rem_list to RemindersActivity::class.java, R.string.help_rem_title to 9, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
@@ -155,6 +155,8 @@ class SettingsActivity : BaseActivity() {
         val handle = ui.input(getString(R.string.handle_field)).apply { setText(m.handle); contentDescription = getString(R.string.handle_field) }
         // 11.6: «Збережене» завжди тут, навіть порожнє. У списку чатів воно з'являється, коли в ньому щось є.
         try { m.ensureSaved(getString(R.string.saved_title)) } catch (e: Exception) { }
+        // 12 (ніч), розділ 22.5.
+        body.addView(Birthdays.row(this) { build() })
         body.addView(ui.row(getString(R.string.saved_title), getString(R.string.saved_sub), R.drawable.ic_folder) {
             startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", ua.lastivka.core.model.ChatKind.SAVED_ID))
         })
@@ -255,6 +257,8 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.flatButton(getString(R.string.system_notification_settings)) {
             startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
         })
+        // 12 (ніч), розділ 22.5: уранці одне сповіщення про день народження друга.
+        check("bday_notify", true, R.string.bday_notify)
     }
 
     // 3. Приватність
@@ -422,6 +426,7 @@ class SettingsActivity : BaseActivity() {
         body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
         body.addView(ui.row(getString(R.string.help_rem_title), "") { info(getString(R.string.help_rem_title), getString(R.string.help_rem_text)) })
         body.addView(ui.row(getString(R.string.help_fmt_title), "") { info(getString(R.string.help_fmt_title), getString(R.string.help_fmt_text)) })
+        body.addView(ui.row(getString(R.string.help_bday_title), "") { info(getString(R.string.help_bday_title), getString(R.string.help_bday_text)) })
         body.addView(ui.row(getString(R.string.help_tg_title), "") { info(getString(R.string.help_tg_title), getString(R.string.help_tg_text)) })
         body.addView(ui.row(getString(R.string.help_emoji_title), "") { info(getString(R.string.help_emoji_title), getString(R.string.help_emoji_text)) })
         body.addView(ui.row(getString(R.string.help_room_tts_title), "") { info(getString(R.string.help_room_tts_title), getString(R.string.help_room_tts_text)) })

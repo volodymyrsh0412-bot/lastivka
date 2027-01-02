@@ -74,6 +74,8 @@ class LastivkaApp : Application() {
         notifier = Notifier(this)
         // Зб. 10, 14Б: якщо програма впала під час дзвінка — звичайний режим звуку.
         try { Calls.recoverAfterCrash(this) } catch (e: Exception) { }
+        // 12 (ніч): вранішня перевірка днів народження друзів і нагадування (будильники губляться після оновлення програми).
+        try { Birthdays.plan(this); Reminders.plan(this) } catch (e: Exception) { }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { if (started++ == 0) onForeground() }
             override fun onActivityStopped(a: Activity) { if (--started == 0) onBackground() }

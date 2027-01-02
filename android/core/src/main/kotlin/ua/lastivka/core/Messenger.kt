@@ -1144,6 +1144,44 @@ class Messenger(
         emit(Event.ContactsChanged)
     }
 
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.5: день народження
+
+    /** Мій день народження: день, місяць, рік (0 — без року). null — не вказано. */
+    fun myBirthday(): Triple<Int, Int, Int>? = store.get("my_bday")?.let { JSONObject(it) }?.let { Triple(it.optInt("d"), it.optInt("m"), it.optInt("y")) }
+    /** Хто бачить: "friends" або "nobody" (від початку). */
+    fun myBirthdayWho(): String = store.get("my_bday_who") ?: "nobody"
+
+    fun setMyBirthday(day: Int, month: Int, year: Int, who: String) {
+        require(month in 1..12 && day in 1..31)
+        store.put("my_bday", JSONObject().put("d", day).put("m", month).put("y", if (year in 1900..2100) year else 0).toString())
+        store.put("my_bday_who", if (who == "friends") "friends" else "nobody")
+        sendBirthdayToFriends()
+    }
+
+    fun clearMyBirthday() { store.put("my_bday", null); sendBirthdayToFriends() }
+
+    private fun sendBirthdayToFriends() {
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendBirthdayTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+    }
+
+    /** Дата йде друзям зашифрованою, як фото профілю. «Ніхто» — друзям іде порожньо, і вони її забувають. */
+    private fun sendBirthdayTo(user: String) {
+        val b = myBirthday()
+        val p = basePayload("bday", newMsgId(), System.currentTimeMillis())
+        if (b != null && myBirthdayWho() == "friends") p.put("d", b.first).put("m", b.second).put("y", b.third)
+        else if (store.get("bday_sent_empty_$user") == "1") return
+        queueDirect(user, p.getString("id"), p)
+        store.put("bday_sent_empty_$user", if (p.has("d")) null else "1")
+    }
+
+    fun birthdayOf(user: String): Triple<Int, Int, Int>? = store.get("bday_$user")?.let { JSONObject(it) }?.let { Triple(it.optInt("d"), it.optInt("m"), it.optInt("y")) }
+
+    /** Друзі, у кого сьогодні день народження. 29 лютого в невисокосний рік — 28 лютого. */
+    fun birthdaysOn(day: Int, month: Int, leap: Boolean): List<Contact> = store.contacts().filter { c ->
+        c.state == "friend" && birthdayOf(c.id)?.let { (d, m) -> (d == day && m == month) || (!leap && d == 29 && m == 2 && day == 28 && month == 2) } == true
+    }
+
     private fun sendMyPhotoTo(user: String) {
         val p = basePayload("avatar", newMsgId(), System.currentTimeMillis())
         store.get("my_photo_media")?.let { p.put("media", JSONObject(it)) }
@@ -1692,6 +1730,11 @@ class Messenger(
                 } catch (x: Exception) { }
                 emit(Event.ContactsChanged); emit(Event.ChatsChanged)
             }
+            "bday" -> if (group == null && store.contact(sender)?.state == "friend") {
+                val d = p.optInt("d"); val mo = p.optInt("m")
+                store.put("bday_$sender", if (d in 1..31 && mo in 1..12) JSONObject().put("d", d).put("m", mo).put("y", p.optInt("y")).toString() else null)
+                emit(Event.ContactsChanged)
+            }
             "topic_new" -> if (group != null) {
                 val g = store.group(group) ?: return
                 // Старі групи: теми створювали ті, кому дозволено додавати учасників. Нові — окремий дозвіл.
@@ -1756,6 +1799,7 @@ class Messenger(
                 try { fetchProfile(user) } catch (x: IOException) { }
                 ensureDirectChat(user)
                 try { sendMyPhotoTo(user) } catch (x: Exception) { }
+                try { sendBirthdayTo(user) } catch (x: Exception) { }
                 emit(Event.ContactsChanged)
                 emit(Event.FriendAdded(user, c.name, e.optString("via")))
             }

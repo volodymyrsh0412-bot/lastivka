@@ -50,6 +50,7 @@ class BootReceiver : BroadcastReceiver() {
         LastivkaApp.scheduleSync(ctx); try { Scheduler.plan(ctx) } catch (e: Exception) { }
         // 12 (ніч), розділ 22.1: нагадування переживають перезавантаження.
         try { Reminders.plan(ctx) } catch (e: Exception) { }
+        try { Birthdays.plan(ctx) } catch (e: Exception) { }
         // Зб. 10: після ввімкнення телефона й після оновлення програми «Завжди на зв'язку» запускається саме.
         try { ConnectionService.update(ctx) } catch (e: Exception) { }
         try { Updates.schedule(ctx) } catch (e: Exception) { }
