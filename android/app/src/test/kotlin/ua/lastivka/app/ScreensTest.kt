@@ -419,6 +419,9 @@ class ScreensTest {
     /** 11.6: німецька — те саме. */
     @Test fun germanLanguage() = languageScreens(Lang.DE, "de", "Chats")
 
+    // 13: нові мови — ті самі екрани, що й для німецької.
+    @Test fun belarusianLanguage() = languageScreens(Lang.BE, "be", "Чаты")
+
     private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)
         val cut = ArrayList<String>()
@@ -434,6 +437,11 @@ class ScreensTest {
             for (i in 0..9) { val st = open(SettingsActivity::class.java, Intent().putExtra("section", i)); shot(st, "mova-$code-2-nalashtuvannia-${i + 1}"); cut += cutTexts(st, "налаштування ${i + 1}") }
             val snd = open(ChatSoundsActivity::class.java); shot(snd, "mova-$code-3-zvuky-chatu"); cut += cutTexts(snd, "звуки в чаті")
             roomScreens("mova-$code-7-", cut)
+            // 13: панель емодзі цією мовою.
+            EmojiData.canDraw = { true }
+            val ec = open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa"))
+            findByDesc(ec.window.decorView, app().getString(R.string.emoji_button))?.performClick(); idle()
+            shot(ec, "mova-$code-8-emodzi"); cut += cutTexts(ec, "панель емодзі")
             Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
             val call = open(CallActivity::class.java); shot(call, "mova-$code-4-rozmova"); cut += cutTexts(call, "розмова")
             Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app())
@@ -442,6 +450,14 @@ class ScreensTest {
             // Найбільший шрифт телефона: назви вкладок мають влазити.
             RuntimeEnvironment.setFontScale(2.0f)
             val big = open(MainActivity::class.java); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
+            val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
+            val bigCall = open(CallActivity::class.java); shot(bigCall, "mova-$code-6-naibilshyi-shryft-rozmova"); cut += cutTexts(bigCall, "розмова, найбільший шрифт")
+            Calls.preview(Calls.State.IDLE, "", false, app())
+            val bigSet = open(SettingsActivity::class.java, Intent().putExtra("section", 8)); shot(bigSet, "mova-$code-6-naibilshyi-shryft-mova"); cut += cutTexts(bigSet, "налаштування мови, найбільший шрифт")
+            val bigEmoji = open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa"))
+            findByDesc(bigEmoji.window.decorView, app().getString(R.string.emoji_button))?.performClick(); idle()
+            shot(bigEmoji, "mova-$code-6-naibilshyi-shryft-emodzi"); cut += cutTexts(bigEmoji, "емодзі, найбільший шрифт")
         } finally { RuntimeEnvironment.setFontScale(1.0f); Calls.preview(Calls.State.IDLE, "", false, app()); Lang.set(app(), Lang.UK) }
         assertEquals("uk", ua.lastivka.core.Words.lang)
         assertTrue("Обрізані написи ($code):\n" + cut.joinToString("\n"), cut.isEmpty())

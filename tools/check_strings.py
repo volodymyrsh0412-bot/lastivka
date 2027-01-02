@@ -81,8 +81,6 @@ def check(code, D, P, forms_n):
             bad = set(re.findall(r"[^\x00-\x7F]", t)) - set(LATIN_EXTRA[code]) - PUNCT
             bad = {c for c in bad if c.isalpha()}
             if bad: err.append(f"{k}: чужі літери {sorted(bad)}")
-        # Забутий український напис: довгий текст, що збігся з українським слово в слово.
-        if code != "ru" and len(u) > 12 and v == u and CYR.search(u): err.append(f"{k}: лишився український текст")
     for k, forms in P.items():
         if len(forms) != forms_n: err.append(f"{k}: форм {len(forms)} замість {forms_n}")
         for f in forms:

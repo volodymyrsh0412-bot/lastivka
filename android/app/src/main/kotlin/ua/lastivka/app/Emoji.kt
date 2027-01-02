@@ -89,12 +89,12 @@ object EmojiData {
 
     private fun norm(s: String) = s.lowercase().replace('\'', '’').replace('ʼ', '’').replace('ё', 'е')
 
-    /** Пошук словом будь-якою з п'яти мов. Спершу ті, чия назва мовою програми починається з цього слова. */
+    /** Пошук словом будь-якою з мов програми (з 13 — чотирнадцяти). Спершу ті, чия назва мовою програми починається з цього слова. */
     fun search(ctx: Context, q: String): List<EmojiEntry> {
         val w = norm(q.trim()); if (w.isEmpty()) return emptyList()
         val l = lang(ctx)
         val list = all ?: return emptyList()
-        val hits = list.filter { x -> (0 until 5).any { i -> norm(x.names[i]).contains(w) || norm(x.words[i]).split(' ').any { it.startsWith(w) } } }
+        val hits = list.filter { x -> x.names.indices.any { i -> norm(x.names[i]).contains(w) || norm(x.words[i]).split(' ').any { it.startsWith(w) } } }
         return hits.sortedWith(compareBy({ if (norm(it.names[l]).startsWith(w)) 0 else if (norm(it.names[l]).contains(w)) 1 else 2 }, { it.names[l].length }))
     }
 

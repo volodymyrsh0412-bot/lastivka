@@ -1635,7 +1635,7 @@ P = {
 "emoji_more_reactions": "Inne emoji",
 "emoji_react_title": "Reakcja emoji",
 "help_emoji_title": "Emoji",
-"help_emoji_text": "Przycisk «Emoji» jest na lewo od pola wiadomości. Panel otwiera się w miejscu klawiatury. U góry wyszukiwanie słowem w każdym z pięciu języków programu, «Usuń ostatnie» i «Zamknij emoji». Dalej sekcje: «Ostatnie», «Twarze», «Gesty i ludzie», «Serca», «Zwierzęta i przyroda», «Jedzenie», «Podróże», «Rzeczy», «Święta», «Flagi».\n\nPodwójne dotknięcie wstawia emoji tam, gdzie kursor. Panel zostaje otwarty, można wybrać kilka. Kolor skóry — w menu działań czytnika na emoji.\n\nUstawienia › Czaty › Emoji: «Przeglądaj listę samodzielnie», «Szybkość przewijania emoji» i «Ruchome emoji». Na początku wszystko wyłączone.\n\nKażde emoji może być reakcją: w wyborze reakcji pozycja «Inne emoji».\n\nNazwy emoji pochodzą z otwartych danych Unicode CLDR.",
+"help_emoji_text": "Przycisk «Emoji» jest na lewo od pola wiadomości. Panel otwiera się w miejscu klawiatury. U góry wyszukiwanie słowem w każdym z języków programu, «Usuń ostatnie» i «Zamknij emoji». Dalej sekcje: «Ostatnie», «Twarze», «Gesty i ludzie», «Serca», «Zwierzęta i przyroda», «Jedzenie», «Podróże», «Rzeczy», «Święta», «Flagi».\n\nPodwójne dotknięcie wstawia emoji tam, gdzie kursor. Panel zostaje otwarty, można wybrać kilka. Kolor skóry — w menu działań czytnika na emoji.\n\nUstawienia › Czaty › Emoji: «Przeglądaj listę samodzielnie», «Szybkość przewijania emoji» i «Ruchome emoji». Na początku wszystko wyłączone.\n\nKażde emoji może być reakcją: w wyborze reakcji pozycja «Inne emoji».\n\nNazwy emoji pochodzą z otwartych danych Unicode CLDR.",
 "todo_attach": "Lista zadań",
 "todo_title_field": "Nazwa listy",
 "todo_items_field": "Punkty, każdy w nowej linii (do 50)",

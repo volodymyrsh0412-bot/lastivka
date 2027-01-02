@@ -16,7 +16,7 @@ class WordsTest {
 
     @Test fun allLanguagesHaveTheSameKeys() {
         val en = Words.table("en")!!.words.keys.map { it.substringBefore('.') }.toSet()
-        for (l in listOf("uk", "ru", "pl", "de")) {
+        for (l in listOf("uk", "ru", "pl", "de") + NEW.keys) {
             val t = Words.table(l)!!
             assertEquals(en, t.words.keys.map { it.substringBefore('.') }.toSet(), "мова $l")
             for (n in listOf(1, 2, 5, 12, 21, 22, 25, 101)) for (k in listOf("min_ago", "hour_ago", "ttl_days", "ttl_weeks")) {
@@ -38,6 +38,36 @@ class WordsTest {
         assertEquals("vor 5 Minuten", Phrase.time(at1420, now, true))
         assertEquals("1. Januar", Phrase.date(at1420, now, false))
         assertEquals("Von: Anna: Hej", Phrase.compose(ReadOrder(listOf("name" to true, "text" to true)), TimeStyle(fromWord = true), vals, at1420, now))
+    }
+
+    /**
+     * 13: нові мови. Для кожної — очікувана форма числа (CLDR) для 0, 1, 2, 5, 11, 21, 22, 101.
+     * Мова потрапляє сюди, коли її переклад готовий.
+     */
+    private val NEW = linkedMapOf(
+        "be" to listOf("many", "one", "few", "many", "many", "one", "few", "one"),
+    )
+    private val nums = listOf(0, 1, 2, 5, 11, 21, 22, 101)
+
+    @Test fun newLanguagesPluralForms() {
+        for ((l, exp) in NEW) {
+            val t = Words.table(l)!!
+            assertEquals(exp, nums.map { t.plural(it) }, "мова $l")
+            // Для кожної форми є речення (або загальне .other).
+            for (n in nums) for (k in listOf("min_ago", "hour_ago", "ttl_days", "ttl_weeks", "ttl_hours", "ttl_min")) {
+                assertTrue(t.words.containsKey("$k.${t.plural(n)}") || t.words.containsKey("$k.other"), "$l $k $n")
+            }
+        }
+    }
+
+    @Test fun belarusian() {
+        Words.lang = "be"
+        assertEquals("22 хвіліны таму", wn("min_ago", 22))
+        assertEquals("1 хвіліну таму", wn("min_ago", 1))
+        assertEquals("11 хвілін таму", wn("min_ago", 11))
+        assertEquals("1 студзеня", Phrase.date(at1420, now, false))
+        assertEquals("Учора", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
+        assertEquals("А 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
     }
 
     @Test fun missingLanguageOrKeyFallsBackToEnglish() {
