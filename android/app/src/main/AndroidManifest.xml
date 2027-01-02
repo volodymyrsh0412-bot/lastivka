@@ -94,6 +94,7 @@
         <activity android:name=".SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".LockSettingsActivity" android:exported="false"/>
         <activity android:name=".RemindersActivity" android:exported="false"/>
+        <activity android:name=".ViewOnceActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".DevicesActivity" android:exported="false"/>
         <activity android:name=".TfaActivity" android:exported="false"/>
         <activity android:name=".LinkGoogleActivity" android:exported="false" />

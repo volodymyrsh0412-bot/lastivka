@@ -830,13 +830,15 @@ class ChatActivity : BaseActivity() {
     /** Після запису утриманням: «Надіслати», «Прослухати», «Записати знову», «Видалити». Фокус на «Надіслати». */
     private fun showChoice(r: Pair<java.io.File, Long>) {
         pendingVoice = r
-        val items = arrayOf(getString(R.string.send), getString(R.string.voice_listen), getString(R.string.voice_rerecord), getString(R.string.voice_delete))
+        val items = arrayOf(getString(R.string.send), getString(R.string.voice_listen), getString(R.string.voice_rerecord), getString(R.string.voice_delete)) +
+            (if (!isGroup && !isSaved) arrayOf(getString(R.string.once_send_voice)) else emptyArray())
         val d = AlertDialog.Builder(this).setTitle(getString(R.string.voice_choice_title, r.second / 1000)).setItems(items) { _, i ->
             val pv = pendingVoice ?: return@setItems
             when (i) {
                 0 -> { pendingVoice = null; sendVoice(pv); actionBtn.post { actionBtn.requestFocus() } }
                 1 -> { VoicePlayer.play(this, "preview", pv.first, {}); showChoice(pv) }
                 2 -> { pendingVoice = null; pv.first.delete(); startRecording() }
+                4 -> { pendingVoice = null; sendVoice(pv, once = true); actionBtn.post { actionBtn.requestFocus() } }
                 else -> { pendingVoice = null; pv.first.delete(); announce(getString(R.string.voice_deleted)); actionBtn.post { actionBtn.requestFocus() } }
             }
         }.setOnCancelListener { /* закрили кнопкою «Назад»: запис лишається, можна знову відкрити утриманням */ pendingVoice?.let { pv -> pendingVoice = null; pv.first.delete(); announce(getString(R.string.voice_deleted)) } }.create()
@@ -1010,13 +1012,13 @@ class ChatActivity : BaseActivity() {
     }
 
     /** Зб. 10, 13А: один звук «полетіло», без слів; не вийшло — звук помилки і тоді слова. */
-    private fun sendVoice(r: Pair<java.io.File, Long>) {
+    private fun sendVoice(r: Pair<java.io.File, Long>, once: Boolean = false) {
         if (m.settingBool("voice_words", false)) announce(getString(R.string.voice_sent))
         ChatSounds.play(this, "voice_sent")
         bg { m.sendTyping(chatId, "") }
         val chat = chatId
         app.pool.execute {
-            try { m.sendMedia(chat, MsgKind.VOICE, r.first, "audio/mp4", "voice.m4a", durationMs = r.second); r.first.delete() }
+            try { m.sendMedia(chat, MsgKind.VOICE, r.first, "audio/mp4", "voice.m4a", durationMs = r.second, once = once); r.first.delete() }
             catch (e: Exception) { runOnUiThread { ChatSounds.play(this, "error"); announce(getString(R.string.voice_send_failed)); info(getString(R.string.error_title), getString(R.string.voice_send_failed) + " " + errorText(e)) } }
         }
     }
@@ -1078,6 +1080,7 @@ class ChatActivity : BaseActivity() {
     /** Головна дія повідомлення для меню й дій диктора: грати, пауза, відкрити. */
     private fun mainAction(msg: Message): Pair<String, () -> Unit>? = when {
         msg.deleted -> null
+        m.isOnce(msg) -> getString(R.string.once_view) to { ViewOnce.onOpen(this, msg) }
         MediaKind.isPlayable(msg) -> (if (VoicePlayer.currentId == msg.msgId && VoicePlayer.playing) getString(R.string.pause) else getString(R.string.play)) to { playVoice(msg) }
         MediaKind.isVideo(msg) -> getString(R.string.play) to { primaryAction(msg) }
         msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.FILE -> getString(R.string.open) to { Attachments.open(this, msg) }
@@ -1088,6 +1091,7 @@ class ChatActivity : BaseActivity() {
     private fun primaryAction(msg: Message) {
         when {
             msg.deleted || msg.kind == MsgKind.SYSTEM -> messageMenu(msg)
+            m.isOnce(msg) -> ViewOnce.onOpen(this, msg)
             MediaKind.isPlayable(msg) -> playVoice(msg)
             MediaKind.isVideo(msg) -> startActivity(Intent(this, VideoActivity::class.java).putExtra("chat", chatId).putExtra("msg", msg.msgId))
             msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.FILE -> Attachments.open(this, msg)
@@ -1137,7 +1141,7 @@ class ChatActivity : BaseActivity() {
         if (!canWrite("any")) return
         val more = listOf(getString(R.string.quick_replies), getString(R.string.attach_poll), getString(R.string.attach_contact), getString(R.string.attach_location),
             getString(R.string.send_later), getString(R.string.send_silent)) + (if (isGroup) listOf(getString(R.string.mention_member)) else emptyList()) +
-            listOf(getString(R.string.todo_attach))
+            listOf(getString(R.string.todo_attach)) + (if (!isGroup && !isSaved) listOf(getString(R.string.once_attach)) else emptyList())
         choose(getString(R.string.attach), listOf(getString(R.string.attach_photo), getString(R.string.attach_file)) + more) { i ->
             when (i) {
                 2 -> { quickReply(); return@choose }
@@ -1147,7 +1151,7 @@ class ChatActivity : BaseActivity() {
                 6 -> { sendLater(); return@choose }
                 7 -> { sendSilent(); return@choose }
                 8 -> { if (isGroup) { mentionMember(); return@choose } else { if (canWrite("polls")) Night12.newTodo(this, chatId); return@choose } }
-                9 -> { if (canWrite("polls")) Night12.newTodo(this, chatId); return@choose }
+                9 -> { if (isGroup) { if (canWrite("polls")) Night12.newTodo(this, chatId) } else if (canWrite("media")) ViewOnce.startPick(this, chatId, isGroup); return@choose }
             }
             if (!canWrite(if (i == 0) "media" else "files")) return@choose
             // 7.2: «Фото або відео» — обидва види; «Файл» — будь-що (аудіо, документи, відео).
@@ -1163,6 +1167,7 @@ class ChatActivity : BaseActivity() {
         if (resultCode != RESULT_OK) return
         if (requestCode == Extras.REQ_CONTACT) { Extras.onContactPicked(this, chatId, uri); return }
         if (requestCode == ChatExport.REQ) { ChatExport.onResult(this, uri); return }
+        if (requestCode == ViewOnce.REQ_PICK) { ViewOnce.pickFor?.let { c -> ViewOnce.pickFor = null; Attachments.send(this, c, uri, photo = true, once = true) }; return }
         Attachments.send(this, chatId, uri, photo = requestCode == 10)
     }
 
@@ -1213,7 +1218,7 @@ class ChatActivity : BaseActivity() {
             if (msg.kind == MsgKind.TEXT && ua.lastivka.core.TextFormat.sentences(msg.text).size > 1) a.add(getString(R.string.quote_action) to { replyToPart(msg) })
             if (ua.lastivka.core.TextFormat.hasHidden(msg.extra.optJSONArray("fmt")) && msg.msgId !in revealed) a.add(getString(R.string.fmt_show_hidden) to { reveal(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
-            if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
+            if (!m.isOnce(msg) && (msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
                 a.add(getString(R.string.forward) to { forward(msg) })
                 a.add(getString(R.string.share) to { Share.open(this, msg) })
                 // 5.4: поділитися дописом каналу — текст і посилання-запрошення на канал (якщо є).
@@ -1230,7 +1235,7 @@ class ChatActivity : BaseActivity() {
             if (msg.outgoing && msg.kind == MsgKind.TEXT) a.add(getString(R.string.edit) to { startEdit(msg) })
             val reactKey = if (msg.commentOf.isNotEmpty()) "c_react" else "m_react"
             if (BuildInfo.LEVEL >= 2 && (gg == null || gg.isAdmin(m.userId) || gg.perm(reactKey))) a.add(getString(R.string.react) to { react(msg) })
-            if (msg.media != null) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
+            if (msg.media != null && !m.isOnce(msg)) a.add(getString(R.string.save_file) to { Attachments.saveToDownloads(this, msg) })
             // 12 (ніч), розділ 24: помічник Ніка — лише коли людина його ввімкнула і повідомлення можна віддавати.
             val nh = NikaHelp.enabled(this) && ua.lastivka.core.NikaHelper.mayShare(msg, m.store.chat(chatId)?.ttl ?: 0)
             if (nh) nikaActions(msg, a)
@@ -1379,6 +1384,7 @@ class ChatActivity : BaseActivity() {
         val parts = textParts
         parts.add(when {
             msg.deleted -> getString(R.string.message_deleted)
+            m.isOnce(msg) -> ViewOnce.describe(this, msg, m.previewText(msg))
             msg.kind == MsgKind.VOICE -> getString(R.string.voice_desc, (msg.media?.duration ?: 0) / 1000) + if (VoicePlayer.currentId == msg.msgId) ", " + getString(R.string.playing) else ""
             msg.kind == MsgKind.PHOTO -> getString(R.string.kind_photo) + if (msg.text.isNotEmpty()) ", " + msg.text else ""
             msg.kind == MsgKind.POLL -> Extras.pollText(this, msg)
@@ -1466,6 +1472,8 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         }
         when {
             msg.deleted -> bubble.addView(ui.text(a.getString(R.string.message_deleted), ts.toInt(), p.text2).apply { setTypeface(null, Typeface.ITALIC) })
+            // 12 (ніч), 22.3: «один раз» у стрічці не показується — лише напис.
+            a.m.isOnce(msg) -> bubble.addView(ui.text(ViewOnce.describe(a, msg, a.m.previewText(msg)), ts.toInt(), p.text2).apply { setTypeface(null, Typeface.ITALIC) })
             msg.kind == MsgKind.VOICE -> {
                 val playing = VoicePlayer.currentId == msg.msgId && VoicePlayer.playing
                 bubble.addView(ui.horizontal().apply {

@@ -62,6 +62,8 @@ object Backup {
         val msgs = JSONArray()
         val media = ArrayList<Triple<String, File, Pair<ByteArray, ByteArray>>>()
         for (x in s.allMessages()) {
+            // 12 (ніч), 22.3: «один раз» не потрапляє в копію.
+            if (x.extra.optBoolean("once")) continue
             val j = x.toJson()
             val local = x.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it) }
             val include = when (x.kind) {
@@ -108,6 +110,7 @@ object Backup {
         root.put("igs", JSONArray().also { a -> s.allInboundGroupSessions().forEach { a.put(JSONArray(it)) } })
         val msgs = JSONArray()
         for (x in s.allMessages()) {
+            if (x.extra.optBoolean("once")) continue
             val j = x.toJson()
             j.optJSONObject("media")?.let { mj ->
                 mj.put("local", "")
@@ -128,6 +131,7 @@ object Backup {
 
     /** Які файли варто покласти на Диск (за галочками), щоб їх можна було прибрати з телефона. */
     fun mediaForDrive(m: Messenger, opt: Options): List<Message> = m.store.allMessages().filter { x ->
+        if (x.extra.optBoolean("once")) return@filter false
         val f = x.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it) }
         f != null && f.exists() && x.media!!.key.isNotEmpty() && when (x.kind) {
             MsgKind.VOICE -> opt.voice; MsgKind.PHOTO -> opt.photo; MsgKind.FILE -> opt.files; MsgKind.VIDEO -> opt.video; else -> false

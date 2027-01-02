@@ -515,6 +515,8 @@ class Messenger(
 
     fun previewText(m: Message): String = when {
         m.deleted -> ""
+        m.extra.optBoolean("once_done") -> w("once_done")
+        m.extra.optBoolean("once") -> w("once_kind")
         m.kind == MsgKind.VOICE -> w("kind_voice")
         m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) w("kind_photo") + ", ${m.text}" else w("kind_photo")
         m.kind == MsgKind.VIDEO -> w("kind_video")
@@ -584,7 +586,8 @@ class Messenger(
     }
 
     /** Голосове, фото, файл: файл шифрується на телефоні, на сервер іде лише шифротекст. */
-    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false, silent: Boolean = false): Message {
+    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false, silent: Boolean = false,
+                  once: Boolean = false): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val local = File(filesDir, "media/$id-${safeName(name)}")
@@ -592,6 +595,9 @@ class Messenger(
         if (source.absolutePath != local.absolutePath) source.copyTo(local, overwrite = true)
         val media = Media(size = local.length(), mime = mime, name = name, duration = durationMs, local = local.absolutePath, width = width, height = height)
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = caption, outgoing = true, status = MsgStatus.SENDING, media = media, forwarded = forwarded)
+        // 12 (ніч), 22.3: «Переглянути один раз» — лише в розмові двох, для фото, відео й голосового.
+        val isOnce = once && store.group(chatId) == null && chatId != ChatKind.SAVED_ID && kind in ONCE_KINDS
+        if (isOnce) m.extra.put("once", true)
         val extra = decorate(chatId, m, JSONObject(), silent)
         store.addMessage(m)
         touchChat(m, false)
@@ -600,7 +606,9 @@ class Messenger(
         try {
             uploadMedia(media)
             store.updateMessage(m)
-            val p = basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
+            // «Один раз» іде як текст: стара програма покаже лише напис і не збереже файл.
+            val p = if (isOnce) basePayload("text", id, ts).put("text", w("once_update")).put("once", JSONObject().put("kind", kind).put("media", media.toJson(withLocal = false)).put("text", caption))
+                else basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
             for (k in extra.keys()) p.put(k, extra.get(k))
             if (forwarded) p.put("fwd", true)
             queueChatMessage(m, p, alreadyStored = true)
@@ -865,7 +873,7 @@ class Messenger(
         sendToChat(m.chatId, basePayload("react", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("target_sender", m.sender).put("emoji", emoji))
     }
 
-    fun forward(m: Message, toChat: String): Message? = when {
+    fun forward(m: Message, toChat: String): Message? = if (isOnce(m)) null else when {
         m.kind == MsgKind.TEXT -> sendText(toChat, m.text, forwarded = true)
         m.media != null -> {
             val f = try { downloadMedia(m) } catch (e: Exception) { null }
@@ -996,6 +1004,24 @@ class Messenger(
         if (items.length() >= TODO_MAX || (0 until items.length()).any { items.optJSONObject(it)?.optString("id") == id }) return false
         items.put(JSONObject().put("id", id).put("x", x))
         return true
+    }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.3: переглянути один раз
+
+    fun isOnce(m: Message) = m.extra.optBoolean("once")
+    fun onceOpened(m: Message) = m.extra.optBoolean("once_done")
+
+    /** Переглянули: файл зникає з цього телефона, відправнику йде знак — у нього теж зникає. */
+    fun onceViewed(m: Message) {
+        if (!isOnce(m) || onceOpened(m)) return
+        forgetOnce(m)
+        if (!m.outgoing) sendToChat(m.chatId, basePayload("once_open", newMsgId(), System.currentTimeMillis()).put("target", m.msgId))
+    }
+
+    private fun forgetOnce(m: Message) {
+        m.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it).delete() }
+        m.media = null; m.text = ""; m.extra.put("once_done", true)
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
     }
 
     // ---------------------------------------------------------------- 12 (ніч), розділ 22.4: нотатка про людину (лише на моїх телефонах)
@@ -1647,6 +1673,9 @@ class Messenger(
                 p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
                 p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
+                p.optJSONObject("once")?.takeIf { group == null && it.optString("kind") in ONCE_KINDS }?.let { o ->
+                    m.kind = o.optString("kind"); m.text = o.optString("text"); m.media = Media.fromJson(o.optJSONObject("media"))?.also { it.local = "" }; m.extra.put("once", true)
+                }
                 p.optJSONObject("todo")?.let { m.kind = MsgKind.TODO; m.text = it.optString("t"); m.extra = JSONObject(it.toString()).put("st", JSONObject()) }
                 if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
                 TextFormat.clean(p.optJSONArray("fmt"), m.text.length)?.let { m.extra.put("fmt", it) }
@@ -1706,6 +1735,7 @@ class Messenger(
                 addSystemMessage(chatId, ttlLine(nameOf(sender), chat.ttl))
                 emit(Event.ChatsChanged)
             }
+            "once_open" -> if (group == null) store.message(chatId, p.optString("target"))?.takeIf { isOnce(it) && it.outgoing }?.let { forgetOnce(it) }
             "todo_mark" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayMark(it, sender) }?.let {
                 if (applyTodoMark(it, p.optString("item"), p.optBoolean("on"), sender, p.optLong("at", serverTs))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
             }
@@ -2208,6 +2238,8 @@ class Messenger(
 
 /** 12 (ніч), розділ 22.2. */
 const val TODO_MAX = 50
+/** 12 (ніч), розділ 22.3. */
+val ONCE_KINDS = setOf(MsgKind.PHOTO, MsgKind.VIDEO, MsgKind.VOICE)
 data class TodoItem(val id: String, val text: String, val done: Boolean, val by: String)
 
 /** 12 (ніч), розділ 22.6: слова з # у тексті. */

@@ -29,7 +29,7 @@ object Attachments {
         return name to size
     }
 
-    fun send(a: BaseActivity, chatId: String, uri: Uri, photo: Boolean) {
+    fun send(a: BaseActivity, chatId: String, uri: Uri, photo: Boolean, once: Boolean = false) {
         val (name, size) = nameOf(a, uri)
         val mime = a.contentResolver.getType(uri) ?: "application/octet-stream"
         val max = 50L * 1024 * 1024
@@ -45,10 +45,10 @@ object Attachments {
                     val out = File(a.cacheDir, "photo-${System.currentTimeMillis()}.jpg")
                     val (w, h) = compressPhoto(tmp, out)
                     tmp.delete()
-                    a.m.sendMedia(chatId, MsgKind.PHOTO, out, "image/jpeg", name.substringBeforeLast('.') + ".jpg", width = w, height = h); out.delete()
+                    a.m.sendMedia(chatId, MsgKind.PHOTO, out, "image/jpeg", name.substringBeforeLast('.') + ".jpg", width = w, height = h, once = once); out.delete()
                 } else {
                     val kind = when { isImage && photo -> MsgKind.PHOTO; isVideo -> MsgKind.VIDEO; else -> MsgKind.FILE }
-                    a.m.sendMedia(chatId, kind, tmp, mime, name); tmp.delete()
+                    a.m.sendMedia(chatId, kind, tmp, mime, name, once = once && kind != MsgKind.FILE); tmp.delete()
                 }
             }, { a.say(a.getString(R.string.file_sent)) }, { e ->
                 if (e.message == "big") BigFiles.offer(a, chatId, uri, name, size, mime) else a.showError(e)
@@ -89,7 +89,7 @@ object Attachments {
     }
 
     /** Відкрити вкладення іншою програмою (переглядач фото, документів). */
-    fun open(a: BaseActivity, msg: Message) = PhoneSpace.askManual(a, msg) { openNow(a, msg) }
+    fun open(a: BaseActivity, msg: Message) { if (!ViewOnce.onOpen(a, msg)) PhoneSpace.askManual(a, msg) { openNow(a, msg) } }
 
     private fun openNow(a: BaseActivity, msg: Message) {
         a.task({ a.m.downloadMedia(msg) }, { f ->

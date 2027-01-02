@@ -126,3 +126,27 @@ class BirthdayTest {
         assertEquals(null, b.birthdayOf(a.userId))
     }
 }
+
+class ViewOnceTest {
+    @Test fun goneOnBothSidesAndNotForwarded() {
+        val server = System.getProperty("lastivka.server").orEmpty(); if (server.isEmpty()) return
+        fun phone(n: String) = Messenger(ua.lastivka.core.store.MemoryStore(), ua.lastivka.core.net.Api(server), ua.lastivka.core.crypto.Crypto.random(32), java.nio.file.Files.createTempDirectory("l").toFile()).also { it.register(n) }
+        val a = phone("А"); val b = phone("Б")
+        val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
+        val src = java.io.File.createTempFile("p", ".jpg").apply { writeBytes(ByteArray(2000) { it.toByte() }) }
+        val sent = a.sendMedia(b.userId, ua.lastivka.core.model.MsgKind.PHOTO, src, "image/jpeg", "p.jpg", once = true)
+        b.sync()
+        val bm = b.store.message(a.userId, sent.msgId)!!
+        assertEquals(ua.lastivka.core.model.MsgKind.PHOTO, bm.kind); assertTrue(b.isOnce(bm))
+        assertEquals(null, b.forward(bm, b.userId))
+        val f = b.downloadMedia(bm); assertTrue(f.exists())
+        b.onceViewed(b.store.message(a.userId, sent.msgId)!!)
+        assertFalse(f.exists())
+        assertTrue(b.onceOpened(b.store.message(a.userId, sent.msgId)!!))
+        a.sync()
+        val am = a.store.message(b.userId, sent.msgId)!!
+        assertTrue(a.onceOpened(am)); assertEquals(null, am.media)
+        // У копію не потрапляє.
+        assertTrue(Backup.mediaForDrive(b, Backup.Options(true, true, true, true)).none { it.msgId == sent.msgId })
+    }
+}
