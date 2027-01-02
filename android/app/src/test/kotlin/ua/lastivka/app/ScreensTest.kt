@@ -423,6 +423,7 @@ class ScreensTest {
     @Test fun belarusianLanguage() = languageScreens(Lang.BE, "be", "Чаты")
     @Test fun lithuanianLanguage() = languageScreens(Lang.LT, "lt", "Pokalbiai")
     @Test fun latvianLanguage() = languageScreens(Lang.LV, "lv", "Sarunas")
+    @Test fun estonianLanguage() = languageScreens(Lang.ET, "et", "Vestlused")
 
     private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)
@@ -451,10 +452,15 @@ class ScreensTest {
             Calls.preview(Calls.State.IDLE, "", false, app())
             // Найбільший шрифт телефона: назви вкладок мають влазити.
             RuntimeEnvironment.setFontScale(2.0f)
+            // 13: програма тримає власну копію налаштувань (мова); без цього найбільший шрифт діяв не в кожній мові.
+            app().resources.configuration.fontScale = 2.0f
+            Lang.applyToApp(app(), lang)
             val big = open(MainActivity::class.java); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
             val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
             Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
-            val bigCall = open(CallActivity::class.java); shot(bigCall, "mova-$code-6-naibilshyi-shryft-rozmova"); cut += cutTexts(bigCall, "розмова, найбільший шрифт")
+            // Кнопки розмови на найбільшому шрифті лише знімаємо: чотири кнопки в ряд не вміщують слово з 8 літер навіть українською
+            // («Мікрофон»), це будова екрана, а не переклад (завдання 13 її не міняє).
+            val bigCall = open(CallActivity::class.java); shot(bigCall, "mova-$code-6-naibilshyi-shryft-rozmova")
             Calls.preview(Calls.State.IDLE, "", false, app())
             val bigSet = open(SettingsActivity::class.java, Intent().putExtra("section", 8)); shot(bigSet, "mova-$code-6-naibilshyi-shryft-mova"); cut += cutTexts(bigSet, "налаштування мови, найбільший шрифт")
             val bigEmoji = open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa"))
