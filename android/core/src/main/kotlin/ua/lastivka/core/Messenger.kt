@@ -515,15 +515,19 @@ class Messenger(
 
     fun previewText(m: Message): String = when {
         m.deleted -> ""
+        m.extra.optBoolean("once_done") -> w("once_done")
+        m.extra.optBoolean("once") -> w("once_kind")
         m.kind == MsgKind.VOICE -> w("kind_voice")
         m.kind == MsgKind.PHOTO -> if (m.text.isNotEmpty()) w("kind_photo") + ", ${m.text}" else w("kind_photo")
         m.kind == MsgKind.VIDEO -> w("kind_video")
         m.kind == MsgKind.FILE -> (w("kind_file") + " ${m.media?.name ?: ""}").trim()
         m.kind == MsgKind.UNDECRYPTABLE -> w("kind_undecryptable")
         m.kind == MsgKind.POLL -> w("kind_poll") + ": ${m.text}"
+        m.kind == MsgKind.TODO -> w("kind_todo") + ": ${m.text}"
         m.kind == MsgKind.LOCATION -> w("kind_location")
         m.kind == MsgKind.CONTACT -> w("kind_contact") + ": ${m.extra.optString("n")}"
-        else -> m.text
+        // 12 (ніч), 22.7: схований текст не видно ні в сповіщенні, ні в списку чатів.
+        else -> if (TextFormat.hasHidden(m.extra.optJSONArray("fmt"))) TextFormat.readable(m.text, m.extra.optJSONArray("fmt"), w("hidden_text")) else m.text
     }
 
     fun addSystemMessage(chatId: String, text: String, ts: Long = System.currentTimeMillis()) {
@@ -563,12 +567,16 @@ class Messenger(
     private fun basePayload(kind: String, id: String, ts: Long) = JSONObject().put("v", 1).put("k", kind).put("id", id).put("ts", ts)
 
     /** Текстове повідомлення. Повертається одразу, а надсилання йде у фоні через чергу. */
-    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = ""): Message {
+    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = "",
+                 fmt: JSONArray? = null, quote: String = ""): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = MsgKind.TEXT, text = text, outgoing = true,
             status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded, topic = topic, commentOf = commentOf)
         val p = decorate(chatId, m, basePayload("text", id, ts).put("text", text), silent)
+        // 12 (ніч), розділ 22.7: оформлення і цитата уривка. Стара програма їх не знає й покаже звичайний текст.
+        TextFormat.clean(fmt, text.length)?.let { f -> p.put("fmt", f); m.extra.put("fmt", JSONArray(f.toString())) }
+        if (quote.isNotBlank() && replyTo.isNotEmpty()) { val q = quote.trim().take(500); p.put("rq", q); m.extra.put("rq", q) }
         if (topic.isNotEmpty()) p.put("tp", topic)
         if (commentOf.isNotEmpty()) p.put("cmt", commentOf)
         if (replyTo.isNotEmpty()) p.put("reply", replyTo)
@@ -578,7 +586,8 @@ class Messenger(
     }
 
     /** Голосове, фото, файл: файл шифрується на телефоні, на сервер іде лише шифротекст. */
-    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false, silent: Boolean = false): Message {
+    fun sendMedia(chatId: String, kind: String, source: File, mime: String, name: String, durationMs: Long = 0, width: Int = 0, height: Int = 0, caption: String = "", forwarded: Boolean = false, silent: Boolean = false,
+                  once: Boolean = false): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val local = File(filesDir, "media/$id-${safeName(name)}")
@@ -586,6 +595,9 @@ class Messenger(
         if (source.absolutePath != local.absolutePath) source.copyTo(local, overwrite = true)
         val media = Media(size = local.length(), mime = mime, name = name, duration = durationMs, local = local.absolutePath, width = width, height = height)
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = kind, text = caption, outgoing = true, status = MsgStatus.SENDING, media = media, forwarded = forwarded)
+        // 12 (ніч), 22.3: «Переглянути один раз» — лише в розмові двох, для фото, відео й голосового.
+        val isOnce = once && store.group(chatId) == null && chatId != ChatKind.SAVED_ID && kind in ONCE_KINDS
+        if (isOnce) m.extra.put("once", true)
         val extra = decorate(chatId, m, JSONObject(), silent)
         store.addMessage(m)
         touchChat(m, false)
@@ -594,7 +606,9 @@ class Messenger(
         try {
             uploadMedia(media)
             store.updateMessage(m)
-            val p = basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
+            // «Один раз» іде як текст: стара програма покаже лише напис і не збереже файл.
+            val p = if (isOnce) basePayload("text", id, ts).put("text", w("once_update")).put("once", JSONObject().put("kind", kind).put("media", media.toJson(withLocal = false)).put("text", caption))
+                else basePayload(kind, id, ts).put("media", media.toJson(withLocal = false)).put("text", caption)
             for (k in extra.keys()) p.put(k, extra.get(k))
             if (forwarded) p.put("fwd", true)
             queueChatMessage(m, p, alreadyStored = true)
@@ -859,7 +873,7 @@ class Messenger(
         sendToChat(m.chatId, basePayload("react", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("target_sender", m.sender).put("emoji", emoji))
     }
 
-    fun forward(m: Message, toChat: String): Message? = when {
+    fun forward(m: Message, toChat: String): Message? = if (isOnce(m)) null else when {
         m.kind == MsgKind.TEXT -> sendText(toChat, m.text, forwarded = true)
         m.media != null -> {
             val f = try { downloadMedia(m) } catch (e: Exception) { null }
@@ -927,6 +941,102 @@ class Messenger(
 
     fun myVote(m: Message): List<Int> = m.extra.optJSONObject("votes")?.optJSONArray(userId)?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList()
 
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.2: список справ
+
+    /**
+     * Список справ: назва і до 50 пунктів. who = "all" — позначати можуть усі, "author" — лише автор; add — чи можна додавати пункти.
+     * Позначки зберігаються окремо для кожного пункту з часом: двоє позначили різні пункти — обидва лишаються;
+     * той самий пункт — перемагає пізніший (при однаковому часі — більший id людини), тож на всіх телефонах однаково.
+     */
+    fun sendTodo(chatId: String, title: String, items: List<String>, who: String = "all", add: Boolean = true): Message {
+        val list = items.map { it.trim() }.filter { it.isNotEmpty() }.take(TODO_MAX)
+        require(title.isNotBlank() && list.isNotEmpty())
+        val arr = JSONArray(); list.forEachIndexed { i, x -> arr.put(JSONObject().put("id", "i$i").put("x", x)) }
+        val fallback = w("kind_todo").replaceFirstChar { it.uppercase() } + ": ${title.trim()}\n" + list.joinToString("\n") { "– $it" } + "\n" + w("todo_update")
+        val data = JSONObject().put("t", title.trim()).put("items", arr).put("who", if (who == "author") "author" else "all").put("add", add)
+        return sendSpecial(chatId, MsgKind.TODO, title.trim(), fallback, "todo", data).also { it.extra.put("st", JSONObject()); store.updateMessage(it) }
+    }
+
+    /** Хто може позначати цей список. */
+    fun todoMayMark(m: Message, who: String = userId): Boolean = m.extra.optString("who", "all") != "author" || m.sender == who
+    fun todoMayAdd(m: Message, who: String = userId): Boolean = m.extra.optBoolean("add", true) && todoMayMark(m, who) && (m.extra.optJSONArray("items")?.length() ?: 0) < TODO_MAX
+
+    /** Пункти: id, текст, позначено, хто позначив. */
+    fun todoItems(m: Message): List<TodoItem> {
+        val items = m.extra.optJSONArray("items") ?: return emptyList()
+        val st = m.extra.optJSONObject("st") ?: JSONObject()
+        return (0 until items.length()).mapNotNull { i -> items.optJSONObject(i) }.map { o ->
+            val s = st.optJSONObject(o.optString("id"))
+            TodoItem(o.optString("id"), o.optString("x"), s?.optBoolean("on") == true, s?.optString("by") ?: "")
+        }
+    }
+
+    fun todoMark(m: Message, item: String, on: Boolean) {
+        if (!todoMayMark(m)) return
+        val at = System.currentTimeMillis()
+        if (!applyTodoMark(m, item, on, userId, at)) return
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("todo_mark", newMsgId(), at).put("target", m.msgId).put("item", item).put("on", on).put("at", at))
+    }
+
+    fun todoAdd(m: Message, text: String): Boolean {
+        val x = text.trim().take(200)
+        if (x.isEmpty() || !todoMayAdd(m)) return false
+        val id = "a" + UUID.randomUUID().toString().take(8)
+        if (!applyTodoAdd(m, id, x)) return false
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("todo_add", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("item", id).put("x", x))
+        return true
+    }
+
+    private fun applyTodoMark(m: Message, item: String, on: Boolean, by: String, at: Long): Boolean {
+        val items = m.extra.optJSONArray("items") ?: return false
+        if ((0 until items.length()).none { items.optJSONObject(it)?.optString("id") == item }) return false
+        val st = m.extra.optJSONObject("st") ?: JSONObject().also { m.extra.put("st", it) }
+        val old = st.optJSONObject(item)
+        if (old != null) { val oa = old.optLong("at"); if (oa > at || (oa == at && old.optString("by") >= by)) return false }
+        st.put(item, JSONObject().put("on", on).put("by", by).put("at", at))
+        return true
+    }
+
+    private fun applyTodoAdd(m: Message, id: String, x: String): Boolean {
+        val items = m.extra.optJSONArray("items") ?: return false
+        if (items.length() >= TODO_MAX || (0 until items.length()).any { items.optJSONObject(it)?.optString("id") == id }) return false
+        items.put(JSONObject().put("id", id).put("x", x))
+        return true
+    }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.3: переглянути один раз
+
+    fun isOnce(m: Message) = m.extra.optBoolean("once")
+    fun onceOpened(m: Message) = m.extra.optBoolean("once_done")
+
+    /** Переглянули: файл зникає з цього телефона, відправнику йде знак — у нього теж зникає. */
+    fun onceViewed(m: Message) {
+        if (!isOnce(m) || onceOpened(m)) return
+        forgetOnce(m)
+        if (!m.outgoing) sendToChat(m.chatId, basePayload("once_open", newMsgId(), System.currentTimeMillis()).put("target", m.msgId))
+    }
+
+    private fun forgetOnce(m: Message) {
+        m.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it).delete() }
+        m.media = null; m.text = ""; m.extra.put("once_done", true)
+        store.updateMessage(m); emit(Event.MessagesChanged(m.chatId)); emit(Event.ChatsChanged)
+    }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.4: нотатка про людину (лише на моїх телефонах)
+
+    fun personNote(userId: String): String = store.get("pnote_$userId") ?: ""
+    fun setPersonNote(userId: String, text: String) = store.put("pnote_$userId", text.trim().take(2000).ifEmpty { null })
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.6: хештеги (шукаємо на телефоні)
+
+    fun hashtagSearch(tag: String, chatId: String?): List<Message> {
+        val t = tag.trimStart('#').lowercase(); if (t.isEmpty()) return emptyList()
+        val src = if (chatId != null) store.allMessages().filter { it.chatId == chatId } else store.allMessages()
+        return src.filter { !it.deleted && it.kind != MsgKind.SYSTEM && Hashtags.find(it.text).any { h -> h.lowercase() == t } }.sortedBy { it.ts }
+    }
+
     fun sendContact(chatId: String, name: String, phone: String): Message {
         val data = JSONObject().put("n", name).put("p", phone)
         return sendSpecial(chatId, MsgKind.CONTACT, "$name, $phone", "Контакт: $name, $phone", "contact", data)
@@ -939,6 +1049,38 @@ class Messenger(
         val link = mapLink(lat, lon)
         return sendSpecial(chatId, MsgKind.LOCATION, link, "Моє місце: $link", "loc", data)
     }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.9: де я зараз (місце наживо)
+
+    /** Почати: звичайне «місце» (стара програма побачить його й посилання), плюс до якого часу воно оновлюється. */
+    fun sendLive(chatId: String, lat: Double, lon: Double, accuracy: Float, minutes: Int): Message {
+        val now = System.currentTimeMillis()
+        val until = now + minutes * 60_000L
+        val data = JSONObject().put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("live", until).put("upd", now)
+        val link = mapLink(lat, lon)
+        return sendSpecial(chatId, MsgKind.LOCATION, link, w("live_fallback") + " " + link, "loc", data)
+    }
+
+    fun liveUntil(m: Message): Long = m.extra.optLong("live")
+    fun liveActive(m: Message, now: Long = System.currentTimeMillis()) = m.kind == MsgKind.LOCATION && liveUntil(m) > now && !m.extra.optBoolean("stopped")
+
+    /** Нове місце. Надсилає лише телефон, що показує (служба сама стежить: не частіше ніж раз на хвилину і лише коли рухається). */
+    fun liveUpdate(m: Message, lat: Double, lon: Double, accuracy: Float) {
+        if (!m.outgoing || !liveActive(m)) return
+        val now = System.currentTimeMillis()
+        m.extra.put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("upd", now)
+        m.text = mapLink(lat, lon); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("loc_upd", newMsgId(), now).put("target", m.msgId).put("lat", lat).put("lon", lon).put("acc", accuracy.toDouble()).put("at", now))
+    }
+
+    fun liveStop(m: Message) {
+        if (!m.outgoing || m.kind != MsgKind.LOCATION || liveUntil(m) == 0L) return
+        m.extra.put("stopped", true); store.updateMessage(m); emit(Event.MessagesChanged(m.chatId))
+        sendToChat(m.chatId, basePayload("loc_upd", newMsgId(), System.currentTimeMillis()).put("target", m.msgId).put("stop", true))
+    }
+
+    /** Мої місця наживо, що ще тривають (для служби після перезапуску). */
+    fun myLive(): List<Message> = store.allMessages().filter { it.outgoing && liveActive(it) }
 
     // ---------------------------------------------------------------- автовидалення (Б4), закріплення (Б7), пізніше (Б6)
 
@@ -1058,6 +1200,44 @@ class Messenger(
         for (c in store.contacts().filter { it.state == "friend" }) try { sendMyPhotoTo(c.id) } catch (e: Exception) { }
         flushOutboxQuietly()
         emit(Event.ContactsChanged)
+    }
+
+    // ---------------------------------------------------------------- 12 (ніч), розділ 22.5: день народження
+
+    /** Мій день народження: день, місяць, рік (0 — без року). null — не вказано. */
+    fun myBirthday(): Triple<Int, Int, Int>? = store.get("my_bday")?.let { JSONObject(it) }?.let { Triple(it.optInt("d"), it.optInt("m"), it.optInt("y")) }
+    /** Хто бачить: "friends" або "nobody" (від початку). */
+    fun myBirthdayWho(): String = store.get("my_bday_who") ?: "nobody"
+
+    fun setMyBirthday(day: Int, month: Int, year: Int, who: String) {
+        require(month in 1..12 && day in 1..31)
+        store.put("my_bday", JSONObject().put("d", day).put("m", month).put("y", if (year in 1900..2100) year else 0).toString())
+        store.put("my_bday_who", if (who == "friends") "friends" else "nobody")
+        sendBirthdayToFriends()
+    }
+
+    fun clearMyBirthday() { store.put("my_bday", null); sendBirthdayToFriends() }
+
+    private fun sendBirthdayToFriends() {
+        for (c in store.contacts().filter { it.state == "friend" }) try { sendBirthdayTo(c.id) } catch (e: Exception) { }
+        flushOutboxQuietly()
+    }
+
+    /** Дата йде друзям зашифрованою, як фото профілю. «Ніхто» — друзям іде порожньо, і вони її забувають. */
+    private fun sendBirthdayTo(user: String) {
+        val b = myBirthday()
+        val p = basePayload("bday", newMsgId(), System.currentTimeMillis())
+        if (b != null && myBirthdayWho() == "friends") p.put("d", b.first).put("m", b.second).put("y", b.third)
+        else if (store.get("bday_sent_empty_$user") == "1") return
+        queueDirect(user, p.getString("id"), p)
+        store.put("bday_sent_empty_$user", if (p.has("d")) null else "1")
+    }
+
+    fun birthdayOf(user: String): Triple<Int, Int, Int>? = store.get("bday_$user")?.let { JSONObject(it) }?.let { Triple(it.optInt("d"), it.optInt("m"), it.optInt("y")) }
+
+    /** Друзі, у кого сьогодні день народження. 29 лютого в невисокосний рік — 28 лютого. */
+    fun birthdaysOn(day: Int, month: Int, leap: Boolean): List<Contact> = store.contacts().filter { c ->
+        c.state == "friend" && birthdayOf(c.id)?.let { (d, m) -> (d == day && m == month) || (!leap && d == 29 && m == 2 && day == 28 && month == 2) } == true
     }
 
     private fun sendMyPhotoTo(user: String) {
@@ -1525,7 +1705,13 @@ class Messenger(
                 p.optJSONObject("poll")?.let { m.kind = MsgKind.POLL; m.text = it.optString("q"); m.extra = JSONObject(it.toString()).put("votes", JSONObject()) }
                 p.optJSONObject("contact")?.let { m.kind = MsgKind.CONTACT; m.extra = it }
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
+                p.optJSONObject("once")?.takeIf { group == null && it.optString("kind") in ONCE_KINDS }?.let { o ->
+                    m.kind = o.optString("kind"); m.text = o.optString("text"); m.media = Media.fromJson(o.optJSONObject("media"))?.also { it.local = "" }; m.extra.put("once", true)
+                }
+                p.optJSONObject("todo")?.let { m.kind = MsgKind.TODO; m.text = it.optString("t"); m.extra = JSONObject(it.toString()).put("st", JSONObject()) }
                 if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
+                TextFormat.clean(p.optJSONArray("fmt"), m.text.length)?.let { m.extra.put("fmt", it) }
+                p.optString("rq").takeIf { it.isNotBlank() && m.replyTo.isNotEmpty() }?.let { m.extra.put("rq", it.take(500)) }
                 m.topic = p.optString("tp"); m.commentOf = p.optString("cmt")
                 // У каналі учасник може лише коментувати: допис не від адміністратора без «коментар до» не показуємо.
                 val gi = group?.let { store.group(it) }
@@ -1581,6 +1767,24 @@ class Messenger(
                 addSystemMessage(chatId, ttlLine(nameOf(sender), chat.ttl))
                 emit(Event.ChatsChanged)
             }
+            "once_open" -> if (group == null) store.message(chatId, p.optString("target"))?.takeIf { isOnce(it) && it.outgoing }?.let { forgetOnce(it) }
+            "loc_upd" -> store.message(chatId, p.optString("target"))?.takeIf { it.kind == MsgKind.LOCATION && it.sender == sender && liveUntil(it) > 0 }?.let {
+                if (p.optBoolean("stop")) it.extra.put("stopped", true)
+                else {
+                    val at = p.optLong("at", serverTs)
+                    if (at < it.extra.optLong("upd")) return@let
+                    val lat = p.optDouble("lat"); val lon = p.optDouble("lon")
+                    if (lat.isNaN() || lon.isNaN() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return@let
+                    it.extra.put("lat", lat).put("lon", lon).put("acc", p.optDouble("acc", 0.0)).put("upd", at); it.text = mapLink(lat, lon)
+                }
+                store.updateMessage(it); emit(Event.MessagesChanged(chatId))
+            }
+            "todo_mark" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayMark(it, sender) }?.let {
+                if (applyTodoMark(it, p.optString("item"), p.optBoolean("on"), sender, p.optLong("at", serverTs))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
+            }
+            "todo_add" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.TODO && todoMayAdd(it, sender) }?.let {
+                if (applyTodoAdd(it, p.optString("item"), p.optString("x").trim().take(200))) { store.updateMessage(it); emit(Event.MessagesChanged(chatId)) }
+            }
             "vote" -> store.message(chatId, p.getString("target"))?.takeIf { it.kind == MsgKind.POLL }?.let {
                 val votes = it.extra.optJSONObject("votes") ?: JSONObject()
                 val c = p.optJSONArray("c") ?: JSONArray()
@@ -1598,6 +1802,11 @@ class Messenger(
                     store.put("avatar_$sender", f.absolutePath)
                 } catch (x: Exception) { }
                 emit(Event.ContactsChanged); emit(Event.ChatsChanged)
+            }
+            "bday" -> if (group == null && store.contact(sender)?.state == "friend") {
+                val d = p.optInt("d"); val mo = p.optInt("m")
+                store.put("bday_$sender", if (d in 1..31 && mo in 1..12) JSONObject().put("d", d).put("m", mo).put("y", p.optInt("y")).toString() else null)
+                emit(Event.ContactsChanged)
             }
             "topic_new" -> if (group != null) {
                 val g = store.group(group) ?: return
@@ -1663,6 +1872,7 @@ class Messenger(
                 try { fetchProfile(user) } catch (x: IOException) { }
                 ensureDirectChat(user)
                 try { sendMyPhotoTo(user) } catch (x: Exception) { }
+                try { sendBirthdayTo(user) } catch (x: Exception) { }
                 emit(Event.ContactsChanged)
                 emit(Event.FriendAdded(user, c.name, e.optString("via")))
             }
@@ -2067,4 +2277,73 @@ class Messenger(
 
     val socketWanted: Boolean get() = wantSocket
     val socketOpen: Boolean get() = socket != null
+}
+
+/** 12 (ніч), розділ 22.2. */
+const val TODO_MAX = 50
+/** 12 (ніч), розділ 22.3. */
+val ONCE_KINDS = setOf(MsgKind.PHOTO, MsgKind.VIDEO, MsgKind.VOICE)
+data class TodoItem(val id: String, val text: String, val done: Boolean, val by: String)
+
+/** 12 (ніч), розділ 22.6: слова з # у тексті. */
+object Hashtags {
+    private val re = Regex("(?<![\\p{L}\\p{N}_#])#([\\p{L}\\p{N}_]{1,60})")
+    fun find(text: String): List<String> = re.findAll(text).map { "#" + it.groupValues[1] }.distinct().toList()
+}
+
+/**
+ * 12 (ніч), розділ 22.7: оформлення тексту. Частини [початок, кінець, вид]: b — жирний, i — курсив, s — закреслений, h — схований.
+ * Схований текст диктор не читає одразу: замість нього «схований текст».
+ */
+object TextFormat {
+    val KINDS = listOf("b", "i", "s", "h")
+
+    fun clean(fmt: JSONArray?, len: Int): JSONArray? {
+        if (fmt == null || fmt.length() == 0) return null
+        val out = JSONArray()
+        for (i in 0 until minOf(fmt.length(), 200)) {
+            val a = fmt.optJSONArray(i) ?: continue
+            val st = a.optInt(0, -1); val en = a.optInt(1, -1); val k = a.optString(2)
+            if (st < 0 || en > len || st >= en || k !in KINDS) continue
+            out.put(JSONArray().put(st).put(en).put(k))
+        }
+        return out.takeIf { it.length() > 0 }
+    }
+
+    fun parts(fmt: JSONArray?): List<Triple<Int, Int, String>> =
+        if (fmt == null) emptyList() else (0 until fmt.length()).mapNotNull { fmt.optJSONArray(it)?.let { a -> Triple(a.optInt(0), a.optInt(1), a.optString(2)) } }
+
+    /** Текст для диктора: кожен схований шматок — одним словом-заміною. */
+    fun readable(text: String, fmt: JSONArray?, hiddenWord: String): String {
+        val hidden = parts(fmt).filter { it.third == "h" }.sortedBy { it.first }
+        if (hidden.isEmpty()) return text
+        val sb = StringBuilder(); var pos = 0
+        for ((st, en) in hidden.map { it.first to it.second }) {
+            if (en <= pos) continue
+            val s0 = maxOf(st, pos)
+            sb.append(text, pos, s0).append(hiddenWord); pos = en
+        }
+        sb.append(text.substring(minOf(pos, text.length)))
+        return sb.toString()
+    }
+
+    fun hasHidden(fmt: JSONArray?) = parts(fmt).any { it.third == "h" }
+
+    /** Речення для «Відповісти на уривок»: вибирати зручно з диктором, а не протягуванням. */
+    fun sentences(text: String): List<String> {
+        val it = java.text.BreakIterator.getSentenceInstance(); it.setText(text)
+        val out = ArrayList<String>(); var st = it.first(); var en = it.next()
+        while (en != java.text.BreakIterator.DONE) { text.substring(st, en).trim().takeIf { s -> s.isNotEmpty() }?.let(out::add); st = en; en = it.next() }
+        return out
+    }
+}
+
+/** 12 (ніч), 22.9: відстань між двома точками, метри (формула гаверсинусів). */
+object Geo {
+    fun meters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1); val dLon = Math.toRadians(lon2 - lon1)
+        val a = Math.sin(dLat / 2).let { it * it } + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2).let { it * it }
+        return 2 * r * Math.asin(Math.sqrt(a))
+    }
 }

@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 12 (ніч), розділ 22.1: точні нагадування, якщо телефон дозволяє; ні — приблизні. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
@@ -21,6 +23,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
+    <!-- 12 (ніч), розділ 22.9: «Де я зараз», поки людина сама показує своє місце. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <!-- Оновлення (розділ 11): встановлення нової версії поверх поточної -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -37,6 +41,8 @@
         <package android:name="com.google.android.gms"/>
         <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
+        <!-- 12 (ніч), розділ 19: щоб бачити синтезатори мовлення для «Голос у кімнатах». -->
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
 
     <application
@@ -89,6 +95,9 @@
         <activity android:name=".ChatActivity" android:exported="false" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".SettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".LockSettingsActivity" android:exported="false"/>
+        <activity android:name=".RemindersActivity" android:exported="false"/>
+        <service android:name=".LiveLocationService" android:exported="false" android:foregroundServiceType="location"/>
+        <activity android:name=".ViewOnceActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".DevicesActivity" android:exported="false"/>
         <activity android:name=".TfaActivity" android:exported="false"/>
         <activity android:name=".LinkGoogleActivity" android:exported="false" />
@@ -144,6 +153,8 @@
         <activity android:name=".FreeSpaceActivity" android:exported="false"/>
         <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback"/>
         <receiver android:name=".RoomReceiver" android:exported="false"/>
+        <receiver android:name=".ReminderReceiver" android:exported="false"/>
+        <receiver android:name=".BirthdayReceiver" android:exported="false"/>
 
         <provider android:name=".FilesProvider" android:authorities="ua.lastivka.app.files" android:exported="false" android:grantUriPermissions="true"/>
     </application>

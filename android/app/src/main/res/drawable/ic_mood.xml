@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 12 (ніч): усмішка для кнопки «Емодзі», намальована тут (коло, очі, усмішка). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24.0" android:viewportHeight="24.0" android:tint="?android:attr/colorControlNormal">
+  <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="2" android:pathData="M12,3a9,9 0,1 0,0.001 0z"/>
+  <path android:fillColor="#FF000000" android:pathData="M9,8.5a1.5,1.5 0,1 0,0.001 0zM15,8.5a1.5,1.5 0,1 0,0.001 0z"/>
+  <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M7.5,14c1,2 2.6,3 4.5,3s3.5,-1 4.5,-3"/>
+</vector>

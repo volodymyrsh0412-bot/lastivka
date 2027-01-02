@@ -58,3 +58,15 @@ speed, save_alt, headset, call_end, mic_off, volume_up, flip_camera_android, sys
 
 - coat-of-arms (Islomjon Ergashev), MIT: обрис тризуба в темі «Тризуб» (перетворено на точки у Scenes.kt). Текст ліцензії в програмі: res/raw/license_mit_coat.txt.
 - Мелодії mel_*.wav і решта тем — власні (tools/make_melodies.py, Scenes.kt).
+
+## Емодзі (12, ніч)
+
+Назви емодзі п'ятьма мовами (uk, ru, en, pl, de), слова для пошуку і розділи панелі взято з відкритих даних Unicode:
+- CLDR annotations і annotationsDerived — https://github.com/unicode-org/cldr-json (cldr-annotations-full, cldr-annotations-derived-full);
+- emoji-test.txt (Emoji 16.0) — https://github.com/unicode-org/unicodetools (unicodetools/data/emoji/16.0/emoji-test.txt).
+
+Ліцензія: Unicode License V3 (Copyright © Unicode, Inc.). Текст ліцензії в програмі: res/raw/license_unicode.txt, рядок у «Про програму».
+З них зроблено таблицю `assets/emoji/emoji.tsv` скриптом `tools/make_emoji.py`. Самі знаки малює шрифт телефона;
+показуються лише ті, які він уміє намалювати (Paint.hasGlyph). З коду Ніки нічого не взято.
+Значок кнопки «Емодзі» (`ic_mood.xml`) намальований тут. Рухи «Рухомих емодзі» — свій код (EmojiMotion у Emoji.kt),
+чужих анімацій і стікерів немає.

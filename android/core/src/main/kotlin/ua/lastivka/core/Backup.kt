@@ -46,13 +46,17 @@ object Backup {
         return Sizes(msg, voice, photo, files, video)
     }
 
+    /** 12 (ніч): день народження, нотатки про людей, дні народження друзів — теж у копію. */
+    private fun nightKeys(s: ua.lastivka.core.store.Store): List<String> =
+        listOf("my_bday", "my_bday_who") + s.contacts().flatMap { listOf("pnote_" + it.id, "bday_" + it.id) }
+
     private val KV_KEYS = listOf("account", "ed25519", "curve25519", "user_id", "name", "handle", "settings", "has_password", "password_hint", "server_settings")
 
     fun export(m: Messenger, pickleKey: ByteArray, password: String, out: File, opt: Options, memoryKib: Int = 64 * 1024) {
         val s = m.store
         val root = JSONObject().put("format", 1).put("created", System.currentTimeMillis()).put("pickle_key", Crypto.b64(pickleKey))
         val kv = JSONObject()
-        for (k in KV_KEYS) s.get(k)?.let { kv.put(k, it) }
+        for (k in KV_KEYS + nightKeys(s)) s.get(k)?.let { kv.put(k, it) }
         root.put("kv", kv)
         root.put("contacts", JSONArray().also { a -> s.contacts().forEach { a.put(it.toJson()) } })
         root.put("chats", JSONArray().also { a -> s.chats().forEach { a.put(it.toJson()) } })
@@ -62,6 +66,8 @@ object Backup {
         val msgs = JSONArray()
         val media = ArrayList<Triple<String, File, Pair<ByteArray, ByteArray>>>()
         for (x in s.allMessages()) {
+            // 12 (ніч), 22.3: «один раз» не потрапляє в копію.
+            if (x.extra.optBoolean("once")) continue
             val j = x.toJson()
             val local = x.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it) }
             val include = when (x.kind) {
@@ -99,7 +105,7 @@ object Backup {
         val s = m.store
         val root = JSONObject().put("format", 1).put("created", System.currentTimeMillis()).put("pickle_key", Crypto.b64(pickleKey)).put("drive", true)
         val kv = JSONObject()
-        for (k in KV_KEYS) s.get(k)?.let { kv.put(k, it) }
+        for (k in KV_KEYS + nightKeys(s)) s.get(k)?.let { kv.put(k, it) }
         root.put("kv", kv)
         root.put("contacts", JSONArray().also { a -> s.contacts().forEach { a.put(it.toJson()) } })
         root.put("chats", JSONArray().also { a -> s.chats().forEach { a.put(it.toJson()) } })
@@ -108,6 +114,7 @@ object Backup {
         root.put("igs", JSONArray().also { a -> s.allInboundGroupSessions().forEach { a.put(JSONArray(it)) } })
         val msgs = JSONArray()
         for (x in s.allMessages()) {
+            if (x.extra.optBoolean("once")) continue
             val j = x.toJson()
             j.optJSONObject("media")?.let { mj ->
                 mj.put("local", "")
@@ -128,6 +135,7 @@ object Backup {
 
     /** Які файли варто покласти на Диск (за галочками), щоб їх можна було прибрати з телефона. */
     fun mediaForDrive(m: Messenger, opt: Options): List<Message> = m.store.allMessages().filter { x ->
+        if (x.extra.optBoolean("once")) return@filter false
         val f = x.media?.local?.takeIf { it.isNotEmpty() }?.let { File(it) }
         f != null && f.exists() && x.media!!.key.isNotEmpty() && when (x.kind) {
             MsgKind.VOICE -> opt.voice; MsgKind.PHOTO -> opt.photo; MsgKind.FILE -> opt.files; MsgKind.VIDEO -> opt.video; else -> false

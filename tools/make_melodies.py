@@ -185,5 +185,115 @@ def short():
     one("mel_chn_5", .4, [(0, chirp(1400, 900, .16), 1)], .07, False)                                              # Пір'їнка
 
 
+# ---------------------------------------------------------------- 12 (ніч), розділ 23: ще 30 мелодій
+# Старі 30 робляться першими тим самим генератором rng, тож їхні файли не міняються (перевірка: tools/check_melodies.py).
+# Нові — після них, зі своїм генератором, у тому самому дусі. Усі вигадані тут, чужих мелодій немає.
+
+def kalimba(f, d=1.1):
+    t = tt(d); return fade(np.sin(2 * np.pi * f * t) * np.exp(-t * 4.5) + .4 * np.sin(2 * np.pi * f * 5.02 * t) * np.exp(-t * 14) + .15 * np.sin(2 * np.pi * f * 7.9 * t) * np.exp(-t * 25), .002)
+
+
+def glass(f, d=1.4):
+    t = tt(d); return fade(sum(a * np.sin(2 * np.pi * f * m * t) * np.exp(-t * k) for m, a, k in ((1, 1, 2.2), (1.003, .6, 2.4), (3.01, .25, 5), (4.2, .12, 8)) if f * m < R * .45), .003)
+
+
+def wind(d, v=1.0):
+    n = rng.normal(0, 1, int(d * R)); n = np.convolve(n, np.ones(40) / 40, "same")
+    t = tt(d); return fade(n * (.6 + .4 * np.sin(2 * np.pi * .3 * t)) * v, d * .3, d * .3)
+
+
+def calls2():
+    D = 10.0
+    m = Mix(D)                                                             # 11 Ранкова кава
+    mel = "G4 B4 D5 B4 C5 E5 G5 E5 A4 C5 E5 C5 D5 F#5 A5 F#5 "
+    seq(m, marimba, mel * 2, .24)
+    seq(m, pluck, "G2:4 C3:4 A2:4 D3:4 G2:4 C3:4 A2:4 D3:2 G2:2", .24, 0, .7)
+    save("mel_call_11", m.echo(.12, .2).x, .2)
+    m = Mix(D)                                                             # 12 Дзвіночки
+    for s in (0, 2.4, 4.8, 7.2):
+        seq(m, bell, "E6 B5 G#5 E5 - G#5 B5 E6", .14, s, .8)
+        m.add(s, pad(hz("E3"), 2.5), .4); m.add(s + 1.2, glass(hz("B4"), 1.2), .5)
+    save("mel_call_12", m.echo(.2, .25).x, .19)
+    m = Mix(D)                                                             # 13 Степовий вітер
+    m.add(0, wind(D, .4), 1)
+    seq(m, flute, "E5:3 G5 A5:2 B5:4 - A5 G5 E5:2 D5:2 E5:6 - B4 D5 E5:3 G5 A5:2 G5:2 E5:5", .26)
+    for k in range(4): m.add(k * 2.4, pad(hz(("E3", "C3", "D3", "E3")[k]), 2.7), .5)
+    save("mel_call_13", m.echo(.32, .3).x, .19)
+    m = Mix(D)                                                             # 14 Калімба
+    pat = "C5 G4 E5 G4 D5 G4 A5 G4 C5 A4 E5 A4 G5 E5 D5 C5 "
+    seq(m, kalimba, pat * 2, .18)
+    for k, n in enumerate(("C3", "A2", "F2", "G2")): m.add(k * 2.4, pad(hz(n), 2.6), .45)
+    save("mel_call_14", m.echo(.18, .28).x, .2)
+    m = Mix(D)                                                             # 15 Вальс
+    bars = (("D3", "F#4 A4"), ("A2", "E4 G4"), ("B2", "D4 F#4"), ("G2", "D4 G4"))
+    for k in range(12):
+        r, c = bars[k % 4]; t0 = k * .78
+        m.add(t0, pluck(hz(r), .7), .8)
+        for j in (1, 2):
+            for n in c.split(): m.add(t0 + j * .26, box(hz(n), .35), .35)
+    seq(m, marimba, "A5:3 F#5:2 D5 E5:3 C#5:3 D5:2 B4 F#5:3 A5:3 G5:2 F#5 E5:3 D5:3 - A5 B5 A5:2 F#5 D5:6", .26)
+    save("mel_call_15", m.echo(.15, .18).x, .2)
+    m = Mix(D)                                                             # 16 Зоряна ніч
+    for k, (r, c) in enumerate((("D#3", "G3 A#3 D4"), ("C3", "G3 C4 D#4"), ("G#2", "G#3 C4 D#4"), ("A#2", "A#3 D4 F4"))):
+        m.add(k * 2.4, pad(hz(r), 2.8), .8)
+        for n in c.split(): m.add(k * 2.4, pad(hz(n), 2.8), .45)
+    seq(m, glass, "G5 - A#5 - D6 - C6 A#5 - G5 - - D#5 - G5 - A#5 - G5 F5 - D#5 - - F5 - G5 - A#5 - - -", .3, 0, .6)
+    save("mel_call_16", m.echo(.34, .33).x, .18)
+    m = Mix(D)                                                             # 17 Ковзанка
+    for s in (0, 2.5, 5.0, 7.5):
+        m.add(s, chirp(600, 1500, .35), .6); m.add(s + .4, chirp(900, 1900, .3), .5)
+        seq(m, marimba, "E5 G5 C6 G5 E5 C5 D5 E5", .2, s + .8, .9)
+    save("mel_call_17", m.echo(.14, .22).x, .19)
+    m = Mix(D)                                                             # 18 Дятел
+    for s in (0, 3.3, 6.6):
+        for k in range(10): m.add(s + k * .07, marimba(hz("A5"), .12), .6 * (1 - k * .05))
+        seq(m, marimba, "E5 A5 C6 B5 A5 E5 G5 A5:3 - C6 B5 A5 G5 E5:3", .18, s + .9, 1)
+        m.add(s + .9, pluck(hz("A2"), 1.4), .6)
+    save("mel_call_18", m.echo(.1, .15).x, .2)
+    m = Mix(D)                                                             # 19 Світлячки
+    sc = "D6 E6 F#6 A6 B6 D7".split(); t = 0
+    while t < 8.9:
+        n = sc[int(rng.integers(0, 6))]; m.add(t, glass(hz(n), .9), .7); t += (.2, .2, .4, .6)[int(rng.integers(0, 4))]
+    for k, n in enumerate(("D3", "B2", "G2", "A2")): m.add(k * 2.4, pad(hz(n), 2.7), .55)
+    seq(m, kalimba, "D5:2 F#5:2 A5:4 G5:2 F#5:2 E5:4 D5:2 F#5:2 B5:4 A5:8", .3, 0, .6)
+    save("mel_call_19", m.echo(.29, .34).x, .19)
+    m = Mix(D)                                                             # 20 Дорога додому
+    for b, ch in enumerate(("C3 G3 C4 E4 G4 E4 C4 G3", "A2 E3 A3 C4 E4 C4 A3 E3", "F2 C3 F3 A3 C4 A3 F3 C3", "G2 D3 G3 B3 D4 B3 G3 D3")):
+        seq(m, pluck, ch, .3, b * 2.4, .6)
+    seq(m, pluck, "E5:2 D5 C5 D5:2 E5:2 G5:3 E5 D5:2 C5:2 A4:2 C5:2 D5:3 E5 D5:2 C5:4", .3, .0, .6)
+    for k, n in enumerate(("C3", "A2", "F2", "G2")): m.add(k * 2.4, pad(hz(n), 2.6), 1.2); m.add(k * 2.4, pad(hz(n) * 1.5, 2.6), .8)
+    save("mel_call_20", m.echo(.2, .22).x, .2)
+
+
+def short2():
+    def one(name, d, parts, rms, echo=True):
+        m = Mix(d)
+        for at, y, v in parts: m.add(at, y, v)
+        save(name, m.echo(.12, .22, 2).x if echo else m.x, rms)
+    h = hz
+    one("mel_msg_11", .6, [(0, marimba(h("D5"), .3), 1), (.12, marimba(h("A5"), .4), 1)], .22)                    # Крок
+    one("mel_msg_12", .9, [(0, bell(h("G6"), .8, 1.2), 1)], .19)                                                  # Дзень
+    one("mel_msg_13", .8, [(k * .1, kalimba(h(n), .6), 1) for k, n in enumerate("E5 G5 C6".split())], .22)       # Калімба
+    one("mel_msg_14", .6, [(k * .06, flute(h(("C6", "D6")[k % 2]), .06, 0), 1) for k in range(6)], .19)          # Трель
+    one("mel_msg_15", .6, [(0, drop(1300, .12), 1), (.1, box(h("A5"), .4), .8)], .22)                             # Кап
+    one("mel_msg_16", .8, [(k * .07, box(h(n), .5), 1) for k, n in enumerate("C6 E6 G6".split())], .2)            # Світло
+    one("mel_msg_17", .6, [(0, chirp(2600, 3900, .09), 1), (.15, chirp(2600, 3900, .09), 1)], .18)               # Пташка
+    one("mel_msg_18", .4, [(0, synth(h("E5"), .12), 1), (.1, synth(h("B5"), .15), 1)], .22, False)               # Кліп
+    one("mel_msg_19", .6, [(0, chirp(1200, 700, .12), 1), (.15, chirp(700, 1400, .18), 1)], .2)                  # Хвиля
+    one("mel_msg_20", .9, [(0, glass(h("A6"), .8), 1), (.06, box(h("E6"), .5), .6)], .18)                         # Зірочка
+    one("mel_grp_6", .5, [(0, pluck(h("E4"), .4, .99, 3), 1), (.1, pluck(h("B3"), .4, .99, 3), .8)], .13, False)  # Шурхіт
+    one("mel_grp_7", .4, [(0, marimba(h("G3"), .25), 1), (.14, marimba(h("G3"), .25), .8)], .13, False)          # Тук-тук
+    one("mel_grp_8", .4, [(0, chirp(500, 800, .14), 1)], .13, False)                                              # Кулька
+    one("mel_grp_9", .9, [(0, bell(h("D4"), .9, .3), 1)], .13)                                                    # Вечір
+    one("mel_grp_10", .7, [(0, pluck(h("D4"), .6, .99, 3), 1), (.08, pluck(h("A4"), .6, .99, 3), .8)], .14)     # Дві струни
+    one("mel_chn_6", .5, [(0, pad(h("D4"), .5), 1)], .075, False)                                                 # Тінь
+    one("mel_chn_7", .4, [(0, drop(600, .15), 1)], .07, False)                                                    # Крапелька
+    one("mel_chn_8", .5, [(0, box(h("A5"), .5), 1)], .07, False)                                                  # Пелюстка
+    one("mel_chn_9", .9, [(0, bell(h("C5"), .8, .25), 1)], .065)                                                  # Відлуння
+    one("mel_chn_10", .4, [(0, chirp(900, 600, .2), 1)], .07, False)                                              # Зітхання
+
+
 if __name__ == "__main__":
     calls(); short()
+    rng = np.random.default_rng(12)  # нові мелодії — зі своїм генератором, старі вже готові
+    calls2(); short2()

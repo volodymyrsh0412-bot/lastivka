@@ -13,7 +13,7 @@ object WordsEn : WordTable {
         "month_1" to "January", "month_2" to "February", "month_3" to "March", "month_4" to "April", "month_5" to "May", "month_6" to "June",
         "month_7" to "July", "month_8" to "August", "month_9" to "September", "month_10" to "October", "month_11" to "November", "month_12" to "December",
         "msg_deleted" to "Message deleted", "kind_voice" to "voice message", "kind_photo" to "photo", "kind_video" to "video", "kind_file" to "file",
-        "kind_undecryptable" to "could not be decrypted", "kind_poll" to "poll", "kind_location" to "place on the map", "kind_contact" to "contact",
+        "kind_undecryptable" to "could not be decrypted", "kind_poll" to "poll", "live_fallback" to "My live location (updating). To see changes, update Lastivka:", "once_update" to "A view-once photo, video or voice message. To view it, update Lastivka.", "once_kind" to "view once", "once_done" to "viewed", "hidden_text" to "hidden text", "kind_todo" to "to-do list", "todo_update" to "(To tick items, update Lastivka.)", "kind_location" to "place on the map", "kind_contact" to "contact",
         "key_changed" to "The safety key has changed. {name} may have reinstalled the app or has a new phone. Check the safety code.",
         "unknown" to "Unknown",
         "not_sent_friends" to "Not sent: this person accepts messages only from friends.",

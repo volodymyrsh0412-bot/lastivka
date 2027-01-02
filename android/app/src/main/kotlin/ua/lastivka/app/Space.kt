@@ -130,6 +130,13 @@ object PhoneSpace {
  * Біля кожного — «є на Диску» або «лише на телефоні». Від початку позначені лише ті, що є на Диску.
  * Видаляються лише файли на телефоні; текст повідомлень лишається.
  */
+/** Підрахунок для екрана «Звільнити місце»: назва → (усього, тільки на телефоні), від найбільшого. */
+object SpaceParts {
+    fun group(rows: List<Triple<String, Long, Boolean>>): List<Triple<String, Long, Long>> =
+        rows.groupBy { it.first }.map { (k, v) -> Triple(k, v.sumOf { it.second }, v.filter { it.third }.sumOf { it.second }) }
+            .sortedWith(compareByDescending<Triple<String, Long, Long>> { it.second }.thenBy { it.first })
+}
+
 class FreeSpaceActivity : BaseActivity() {
     private class Item(val m: Messenger, val msg: Message, val file: File, val onDrive: Boolean)
     private lateinit var body: LinearLayout
@@ -159,8 +166,15 @@ class FreeSpaceActivity : BaseActivity() {
         return out.sortedWith(compareByDescending<Item> { it.file.length() }.thenBy { it.msg.ts })
     }
 
+    private fun kindName(it: Item) = getString(when (it.msg.kind) { MsgKind.VOICE -> R.string.bk_voice; MsgKind.PHOTO -> R.string.bk_photo; MsgKind.VIDEO -> R.string.bk_video; else -> R.string.bk_files })
+
+    /** Рядки «назва: скільки, з них тільки на цьому телефоні стільки», від найбільшого. */
+    private fun breakdown(list: List<Item>, key: (Item) -> String): List<String> =
+        SpaceParts.group(list.map { Triple(key(it), it.file.length(), !it.onDrive) })
+            .map { (name, all, phone) -> getString(R.string.space_part, name, Attachments.size(this, all), Attachments.size(this, phone)) }
+
     private fun label(it: Item): String {
-        val kind = getString(when (it.msg.kind) { MsgKind.VOICE -> R.string.bk_voice; MsgKind.PHOTO -> R.string.bk_photo; MsgKind.VIDEO -> R.string.bk_video; else -> R.string.bk_files })
+        val kind = kindName(it)
         val name = it.msg.media?.name?.takeIf { n -> n.isNotEmpty() } ?: kind
         val date = android.text.format.DateUtils.formatDateTime(this, it.msg.ts, android.text.format.DateUtils.FORMAT_SHOW_DATE)
         return getString(R.string.space_item, name, Attachments.size(this, it.file.length()), it.m.chatTitle(it.msg.chatId), date,
@@ -174,6 +188,12 @@ class FreeSpaceActivity : BaseActivity() {
         body.addView(sum)
         body.addView(ui.button(getString(R.string.space_delete_chosen)) { deleteChosen() })
         chosen.clear(); chosen.addAll(items.filter { it.onDrive })
+        // 12 (ніч), розділ 20: скільки займає кожен чат і кожен вид файлів, і скільки з того є тільки на цьому телефоні.
+        body.addView(ui.title(getString(R.string.space_by_chat), 17))
+        for (line in breakdown(items) { it.m.chatTitle(it.msg.chatId) }) body.addView(ui.text(line, 16))
+        body.addView(ui.title(getString(R.string.space_by_kind), 17))
+        for (line in breakdown(items) { kindName(it) }) body.addView(ui.text(line, 16))
+        body.addView(ui.title(getString(R.string.space_files_list), 17))
         for (it in items.take(500)) body.addView(ui.check(label(it), it in chosen) { on -> if (on) chosen.add(it) else chosen.remove(it); updateSum() })
         updateSum()
     }

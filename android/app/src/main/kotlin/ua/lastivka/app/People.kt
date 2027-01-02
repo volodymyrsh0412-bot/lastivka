@@ -26,6 +26,7 @@ class ContactActivity : BaseActivity() {
         body.addView(ui.title(c.name))
         if (c.handle.isNotEmpty()) body.addView(ui.text("@" + c.handle, 16, p.text2))
         if (c.about.isNotEmpty()) body.addView(ui.text(c.about))
+        m.birthdayOf(user)?.let { (d, mo, y) -> body.addView(ui.text(getString(R.string.bday_of, Birthdays.text(this, d, mo, y)), 16)) }
         if (c.keyChanged) body.addView(ui.text(getString(R.string.key_changed_long, c.name), 16, p.danger))
         body.addView(ui.space(8))
         body.addView(ui.title(getString(R.string.safety_code), 20))
@@ -44,6 +45,8 @@ class ContactActivity : BaseActivity() {
             task({ m.safetyCode(user) }, { s -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, getString(R.string.share_code_text, c.name, s)), getString(R.string.share_code))) })
         })
         body.addView(ui.space(16))
+        // 12 (ніч), розділ 22.4: нотатка про людину — бачу лише я.
+        body.addView(Night12.noteRow(this, user) { build() })
         body.addView(ui.row(getString(R.string.write), "") { m.ensureDirectChat(user); startActivity(Intent(this, ChatActivity::class.java).putExtra("chat", user)) })
         body.addView(ui.row(getString(if (c.state == "blocked") R.string.unblock else R.string.block), "") {
             if (c.state == "blocked") task({ m.block(user, false) }, { build() })
