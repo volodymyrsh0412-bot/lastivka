@@ -1752,6 +1752,8 @@ D = {
 "live_km": "%1$s km",
 "help_live_title": "Wo ich gerade bin",
 "help_live_text": "«Datei anhängen» › «Wo ich gerade bin (Live-Standort)»: 15 Minuten, eine Stunde oder 8 Stunden. Das Handy fragt nach der Standortberechtigung erst, wenn Sie es einschalten. Die ganze Zeit gibt es eine Benachrichtigung mit «Anhalten», und am Ende endet das Teilen von selbst. Der Standort wird höchstens einmal pro Minute gesendet und nur, wenn Sie sich bewegen.\n\nDer Empfänger hört zum Beispiel «300 Meter von Ihnen entfernt, vor einer Minute aktualisiert» und kann ihn in Karten öffnen. Die Entfernung wird nur berechnet, wenn sein Handy seinen eigenen Standort schon kennt.\n\nDer Server sieht den Standort nicht: er geht verschlüsselt wie eine normale Nachricht.",
+"help_export_title": "Chat in einer Datei speichern",
+"help_export_text": "Im Chat-Menü «Chat in einer Datei speichern»: gesamte Zeit, eine Woche, ein Monat oder ein eigener Zeitraum, mit oder ohne Dateien. Es entsteht ein Archiv: eine Textdatei (Zeit, Name, Text) und ein Ordner mit den Dateien. Es wird dort gespeichert, wo Sie wählen.\n\nDiese Datei ist nicht verschlüsselt: wer sie bekommt, kann den Chat lesen. Nachrichten «einmal ansehen» und verschwindende Nachrichten sind nicht enthalten.",
 }
 PL = {
 'days_n': ('%d Tag', '%d Tage', '%d Tage', '%d Tage'),

@@ -102,7 +102,7 @@ class TextFormatTest {
         val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
         val first = a.sendText(b.userId, "Перше. Друге.")
         b.sync()
-        val fmt = org.json.JSONArray().put(org.json.JSONArray().put(0).put(3).put("b")).put(org.json.JSONArray().put(4).put(8).put("h"))
+        val fmt = org.json.JSONArray().put(org.json.JSONArray().put(0).put(3).put("b")).put(org.json.JSONArray().put(5).put(10).put("h"))
         val r = b.sendText(a.userId, "так, тайна", replyTo = first.msgId, fmt = fmt, quote = "Друге.")
         a.sync()
         val got = a.store.message(b.userId, r.msgId)!!
@@ -133,7 +133,7 @@ class ViewOnceTest {
         fun phone(n: String) = Messenger(ua.lastivka.core.store.MemoryStore(), ua.lastivka.core.net.Api(server), ua.lastivka.core.crypto.Crypto.random(32), java.nio.file.Files.createTempDirectory("l").toFile()).also { it.register(n) }
         val a = phone("А"); val b = phone("Б")
         val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
-        val src = java.io.File.createTempFile("p", ".jpg").apply { writeBytes(ByteArray(2000) { it.toByte() }) }
+        val src = java.io.File.createTempFile("pic", ".jpg").apply { writeBytes(ByteArray(2000) { it.toByte() }) }
         val sent = a.sendMedia(b.userId, ua.lastivka.core.model.MsgKind.PHOTO, src, "image/jpeg", "p.jpg", once = true)
         b.sync()
         val bm = b.store.message(a.userId, sent.msgId)!!

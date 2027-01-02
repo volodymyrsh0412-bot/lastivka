@@ -1752,6 +1752,8 @@ E = {
 "live_km": "%1$s km",
 "help_live_title": "Where I am now",
 "help_live_text": "«Attach a file» › «Where I am now (live location)»: 15 minutes, an hour or 8 hours. The phone asks for location permission only when you turn this on. A notification with a «Stop» button stays the whole time, and at the end sharing stops by itself. The location is sent at most once a minute and only when you move.\n\nThe recipient hears, for example, «300 metres from you, updated a minute ago» and can open it in maps. The distance is counted only if their phone already knows its own location.\n\nThe server does not see the location: it goes encrypted like a normal message.",
+"help_export_title": "Save the chat to a file",
+"help_export_text": "In the chat menu, «Save the chat to a file»: all time, a week, a month or a period you choose, with or without files. You get one archive: a text file (time, name, text) and a folder with the files. It is saved where you choose.\n\nThis file is not encrypted: anyone who gets it can read the chat. «View once» and disappearing messages are not in it.",
 }
 PL = {
 'days_n': ('%d day', '%d days', '%d days', '%d days'),

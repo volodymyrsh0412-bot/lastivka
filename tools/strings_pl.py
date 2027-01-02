@@ -1752,6 +1752,8 @@ P = {
 "live_km": "%1$s km",
 "help_live_title": "Gdzie jestem teraz",
 "help_live_text": "«Dodaj plik» › «Gdzie jestem teraz (na żywo)»: 15 minut, godzina lub 8 godzin. O zgodę na lokalizację telefon pyta dopiero, gdy to włączasz. Cały czas jest powiadomienie z przyciskiem «Zatrzymaj», a na końcu pokazywanie kończy się samo. Miejsce wysyła się najwyżej raz na minutę i tylko gdy się poruszasz.\n\nOdbiorca słyszy np. «300 metrów od ciebie, zaktualizowano minutę temu» i może otworzyć je w mapach. Odległość liczy się tylko, gdy jego telefon zna już swoje miejsce.\n\nSerwer nie widzi miejsca: idzie zaszyfrowane jak zwykła wiadomość.",
+"help_export_title": "Zapisz rozmowę do pliku",
+"help_export_text": "W menu czatu «Zapisz rozmowę do pliku»: cały czas, tydzień, miesiąc albo własny okres, z plikami lub bez. Powstaje jedno archiwum: plik tekstowy (czas, imię, tekst) i folder z plikami. Zapisuje się tam, gdzie wybierzesz.\n\nTen plik nie jest zaszyfrowany: kto go dostanie, przeczyta rozmowę. Nie ma w nim wiadomości «wyświetl raz» ani znikających.",
 }
 PL = {
 'days_n': ('%d dzień', '%d dni', '%d dni', '%d dnia'),

@@ -142,6 +142,9 @@ sourceSets["test"].resources.srcDir(gen.map { it.dir("testconfig") })
 tasks.named("processTestResources") { dependsOn(testConfig) }
 tasks.withType<Test>().configureEach {
     useJUnit()
+    // 12 (ніч): кожен клас перевірок — в окремій JVM. Інакше Robolectric з різними налаштуваннями вантажить бібліотеку шифрування
+    // у другий завантажувач класів, і решта перевірок падає («already loaded in another classloader»).
+    forkEvery = 1
     systemProperty("java.library.path", rootProject.file("../crypto/target/release").absolutePath)
     systemProperty("lastivka.shots", rootProject.file("../build/znimky").absolutePath)
     // Перевірки екранів не звертаються до справжнього сервера.
