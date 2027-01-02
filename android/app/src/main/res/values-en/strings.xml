@@ -1478,8 +1478,8 @@
     <string name="help_lounge_title">Lounge</string>
     <string name="help_lounge_text">The Lounge has rooms for voice conversations, up to four people together.\n\nYou can have one room of your own. Create it with «Create a room» and send the invitation link. Whoever opens the link asks for permission to come in. You allow each person once.\n\nIn the list of rooms, double tap to enter, double tap and hold to hear who is inside. Everything else is in the screen reader actions menu.\n\nAt the bottom of a room, from right to left: «Talk», hold it and speak; «Broadcast», the microphone stays on without holding; «Microphone volume»; «Sound volume».\n\nDouble tap and hold on a person for their volume. Double tap for a message or to block, and for the admin also «Turn off the microphone» and «Remove from the room». Only the admin turns on radio and music.\n\n«Back» takes you out to the hallway. The Home button or a dark screen does not take you out of the room. You can also leave from the notification.\n\nPeople in the room see only your nickname. The admin also sees your Lastivka name. Phones in the room see each other’s internet addresses, and the radio station sees yours.</string>
     <string name="space_title">How much space to give Lastivka</string>
-    <string name="space_phone">On the phone</string>
-    <string name="space_drive">On Google Drive</string>
+    <string name="space_phone">Space on the phone</string>
+    <string name="space_drive">Space on Google Drive</string>
     <string name="space_search_words">Storage and space: on the phone and on Google Drive, in gigabytes</string>
     <string name="space_used_free">Used %1$s, free %2$s</string>
     <string name="space_unlimited">no limit</string>
@@ -1495,7 +1495,7 @@
     <string name="space_90_text">%1$s of %2$s used. You can raise the limit or free up space.</string>
     <string name="space_item">%1$s, %2$s, chat «%3$s», %4$s, %5$s</string>
     <string name="space_on_drive">on Drive</string>
-    <string name="space_phone_only">only on the phone</string>
+    <string name="space_phone_only">Only on this phone</string>
     <string name="space_chosen">Selected %1$s</string>
     <string name="space_delete_chosen">Delete selected from the phone</string>
     <string name="space_nothing_chosen">Nothing is selected.</string>
@@ -1547,6 +1547,10 @@
     <string name="nh_try_key">You can try through the key: choose «Key from Nika» in the settings. We never switch to the key on our own.</string>
     <string name="help_nh_title">Nika helper</string>
     <string name="help_nh_text">If the phone has Nika 872 or newer, you can turn on the helper in «Settings», «Nika». Then photos have «What is in the photo?», voice messages have «Voice to text» through Nika, messages have «Translate», and the chat menu has «Ask Nika». The local model works without internet, nothing leaves the phone. Before the first use through the key, Lastivka warns you. The answer is never sent by itself: you can copy it or insert it into the field. Disappearing and view-once messages are never given to Nika.</string>
+    <string name="space_by_chat">How much each chat takes</string>
+    <string name="space_by_kind">How much each kind of file takes</string>
+    <string name="space_part">%1$s: %2$s, of it only on this phone %3$s</string>
+    <string name="space_files_list">Files, largest first</string>
     <plurals name="days_n">
         <item quantity="one">%d day</item>
         <item quantity="other">%d days</item>

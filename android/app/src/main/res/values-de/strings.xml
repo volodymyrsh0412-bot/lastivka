@@ -1478,8 +1478,8 @@
     <string name="help_lounge_title">Lounge</string>
     <string name="help_lounge_text">Die Lounge hat Räume für Gespräche mit der Stimme, bis zu vier Personen zusammen.\n\nSie können einen eigenen Raum haben. Erstellen Sie ihn mit «Raum erstellen» und senden Sie den Einladungslink. Wer den Link öffnet, bittet um Erlaubnis. Sie erlauben es einmal.\n\nIn der Liste der Räume: Doppeltippen zum Betreten, Doppeltippen und Halten, um zu hören, wer drin ist. Alles andere steht im Aktionsmenü des Bildschirmlesers.\n\nUnten im Raum von rechts nach links: «Sprechen», halten und sprechen; «Dauersenden», das Mikrofon bleibt ohne Halten an; «Mikrofonlautstärke»; «Tonlautstärke».\n\nDoppeltippen und Halten auf einer Person für ihre Lautstärke. Doppeltippen für eine Nachricht oder zum Blockieren, für den Verwalter auch «Mikrofon ausschalten» und «Aus dem Raum entfernen». Radio und Musik schaltet nur der Verwalter ein.\n\n«Zurück» bringt Sie in den Flur. Die Home-Taste oder ein dunkler Bildschirm holen Sie nicht aus dem Raum. Verlassen können Sie ihn auch über die Benachrichtigung.\n\nDie anderen im Raum sehen nur Ihren Spitznamen. Der Verwalter sieht auch Ihren Namen in Ластівка. Die Telefone im Raum sehen die Internetadressen der anderen, der Radiosender sieht Ihre.</string>
     <string name="space_title">Wie viel Platz Ластівка bekommt</string>
-    <string name="space_phone">Auf dem Handy</string>
-    <string name="space_drive">Auf Google Drive</string>
+    <string name="space_phone">Platz auf dem Handy</string>
+    <string name="space_drive">Platz auf Google Drive</string>
     <string name="space_search_words">Speicher und Platz: auf dem Handy und auf Google Drive, in Gigabyte</string>
     <string name="space_used_free">Belegt %1$s, frei %2$s</string>
     <string name="space_unlimited">ohne Grenze</string>
@@ -1495,7 +1495,7 @@
     <string name="space_90_text">%1$s von %2$s belegt. Sie können die Grenze erhöhen oder Platz freigeben.</string>
     <string name="space_item">%1$s, %2$s, Chat «%3$s», %4$s, %5$s</string>
     <string name="space_on_drive">auf Drive</string>
-    <string name="space_phone_only">nur auf dem Handy</string>
+    <string name="space_phone_only">Nur auf diesem Handy</string>
     <string name="space_chosen">Ausgewählt %1$s</string>
     <string name="space_delete_chosen">Ausgewählte vom Handy löschen</string>
     <string name="space_nothing_chosen">Nichts ausgewählt.</string>
@@ -1547,6 +1547,10 @@
     <string name="nh_try_key">Sie können es über den Schlüssel versuchen: Wählen Sie «Schlüssel aus Nika» in den Einstellungen. Von selbst wechseln wir nie zum Schlüssel.</string>
     <string name="help_nh_title">Nika-Helfer</string>
     <string name="help_nh_text">Wenn auf dem Handy Nika 872 oder neuer ist, können Sie den Helfer unter «Einstellungen», «Nika» einschalten. Dann gibt es beim Foto «Was ist auf dem Foto?», bei der Sprachnachricht «Sprache in Text» über Nika, bei der Nachricht «Übersetzen» und im Chatmenü «Nika fragen». Das lokale Modell arbeitet ohne Internet, nichts verlässt das Handy. Vor der ersten Nutzung über den Schlüssel warnt Ластівка. Die Antwort wird nie von selbst gesendet, Sie können sie kopieren oder ins Feld einfügen. Verschwindende Nachrichten und «einmal ansehen» bekommt Nika nie.</string>
+    <string name="space_by_chat">Wie viel die Chats belegen</string>
+    <string name="space_by_kind">Wie viel die Dateiarten belegen</string>
+    <string name="space_part">%1$s: %2$s, davon nur auf diesem Handy %3$s</string>
+    <string name="space_files_list">Dateien, die größten zuerst</string>
     <plurals name="days_n">
         <item quantity="one">%d Tag</item>
         <item quantity="few">%d Tage</item>
