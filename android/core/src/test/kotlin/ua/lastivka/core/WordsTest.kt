@@ -47,6 +47,7 @@ class WordsTest {
     private val NEW = linkedMapOf(
         "be" to listOf("many", "one", "few", "many", "many", "one", "few", "one"),
         "lt" to listOf("other", "one", "few", "few", "other", "one", "few", "one"),
+        "lv" to listOf("zero", "one", "other", "other", "zero", "one", "other", "one"),
     )
     private val nums = listOf(0, 1, 2, 5, 11, 21, 22, 101)
 
@@ -79,6 +80,16 @@ class WordsTest {
         assertEquals("sausio 1", Phrase.date(at1420, now, false))
         assertEquals("Vakar", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
         assertEquals("14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
+    }
+
+    @Test fun latvian() {
+        Words.lang = "lv"
+        assertEquals("pirms 22 minūtēm", wn("min_ago", 22))
+        assertEquals("pirms 21 minūtes", wn("min_ago", 21))
+        assertEquals("pirms 11 minūtēm", wn("min_ago", 11))
+        assertEquals("1. janvāris", Phrase.date(at1420, now, false))
+        assertEquals("Vakar", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
+        assertEquals("Pulksten 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
     }
 
     @Test fun missingLanguageOrKeyFallsBackToEnglish() {
