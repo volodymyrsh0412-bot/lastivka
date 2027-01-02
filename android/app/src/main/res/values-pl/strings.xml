@@ -95,10 +95,10 @@
     <string name="mel_for_msg">do wiadomości</string>
     <string name="mel_for_grp">miękka, do grup</string>
     <string name="mel_for_chn">cicha, do kanałów</string>
-    <string name="mel_names_call">Świt|Fujarka w Karpatach|Pozytywka|Stary telefon|Świergot jaskółki|Kobza|Wesoły taniec|Spokojna rzeka|Wieczorne miasto|Krople deszczu</string>
-    <string name="mel_names_msg">Kropla|Kryształ|Dwie nuty|Fujarka|Ksylofon|Jaskółka|Struna|Bąbelki|Akord|Iskra</string>
-    <string name="mel_names_grp">Ciche stukanie|Miękki dzwon|Deseczka|Niska struna|Dwie krople</string>
-    <string name="mel_names_chn">Oddech|Cicha nuta|Szept struny|Daleki dzwon|Piórko</string>
+    <string name="mel_names_call">Świt|Fujarka w Karpatach|Pozytywka|Stary telefon|Świergot jaskółki|Kobza|Wesoły taniec|Spokojna rzeka|Wieczorne miasto|Krople deszczu|Poranna kawa|Dzwoneczki|Wiatr ze stepu|Kalimba|Walc|Gwiaździsta noc|Lodowisko|Dzięcioł|Świetliki|Droga do domu</string>
+    <string name="mel_names_msg">Kropla|Kryształ|Dwie nuty|Fujarka|Ksylofon|Jaskółka|Struna|Bąbelki|Akord|Iskra|Krok|Dzyń|Kalimba|Tryl|Kap|Światło|Ptaszek|Klik|Fala|Gwiazdka</string>
+    <string name="mel_names_grp">Ciche stukanie|Miękki dzwon|Deseczka|Niska struna|Dwie krople|Szelest|Puk-puk|Balonik|Wieczór|Dwie struny</string>
+    <string name="mel_names_chn">Oddech|Cicha nuta|Szept struny|Daleki dzwon|Piórko|Cień|Kropelka|Płatek|Echo|Westchnienie</string>
     <string name="call_failed_video">W tej sieci wideo się nie łączy.</string>
     <string name="call_failed_video_in">W tej sieci wideo się nie łączy. %1$s może zadzwonić ponownie, tylko głosowo.</string>
     <string name="video_voice_q">W tej sieci wideo się nie łączy. Kontynuować głosowo?</string>

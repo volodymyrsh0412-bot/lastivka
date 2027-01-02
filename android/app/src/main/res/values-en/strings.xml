@@ -95,10 +95,10 @@
     <string name="mel_for_msg">for messages</string>
     <string name="mel_for_grp">soft, for groups</string>
     <string name="mel_for_chn">quiet, for channels</string>
-    <string name="mel_names_call">Dawn|Flute in the Carpathians|Music box|Old telephone|Swallow song|Kobza|Merry dance|Calm river|Evening city|Raindrops</string>
-    <string name="mel_names_msg">Drop|Crystal|Two notes|Flute|Xylophone|Swallow|String|Bubbles|Chord|Spark</string>
-    <string name="mel_names_grp">Soft knock|Mellow bell|Wood block|Low string|Two drops</string>
-    <string name="mel_names_chn">Breath|Quiet note|Whispering string|Distant bell|Feather</string>
+    <string name="mel_names_call">Dawn|Flute in the Carpathians|Music box|Old telephone|Swallow song|Kobza|Merry dance|Calm river|Evening city|Raindrops|Morning coffee|Little bells|Steppe wind|Kalimba|Waltz|Starry night|Ice rink|Woodpecker|Fireflies|Road home</string>
+    <string name="mel_names_msg">Drop|Crystal|Two notes|Flute|Xylophone|Swallow|String|Bubbles|Chord|Spark|Step|Ding|Kalimba|Trill|Plip|Light|Little bird|Click|Wave|Little star</string>
+    <string name="mel_names_grp">Soft knock|Mellow bell|Wood block|Low string|Two drops|Rustle|Knock-knock|Balloon|Evening|Two strings</string>
+    <string name="mel_names_chn">Breath|Quiet note|Whispering string|Distant bell|Feather|Shadow|Droplet|Petal|Echo|Sigh</string>
     <string name="call_failed_video">Video cannot connect on this network.</string>
     <string name="call_failed_video_in">Video cannot connect on this network. %1$s may call back with voice only.</string>
     <string name="video_voice_q">Video cannot connect on this network. Continue with voice only?</string>

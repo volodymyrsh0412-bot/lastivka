@@ -95,10 +95,10 @@
     <string name="mel_for_msg">für Nachrichten</string>
     <string name="mel_for_grp">sanft, für Gruppen</string>
     <string name="mel_for_chn">leise, für Kanäle</string>
-    <string name="mel_names_call">Morgendämmerung|Flöte in den Karpaten|Spieluhr|Altes Telefon|Schwalbengezwitscher|Kobsa|Fröhlicher Tanz|Ruhiger Fluss|Abendliche Stadt|Regentropfen</string>
-    <string name="mel_names_msg">Tropfen|Kristall|Zwei Noten|Flöte|Xylofon|Schwalbe|Saite|Bläschen|Akkord|Funke</string>
-    <string name="mel_names_grp">Leises Klopfen|Sanfte Glocke|Holzbrettchen|Tiefe Saite|Zwei Tropfen</string>
-    <string name="mel_names_chn">Atem|Leise Note|Flüsternde Saite|Ferne Glocke|Feder</string>
+    <string name="mel_names_call">Morgendämmerung|Flöte in den Karpaten|Spieluhr|Altes Telefon|Schwalbengezwitscher|Kobsa|Fröhlicher Tanz|Ruhiger Fluss|Abendliche Stadt|Regentropfen|Morgenkaffee|Glöckchen|Steppenwind|Kalimba|Walzer|Sternennacht|Eisbahn|Specht|Glühwürmchen|Heimweg</string>
+    <string name="mel_names_msg">Tropfen|Kristall|Zwei Noten|Flöte|Xylofon|Schwalbe|Saite|Bläschen|Akkord|Funke|Schritt|Ding|Kalimba|Triller|Plopp|Licht|Vögelchen|Klick|Welle|Sternchen</string>
+    <string name="mel_names_grp">Leises Klopfen|Sanfte Glocke|Holzbrettchen|Tiefe Saite|Zwei Tropfen|Rascheln|Klopf-klopf|Ballon|Abend|Zwei Saiten</string>
+    <string name="mel_names_chn">Atem|Leise Note|Flüsternde Saite|Ferne Glocke|Feder|Schatten|Tröpfchen|Blütenblatt|Echo|Seufzer</string>
     <string name="call_failed_video">In diesem Netz kommt keine Videoverbindung zustande.</string>
     <string name="call_failed_video_in">In diesem Netz kommt keine Videoverbindung zustande. %1$s kann noch einmal ohne Video anrufen.</string>
     <string name="video_voice_q">In diesem Netz kommt keine Videoverbindung zustande. Nur mit Ton weitermachen?</string>

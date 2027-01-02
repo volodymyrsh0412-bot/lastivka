@@ -121,10 +121,11 @@ class ChannelBook(private val ctx: Context) {
  * Зберігається адреса з назвою файлу, а не номером: номери змінюються від збірки до збірки.
  */
 object Melodies {
-    val CALL = (1..10).map { "mel_call_$it" }
-    val MSG = (1..10).map { "mel_msg_$it" }
-    val GROUP = (1..5).map { "mel_grp_$it" }
-    val CHANNEL = (1..5).map { "mel_chn_$it" }
+    // 12 (ніч), розділ 23: ще 30 мелодій дописано в кінець, старі номери не змінилися.
+    val CALL = (1..20).map { "mel_call_$it" }
+    val MSG = (1..20).map { "mel_msg_$it" }
+    val GROUP = (1..10).map { "mel_grp_$it" }
+    val CHANNEL = (1..10).map { "mel_chn_$it" }
     /** Спершу ті, що зроблені для цього виду. */
     fun list(type: String): List<String> = when (type) {
         "call" -> CALL + MSG + GROUP + CHANNEL; "group", "comment" -> GROUP + MSG + CHANNEL + CALL; "channel" -> CHANNEL + GROUP + MSG + CALL; else -> MSG + GROUP + CHANNEL + CALL
