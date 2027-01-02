@@ -426,12 +426,40 @@ class ScreensTest {
     @Test fun estonianLanguage() = languageScreens(Lang.ET, "et", "Vestlused")
     @Test fun czechLanguage() = languageScreens(Lang.CS, "cs", "Chaty")
     @Test fun slovakLanguage() = languageScreens(Lang.SK, "sk", "Chaty")
+    @Test fun slovenianLanguage() = languageScreens(Lang.SL, "sl", "Klepeti")
+
+    /** 13: шрифт і в налаштуваннях самої програми (Lang.applyToApp тримає власну копію), інакше вікна беруть старий. */
+    @Suppress("DEPRECATION")
+    private fun appFontScale(f: Float) {
+        for (res in listOf(android.content.res.Resources.getSystem(), app().resources)) {
+            val cfg = android.content.res.Configuration(res.configuration); cfg.fontScale = f
+            res.updateConfiguration(cfg, res.displayMetrics)
+        }
+    }
 
     private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)
         val cut = ArrayList<String>()
         try {
             Lang.set(app(), lang)
+            // Найбільший шрифт телефона: назви вкладок мають влазити.
+            // 13: найбільший шрифт знімаємо першим, до інших вікон: Robolectric запам'ятовує налаштування першого відкритого вікна,
+            // і пізніше ввімкнений шрифт діяв не в кожній мові.
+            RuntimeEnvironment.setFontScale(2.0f)
+            appFontScale(2.0f)
+            val big = open(MainActivity::class.java); assertTrue("найбільший шрифт не ввімкнувся ($code)", big.resources.configuration.fontScale > 1.5f); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
+            val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
+            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
+            // Кнопки розмови на найбільшому шрифті лише знімаємо: чотири кнопки в ряд не вміщують слово з 8 літер навіть українською
+            // («Мікрофон»), це будова екрана, а не переклад (завдання 13 її не міняє).
+            val bigCall = open(CallActivity::class.java); shot(bigCall, "mova-$code-6-naibilshyi-shryft-rozmova")
+            Calls.preview(Calls.State.IDLE, "", false, app())
+            val bigSet = open(SettingsActivity::class.java, Intent().putExtra("section", 8)); shot(bigSet, "mova-$code-6-naibilshyi-shryft-mova"); cut += cutTexts(bigSet, "налаштування мови, найбільший шрифт")
+            val bigEmoji = open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa"))
+            findByDesc(bigEmoji.window.decorView, app().getString(R.string.emoji_button))?.performClick(); idle()
+            shot(bigEmoji, "mova-$code-6-naibilshyi-shryft-emodzi"); cut += cutTexts(bigEmoji, "емодзі, найбільший шрифт")
+            RuntimeEnvironment.setFontScale(1.0f)
+            appFontScale(1.0f)
             val main = open(MainActivity::class.java)
             waitText(main, firstTab)
             assertEquals(code, ua.lastivka.core.Words.lang)
@@ -452,23 +480,7 @@ class ScreensTest {
             Calls.preview(Calls.State.RINGING_IN, "irynaaaa", false, app())
             val inc = open(CallActivity::class.java); shot(inc, "mova-$code-5-vkhidnyi"); cut += cutTexts(inc, "вхідний дзвінок")
             Calls.preview(Calls.State.IDLE, "", false, app())
-            // Найбільший шрифт телефона: назви вкладок мають влазити.
-            RuntimeEnvironment.setFontScale(2.0f)
-            // 13: програма тримає власну копію налаштувань (мова); без цього найбільший шрифт діяв не в кожній мові.
-            app().resources.configuration.fontScale = 2.0f
-            Lang.applyToApp(app(), lang)
-            val big = open(MainActivity::class.java); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
-            val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
-            Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
-            // Кнопки розмови на найбільшому шрифті лише знімаємо: чотири кнопки в ряд не вміщують слово з 8 літер навіть українською
-            // («Мікрофон»), це будова екрана, а не переклад (завдання 13 її не міняє).
-            val bigCall = open(CallActivity::class.java); shot(bigCall, "mova-$code-6-naibilshyi-shryft-rozmova")
-            Calls.preview(Calls.State.IDLE, "", false, app())
-            val bigSet = open(SettingsActivity::class.java, Intent().putExtra("section", 8)); shot(bigSet, "mova-$code-6-naibilshyi-shryft-mova"); cut += cutTexts(bigSet, "налаштування мови, найбільший шрифт")
-            val bigEmoji = open(ChatActivity::class.java, Intent().putExtra("chat", "irynaaaa"))
-            findByDesc(bigEmoji.window.decorView, app().getString(R.string.emoji_button))?.performClick(); idle()
-            shot(bigEmoji, "mova-$code-6-naibilshyi-shryft-emodzi"); cut += cutTexts(bigEmoji, "емодзі, найбільший шрифт")
-        } finally { RuntimeEnvironment.setFontScale(1.0f); Calls.preview(Calls.State.IDLE, "", false, app()); Lang.set(app(), Lang.UK) }
+        } finally { RuntimeEnvironment.setFontScale(1.0f); appFontScale(1.0f); Calls.preview(Calls.State.IDLE, "", false, app()); Lang.set(app(), Lang.UK) }
         assertEquals("uk", ua.lastivka.core.Words.lang)
         assertTrue("Обрізані написи ($code):\n" + cut.joinToString("\n"), cut.isEmpty())
         report()
