@@ -25,6 +25,7 @@ class LanguagesTest {
         "lt" to listOf("0 dienų", "1 diena", "2 dienos", "5 dienos", "11 dienų", "21 diena", "22 dienos", "101 diena"),
         "lv" to listOf("0 dienas", "1 diena", "2 dienas", "5 dienas", "11 dienas", "21 diena", "22 dienas", "101 diena"),
         "et" to listOf("0 päeva", "1 päev", "2 päeva", "5 päeva", "11 päeva", "21 päeva", "22 päeva", "101 päeva"),
+        "cs" to listOf("0 dní", "1 den", "2 dny", "5 dní", "11 dní", "21 dní", "22 dní", "101 dní"),
     )
 
     @After fun back() { Lang.set(app(), Lang.UK) }
