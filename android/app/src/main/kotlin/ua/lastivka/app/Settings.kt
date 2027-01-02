@@ -49,7 +49,8 @@ object SettingsMenu {
         R.string.tfa_title to TfaActivity::class.java, R.string.hacked_title to HackedActivity::class.java, R.string.accounts_title to AccountsActivity::class.java,
         R.string.set_language to 8, R.string.set_help to 9, R.string.privacy_policy to 9, R.string.nh_title to 7, R.string.help_nh_title to 9,
         R.string.call_log_title to CallLogActivity::class.java, R.string.calls_clear to CallLogActivity::class.java, R.string.help_lounge_title to 9,
-        R.string.room_tts_title to 10, R.string.room_tts_engine to 10, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
+        R.string.room_tts_title to 10, R.string.room_tts_engine to 10,
+        R.string.emoji_settings to 3, R.string.emoji_auto_setting to 3, R.string.emoji_speed to 3, R.string.emoji_motion to 3, R.string.help_emoji_title to 9, R.string.set_lounge to 10, R.string.help_room_tts_title to 9,
     )
 
     private fun open(a: BaseActivity, target: Any) {
@@ -311,6 +312,14 @@ class SettingsActivity : BaseActivity() {
         check("open_in_app", true, R.string.open_in_app)
         check("share_button_a11y", false, R.string.share_button_a11y)
         body.addView(ui.text(getString(R.string.share_button_a11y_sub), 15, p.text2))
+        // 12 (ніч), розділ 21.6–21.7: «Емодзі». Від початку нічого само не рухається.
+        body.addView(ui.text(getString(R.string.emoji_settings), 18).apply { setTypeface(null, android.graphics.Typeface.BOLD); if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true; setPadding(0, ui.dp(16), 0, ui.dp(4)) })
+        check("emoji_auto", false, R.string.emoji_auto_setting)
+        body.addView(ui.text(getString(R.string.emoji_auto_explain), 15, p.text2))
+        body.addView(ui.slider(getString(R.string.emoji_speed), 9, (m.setting("emoji_speed", "5").toIntOrNull() ?: 5) - 1,
+            { getString(R.string.emoji_speed_n, it + 1, getString(if (it < 4) R.string.emoji_speed_slow else R.string.emoji_speed_fast)) }) { m.setSetting("emoji_speed", (it + 1).toString()) })
+        check("emoji_motion", false, R.string.emoji_motion)
+        body.addView(ui.text(getString(R.string.emoji_motion_explain), 15, p.text2))
     }
 
     /** Список швидких відповідей: торкнутися, щоб прибрати; останній пункт — додати свою. */
@@ -410,6 +419,7 @@ class SettingsActivity : BaseActivity() {
     private fun help() {
         body.addView(ui.row(getString(R.string.manual), "") { info(getString(R.string.manual), getString(R.string.manual_text)) })
         body.addView(ui.row(getString(R.string.help_lounge_title), "") { info(getString(R.string.help_lounge_title), getString(R.string.help_lounge_text)) })
+        body.addView(ui.row(getString(R.string.help_emoji_title), "") { info(getString(R.string.help_emoji_title), getString(R.string.help_emoji_text)) })
         body.addView(ui.row(getString(R.string.help_room_tts_title), "") { info(getString(R.string.help_room_tts_title), getString(R.string.help_room_tts_text)) })
         body.addView(ui.row(getString(R.string.help_nh_title), "") { info(getString(R.string.help_nh_title), getString(R.string.help_nh_text)) })
         body.addView(ui.row(getString(R.string.call_explain_title), "") { info(getString(R.string.call_explain_title), getString(R.string.call_explain)) })

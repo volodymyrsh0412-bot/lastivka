@@ -235,13 +235,15 @@ val linkRes by tasks.registering(Exec::class) {
     val resZip = work.map { it.file("res.zip") }
     val baseApk = work.map { it.file("base.apk") }
     val rDir = gen.map { it.dir("r") }
-    inputs.file(manifest); inputs.file(resZip); inputs.property("build", buildNumber)
+    // 12 (ніч): файли програми (таблиця емодзі) — папка assets.
+    val assetsDir = file("src/main/assets")
+    inputs.file(manifest); inputs.file(resZip); inputs.property("build", buildNumber); inputs.dir(assetsDir)
     outputs.file(baseApk); outputs.dir(rDir)
     doFirst { rDir.get().asFile.mkdirs() }
     commandLine(tool("aapt2", "aapt2"), "link", "-I", frameworkRes, "--manifest", manifest.absolutePath,
         "--min-sdk-version", "26", "--target-sdk-version", "35",
         "--version-code", buildNumber.toString(), "--version-name", buildNumber.toString(),
-        "--auto-add-overlay", "--no-version-vectors",
+        "--auto-add-overlay", "--no-version-vectors", "-A", assetsDir.absolutePath,
         "-o", baseApk.get().asFile.absolutePath, "--java", rDir.get().asFile.absolutePath, resZip.get().asFile.absolutePath, work.get().file("netsec.zip").asFile.absolutePath)
 }
 

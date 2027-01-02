@@ -3,4 +3,5 @@
     <item name="call_cell_color" type="id"/>
     <item name="msg_row" type="id"/>
     <item name="msg_play" type="id"/>
+    <item type="id" name="emoji_tone_action"/>
 </resources>

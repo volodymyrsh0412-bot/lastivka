@@ -45,6 +45,7 @@ class ChatActivity : BaseActivity() {
     private lateinit var input: EditText
     private lateinit var actionBtn: ImageButton
     private lateinit var attachBtn: ImageButton
+    private lateinit var emojiPanel: EmojiPanel
     private lateinit var subtitle: TextView
     private lateinit var announcer: TextView
     private lateinit var replyBar: LinearLayout
@@ -139,6 +140,9 @@ class ChatActivity : BaseActivity() {
         root.addView(previewBar)
         val bottom = bottomBar()
         root.addView(bottom)
+        // 12 (ніч), розділ 21: панель емодзі на місці клавіатури.
+        emojiPanel = EmojiPanel(this, input)
+        root.addView(emojiPanel.view)
         // Канал (Е): підписник не пише дописів — замість поля пояснення, як коментувати.
         m.store.group(chatId)?.takeIf { it.channel && !it.isAdmin(m.userId) }?.let {
             bottom.visibility = View.GONE
@@ -148,6 +152,12 @@ class ChatActivity : BaseActivity() {
         input.setText(m.store.chat(chatId)?.draft ?: "")
         app.main.postDelayed({ handleNika(intent) }, 600)
         if (intent.getBooleanExtra("extra_menu", false)) app.main.postDelayed({ if (!isFinishing) moreMenu() }, 400)
+    }
+
+    @Deprecated("Activity.onBackPressed")
+    override fun onBackPressed() {
+        if (::emojiPanel.isInitialized && emojiPanel.isShown) { emojiPanel.hide(); return }
+        @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     override fun onNewIntent(i: Intent) {
@@ -697,7 +707,10 @@ class ChatActivity : BaseActivity() {
         val bar = ui.horizontal().apply { setBackgroundColor(p.surface); setPadding(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6)) }
         attachBtn = ui.icon(R.drawable.ic_attach_file, getString(R.string.attach), p.blue) { attach() }
         bar.addView(attachBtn)
+        bar.addView(ui.icon(R.drawable.ic_mood, getString(R.string.emoji_button), p.blue) { if (emojiPanel.isShown) emojiPanel.hide() else emojiPanel.show() })
         input = ui.input(getString(R.string.message_field), multiline = true).apply {
+            // Торкнулися поля — повертається клавіатура, панель емодзі ховається.
+            setOnClickListener { if (emojiPanel.isShown) { emojiPanel.hide(); getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(this, 0) } }
             contentDescription = getString(R.string.message_field); maxLines = 6
             textSize = (14 + m.setting("text_size", "4").toInt() * 2).toFloat()
             imeOptions = if (m.settingBool("enter_sends", false)) EditorInfo.IME_ACTION_SEND else EditorInfo.IME_ACTION_NONE
@@ -1294,8 +1307,15 @@ class ChatActivity : BaseActivity() {
         val emojis = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
         val names = listOf(R.string.r_like, R.string.r_heart, R.string.r_laugh, R.string.r_wow, R.string.r_sad, R.string.r_thanks).map { getString(it) }
         val mine = msg.reactions.optString(m.userId)
-        val items = emojis.mapIndexed { i, e -> "$e ${names[i]}" } + if (mine.isNotEmpty()) listOf(getString(R.string.remove_reaction)) else emptyList()
-        choose(getString(R.string.react), items) { i -> bg { m.react(msg, if (i < emojis.size) emojis[i] else "") } }
+        // 12 (ніч), розділ 21.8: шість теперішніх першими, далі «Інші емодзі» — будь-який з панелі.
+        val items = emojis.mapIndexed { i, e -> "$e ${names[i]}" } + getString(R.string.emoji_more_reactions) + if (mine.isNotEmpty()) listOf(getString(R.string.remove_reaction)) else emptyList()
+        choose(getString(R.string.react), items) { i ->
+            when {
+                i < emojis.size -> bg { m.react(msg, emojis[i]) }
+                i == emojis.size -> EmojiPicker.show(this) { e -> bg { m.react(msg, e) } }
+                else -> bg { m.react(msg, "") }
+            }
+        }
     }
 
     // ---------- опис повідомлення для диктора: хто, текст, час, прочитано чи ні
@@ -1421,6 +1441,8 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
                 text = when (msg.kind) { MsgKind.POLL -> Extras.pollText(a, msg).replace("; ", "\n"); MsgKind.CONTACT -> a.getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p")); else -> a.getString(R.string.location_desc) }
                 this.textSize = ts; setTextColor(p.text) })
             else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
+                // 12 (ніч), розділ 21.7: одне емодзі в повідомленні трохи рухається, якщо людина це ввімкнула.
+                if (EmojiMotion.allowed(a, m)) EmojiText.single(msg.text)?.let { e -> EmojiMotion.attach(this, e) }
                 // Посилання видно (підкреслені), але відкриваються через меню повідомлення — так зручно і з диктором.
                 if (Links.find(msg.text).isNotEmpty()) { android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS); movementMethod = null; isClickable = false; isFocusable = false; isLongClickable = false } })
         }
