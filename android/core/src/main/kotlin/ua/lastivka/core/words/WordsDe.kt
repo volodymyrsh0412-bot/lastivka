@@ -13,7 +13,7 @@ object WordsDe : WordTable {
         "month_1" to "Januar", "month_2" to "Februar", "month_3" to "März", "month_4" to "April", "month_5" to "Mai", "month_6" to "Juni",
         "month_7" to "Juli", "month_8" to "August", "month_9" to "September", "month_10" to "Oktober", "month_11" to "November", "month_12" to "Dezember",
         "msg_deleted" to "Nachricht gelöscht", "kind_voice" to "Sprachnachricht", "kind_photo" to "Foto", "kind_video" to "Video", "kind_file" to "Datei",
-        "kind_undecryptable" to "konnte nicht entschlüsselt werden", "kind_poll" to "Umfrage", "kind_todo" to "Aufgabenliste", "todo_update" to "(Um Punkte abzuhaken, aktualisieren Sie Lastivka.)", "kind_location" to "Ort auf der Karte", "kind_contact" to "Kontakt",
+        "kind_undecryptable" to "konnte nicht entschlüsselt werden", "kind_poll" to "Umfrage", "hidden_text" to "versteckter Text", "kind_todo" to "Aufgabenliste", "todo_update" to "(Um Punkte abzuhaken, aktualisieren Sie Lastivka.)", "kind_location" to "Ort auf der Karte", "kind_contact" to "Kontakt",
         "key_changed" to "Der Sicherheitsschlüssel von {name} hat sich geändert. Vielleicht wurde die App neu installiert oder es ist ein neues Handy. Prüfe den Sicherheitscode.",
         "unknown" to "Unbekannt",
         "not_sent_friends" to "Nicht gesendet: Diese Person nimmt nur Nachrichten von Freunden an.",

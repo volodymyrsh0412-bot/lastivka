@@ -14,7 +14,7 @@ object WordsUk : WordTable {
         "month_1" to "січня", "month_2" to "лютого", "month_3" to "березня", "month_4" to "квітня", "month_5" to "травня", "month_6" to "червня",
         "month_7" to "липня", "month_8" to "серпня", "month_9" to "вересня", "month_10" to "жовтня", "month_11" to "листопада", "month_12" to "грудня",
         "msg_deleted" to "Повідомлення видалено", "kind_voice" to "голосове", "kind_photo" to "фото", "kind_video" to "відео", "kind_file" to "файл",
-        "kind_undecryptable" to "не вдалося розшифрувати", "kind_poll" to "опитування", "kind_todo" to "список справ", "todo_update" to "(Щоб позначати пункти, оновіть Ластівку.)", "kind_location" to "місце на мапі", "kind_contact" to "контакт",
+        "kind_undecryptable" to "не вдалося розшифрувати", "kind_poll" to "опитування", "hidden_text" to "схований текст", "kind_todo" to "список справ", "todo_update" to "(Щоб позначати пункти, оновіть Ластівку.)", "kind_location" to "місце на мапі", "kind_contact" to "контакт",
         "key_changed" to "Ключ безпеки змінився. Можливо, {name} перевстановив програму або має новий телефон. Перевірте код безпеки.",
         "unknown" to "Невідомий",
         "not_sent_friends" to "Не надіслано: ця людина приймає повідомлення лише від друзів.",

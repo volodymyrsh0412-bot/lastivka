@@ -58,6 +58,8 @@ class ChatActivity : BaseActivity() {
     private var earRecording = false
     private lateinit var recordTime: TextView
     private var replyTo: Message? = null
+    private var replyQuote = ""                       // 12 (ніч), 22.7: відповідь на уривок
+    internal val revealed = HashSet<String>()         // повідомлення, де відкрили схований текст
     /** 11.6: повідомлення, на якому стоїть фокус диктора. */
     private var a11yMsg: String? = null
     private var editing: Message? = null
@@ -716,6 +718,18 @@ class ChatActivity : BaseActivity() {
             // Торкнулися поля — повертається клавіатура, панель емодзі ховається.
             setOnClickListener { if (emojiPanel.isShown) { emojiPanel.hide(); getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showSoftInput(this, 0) } }
             contentDescription = getString(R.string.message_field); maxLines = 6
+            // 12 (ніч), розділ 22.7: оформлення виділеного — і в меню над виділеним, і дією доступності.
+            customSelectionActionModeCallback = TextLook.selectionMenu(this@ChatActivity, this)
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(R.id.fmt_action, getString(R.string.fmt_action)))
+                }
+                override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                    if (action == R.id.fmt_action) { TextLook.choose(this@ChatActivity, input); return true }
+                    return super.performAccessibilityAction(host, action, args)
+                }
+            }
             textSize = (14 + m.setting("text_size", "4").toInt() * 2).toFloat()
             imeOptions = if (m.settingBool("enter_sends", false)) EditorInfo.IME_ACTION_SEND else EditorInfo.IME_ACTION_NONE
             if (m.settingBool("enter_sends", false)) inputType = inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE.inv()
@@ -880,9 +894,12 @@ class ChatActivity : BaseActivity() {
         }
         guardPassed = ""
         val ed = editing
+        val raw = input.text
+        val fmt = TextLook.collect(raw, raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0), text.length)
+        val q = replyQuote
         input.setText("")
         if (ed != null) { editing = null; bg { m.edit(ed, text) } }
-        else { val r = replyTo?.msgId ?: ""; val tp = currentTopic ?: ""; bg { m.sendText(chatId, text, replyTo = r, topic = tp) }; ChatSounds.play(this, "sent") }
+        else { val r = replyTo?.msgId ?: ""; val tp = currentTopic ?: ""; bg { m.sendText(chatId, text, replyTo = r, topic = tp, fmt = fmt, quote = q) }; ChatSounds.play(this, "sent") }
         clearReply()
         // Після надсилання фокус лишається в полі для тексту.
         input.requestFocus()
@@ -1074,8 +1091,15 @@ class ChatActivity : BaseActivity() {
             MediaKind.isPlayable(msg) -> playVoice(msg)
             MediaKind.isVideo(msg) -> startActivity(Intent(this, VideoActivity::class.java).putExtra("chat", chatId).putExtra("msg", msg.msgId))
             msg.kind == MsgKind.PHOTO || msg.kind == MsgKind.FILE -> Attachments.open(this, msg)
+            ua.lastivka.core.TextFormat.hasHidden(msg.extra.optJSONArray("fmt")) && msg.msgId !in revealed -> reveal(msg)
             else -> messageMenu(msg)
         }
+    }
+
+    private fun reveal(msg: Message) {
+        revealed.add(msg.msgId); adapter.notifyDataSetChanged()
+        val hidden = ua.lastivka.core.TextFormat.parts(msg.extra.optJSONArray("fmt")).filter { it.third == "h" && it.second <= msg.text.length }.joinToString(". ") { msg.text.substring(it.first, it.second) }
+        announce(hidden)
     }
 
     // ---------- смужка плеєра під назвою чату (1.2)
@@ -1186,6 +1210,8 @@ class ChatActivity : BaseActivity() {
             // 12 (ніч), розділ 22.1: нагадати про повідомлення (і в «Збереженому» — про записане собі).
             a.add((Reminders.forMessage(this, app.current, chatId, msg.msgId)?.let { getString(R.string.rem_existing, Reminders.whenText(this, it.at)) } ?: getString(R.string.rem_action)) to { Reminders.ask(this, app.current, msg) })
             a.add(getString(R.string.reply) to { setReply(msg) })
+            if (msg.kind == MsgKind.TEXT && ua.lastivka.core.TextFormat.sentences(msg.text).size > 1) a.add(getString(R.string.quote_action) to { replyToPart(msg) })
+            if (ua.lastivka.core.TextFormat.hasHidden(msg.extra.optJSONArray("fmt")) && msg.msgId !in revealed) a.add(getString(R.string.fmt_show_hidden) to { reveal(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
                 a.add(getString(R.string.forward) to { forward(msg) })
@@ -1287,14 +1313,23 @@ class ChatActivity : BaseActivity() {
         if (acts.isNotEmpty()) choose(getString(R.string.message_actions), acts.map { it.first }) { acts[it].second() }
     }
 
-    private fun setReply(msg: Message) {
-        replyTo = msg; editing = null
+    private fun setReply(msg: Message, quote: String = "") {
+        replyTo = msg; editing = null; replyQuote = quote
         replyBar.removeAllViews()
-        replyBar.addView(ui.text(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), m.previewText(msg).take(60)), 15, p.text2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val what = quote.ifEmpty { m.previewText(msg) }.take(if (quote.isEmpty()) 60 else 200)
+        replyBar.addView(ui.text(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), what), 15, p.text2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         replyBar.addView(ui.icon(R.drawable.ic_close, getString(R.string.cancel_reply), p.text) { clearReply() })
         replyBar.visibility = View.VISIBLE
         input.requestFocus()
-        announce(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), m.previewText(msg).take(60)))
+        announce(getString(R.string.replying_to, m.senderName(msg.chatId, msg.sender), what))
+    }
+
+    /** 12 (ніч), 22.7: відповісти на одне речення — вибір по реченнях, зручно з диктором. */
+    private fun replyToPart(msg: Message) {
+        val text = if (revealed.contains(msg.msgId)) msg.text else ua.lastivka.core.TextFormat.readable(msg.text, msg.extra.optJSONArray("fmt"), getString(R.string.fmt_hidden_word))
+        val parts = ua.lastivka.core.TextFormat.sentences(text)
+        if (parts.size <= 1) { setReply(msg, parts.firstOrNull() ?: ""); return }
+        choose(getString(R.string.quote_pick), parts) { i -> setReply(msg, parts[i]) }
     }
 
     private fun startEdit(msg: Message) {
@@ -1307,7 +1342,7 @@ class ChatActivity : BaseActivity() {
         updateAction()
     }
 
-    private fun clearReply() { replyTo = null; editing = null; replyBar.visibility = View.GONE; updateAction() }
+    private fun clearReply() { replyTo = null; editing = null; replyQuote = ""; replyBar.visibility = View.GONE; updateAction() }
 
     private fun forward(msg: Message) {
         val chats = m.forwardTargets(chatId)
@@ -1340,7 +1375,7 @@ class ChatActivity : BaseActivity() {
         val who = if (msg.outgoing) getString(R.string.you) else if (msg.kind == MsgKind.SYSTEM) "" else m.senderName(msg.chatId, msg.sender)
         val textParts = mutableListOf<String>()
         if (msg.forwarded) textParts.add(getString(R.string.forwarded_mark))
-        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { textParts.add(getString(R.string.reply_to_mark, m.previewText(it).take(40))) }
+        if (msg.replyTo.isNotEmpty()) m.store.message(chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { textParts.add(getString(R.string.reply_to_mark, msg.extra.optString("rq").ifEmpty { m.previewText(it).take(40) })) }
         val parts = textParts
         parts.add(when {
             msg.deleted -> getString(R.string.message_deleted)
@@ -1351,7 +1386,7 @@ class ChatActivity : BaseActivity() {
             msg.kind == MsgKind.CONTACT -> getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p"))
             msg.kind == MsgKind.LOCATION -> getString(R.string.location_desc) + ", ± ${msg.extra.optDouble("acc", 0.0).toInt()} м"
             msg.kind == MsgKind.FILE -> getString(R.string.file_desc, msg.media?.name ?: "", Attachments.size(this, msg.media?.size ?: 0)) + if (msg.media?.local.isNullOrEmpty()) ", " + getString(R.string.not_downloaded) else ""
-            else -> msg.text
+            else -> if (msg.msgId in revealed) msg.text else ua.lastivka.core.TextFormat.readable(msg.text, msg.extra.optJSONArray("fmt"), getString(R.string.fmt_hidden_word))
         })
         if (msg.edited) parts.add(getString(R.string.edited))
         m.store.group(chatId)?.takeIf { it.channel && msg.commentOf.isEmpty() && msg.kind != MsgKind.SYSTEM }?.let { ch ->
@@ -1427,7 +1462,7 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
         if (msg.forwarded) bubble.addView(ui.text(a.getString(R.string.forwarded_mark), 13, p.text2))
         // 11.6: відповідь на видалене — звичайне повідомлення, без цитати.
         if (msg.replyTo.isNotEmpty()) m.store.message(msg.chatId, msg.replyTo)?.takeIf { !it.deleted }?.let { r ->
-            bubble.addView(ui.text("${m.senderName(r.chatId, r.sender)}: ${m.previewText(r).take(60)}", 13, p.text2).apply { background = ui.rounded(p.surface, 8); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)) })
+            bubble.addView(ui.text("${m.senderName(r.chatId, r.sender)}: ${msg.extra.optString("rq").ifEmpty { m.previewText(r).take(60) }}", 13, p.text2).apply { background = ui.rounded(p.surface, 8); setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4)) })
         }
         when {
             msg.deleted -> bubble.addView(ui.text(a.getString(R.string.message_deleted), ts.toInt(), p.text2).apply { setTypeface(null, Typeface.ITALIC) })
@@ -1453,7 +1488,7 @@ class MessageAdapter(private val a: ChatActivity) : BaseAdapter() {
             msg.kind == MsgKind.POLL || msg.kind == MsgKind.CONTACT || msg.kind == MsgKind.LOCATION || msg.kind == MsgKind.TODO -> bubble.addView(TextView(a).apply {
                 text = when (msg.kind) { MsgKind.TODO -> Night12.todoLines(a, msg); MsgKind.POLL -> Extras.pollText(a, msg).replace("; ", "\n"); MsgKind.CONTACT -> a.getString(R.string.contact_desc, msg.extra.optString("n"), msg.extra.optString("p")); else -> a.getString(R.string.location_desc) }
                 this.textSize = ts; setTextColor(p.text) })
-            else -> bubble.addView(TextView(a).apply { text = msg.text; this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
+            else -> bubble.addView(TextView(a).apply { text = TextLook.render(msg.text, msg.extra.optJSONArray("fmt"), msg.msgId in a.revealed, p.text2); this.textSize = ts; setTextColor(p.text); setTextIsSelectable(false); setLineSpacing(0f, 1.1f)
                 // 12 (ніч), розділ 21.7: одне емодзі в повідомленні трохи рухається, якщо людина це ввімкнула.
                 if (EmojiMotion.allowed(a, m)) EmojiText.single(msg.text)?.let { e -> EmojiMotion.attach(this, e) }
                 // Посилання видно (підкреслені), але відкриваються через меню повідомлення — так зручно і з диктором.

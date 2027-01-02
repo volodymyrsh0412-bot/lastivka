@@ -23,7 +23,7 @@ object WordsPl : WordTable {
         "month_1" to "stycznia", "month_2" to "lutego", "month_3" to "marca", "month_4" to "kwietnia", "month_5" to "maja", "month_6" to "czerwca",
         "month_7" to "lipca", "month_8" to "sierpnia", "month_9" to "września", "month_10" to "października", "month_11" to "listopada", "month_12" to "grudnia",
         "msg_deleted" to "Wiadomość usunięta", "kind_voice" to "wiadomość głosowa", "kind_photo" to "zdjęcie", "kind_video" to "wideo", "kind_file" to "plik",
-        "kind_undecryptable" to "nie udało się odszyfrować", "kind_poll" to "ankieta", "kind_todo" to "lista zadań", "todo_update" to "(Aby zaznaczać punkty, zaktualizuj Jaskółkę.)", "kind_location" to "miejsce na mapie", "kind_contact" to "kontakt",
+        "kind_undecryptable" to "nie udało się odszyfrować", "kind_poll" to "ankieta", "hidden_text" to "ukryty tekst", "kind_todo" to "lista zadań", "todo_update" to "(Aby zaznaczać punkty, zaktualizuj Jaskółkę.)", "kind_location" to "miejsce na mapie", "kind_contact" to "kontakt",
         "key_changed" to "Klucz bezpieczeństwa użytkownika {name} się zmienił. Możliwe, że aplikacja została zainstalowana ponownie albo to nowy telefon. Sprawdź kod bezpieczeństwa.",
         "unknown" to "Nieznana osoba",
         "not_sent_friends" to "Nie wysłano: ta osoba przyjmuje wiadomości tylko od znajomych.",

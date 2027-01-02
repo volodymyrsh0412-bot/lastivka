@@ -524,7 +524,8 @@ class Messenger(
         m.kind == MsgKind.TODO -> w("kind_todo") + ": ${m.text}"
         m.kind == MsgKind.LOCATION -> w("kind_location")
         m.kind == MsgKind.CONTACT -> w("kind_contact") + ": ${m.extra.optString("n")}"
-        else -> m.text
+        // 12 (ніч), 22.7: схований текст не видно ні в сповіщенні, ні в списку чатів.
+        else -> if (TextFormat.hasHidden(m.extra.optJSONArray("fmt"))) TextFormat.readable(m.text, m.extra.optJSONArray("fmt"), w("hidden_text")) else m.text
     }
 
     fun addSystemMessage(chatId: String, text: String, ts: Long = System.currentTimeMillis()) {
@@ -564,12 +565,16 @@ class Messenger(
     private fun basePayload(kind: String, id: String, ts: Long) = JSONObject().put("v", 1).put("k", kind).put("id", id).put("ts", ts)
 
     /** Текстове повідомлення. Повертається одразу, а надсилання йде у фоні через чергу. */
-    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = ""): Message {
+    fun sendText(chatId: String, text: String, replyTo: String = "", forwarded: Boolean = false, silent: Boolean = false, topic: String = "", commentOf: String = "",
+                 fmt: JSONArray? = null, quote: String = ""): Message {
         val id = newMsgId()
         val ts = System.currentTimeMillis()
         val m = Message(chatId = chatId, msgId = id, sender = userId, ts = ts, kind = MsgKind.TEXT, text = text, outgoing = true,
             status = MsgStatus.SENDING, replyTo = replyTo, forwarded = forwarded, topic = topic, commentOf = commentOf)
         val p = decorate(chatId, m, basePayload("text", id, ts).put("text", text), silent)
+        // 12 (ніч), розділ 22.7: оформлення і цитата уривка. Стара програма їх не знає й покаже звичайний текст.
+        TextFormat.clean(fmt, text.length)?.let { f -> p.put("fmt", f); m.extra.put("fmt", JSONArray(f.toString())) }
+        if (quote.isNotBlank() && replyTo.isNotEmpty()) { val q = quote.trim().take(500); p.put("rq", q); m.extra.put("rq", q) }
         if (topic.isNotEmpty()) p.put("tp", topic)
         if (commentOf.isNotEmpty()) p.put("cmt", commentOf)
         if (replyTo.isNotEmpty()) p.put("reply", replyTo)
@@ -1606,6 +1611,8 @@ class Messenger(
                 p.optJSONObject("loc")?.let { m.kind = MsgKind.LOCATION; m.extra = it }
                 p.optJSONObject("todo")?.let { m.kind = MsgKind.TODO; m.text = it.optString("t"); m.extra = JSONObject(it.toString()).put("st", JSONObject()) }
                 if (p.optBoolean("nofwd")) m.extra.put("nofwd", true)
+                TextFormat.clean(p.optJSONArray("fmt"), m.text.length)?.let { m.extra.put("fmt", it) }
+                p.optString("rq").takeIf { it.isNotBlank() && m.replyTo.isNotEmpty() }?.let { m.extra.put("rq", it.take(500)) }
                 m.topic = p.optString("tp"); m.commentOf = p.optString("cmt")
                 // У каналі учасник може лише коментувати: допис не від адміністратора без «коментар до» не показуємо.
                 val gi = group?.let { store.group(it) }
@@ -2163,4 +2170,51 @@ data class TodoItem(val id: String, val text: String, val done: Boolean, val by:
 object Hashtags {
     private val re = Regex("(?<![\\p{L}\\p{N}_#])#([\\p{L}\\p{N}_]{1,60})")
     fun find(text: String): List<String> = re.findAll(text).map { "#" + it.groupValues[1] }.distinct().toList()
+}
+
+/**
+ * 12 (ніч), розділ 22.7: оформлення тексту. Частини [початок, кінець, вид]: b — жирний, i — курсив, s — закреслений, h — схований.
+ * Схований текст диктор не читає одразу: замість нього «схований текст».
+ */
+object TextFormat {
+    val KINDS = listOf("b", "i", "s", "h")
+
+    fun clean(fmt: JSONArray?, len: Int): JSONArray? {
+        if (fmt == null || fmt.length() == 0) return null
+        val out = JSONArray()
+        for (i in 0 until minOf(fmt.length(), 200)) {
+            val a = fmt.optJSONArray(i) ?: continue
+            val st = a.optInt(0, -1); val en = a.optInt(1, -1); val k = a.optString(2)
+            if (st < 0 || en > len || st >= en || k !in KINDS) continue
+            out.put(JSONArray().put(st).put(en).put(k))
+        }
+        return out.takeIf { it.length() > 0 }
+    }
+
+    fun parts(fmt: JSONArray?): List<Triple<Int, Int, String>> =
+        if (fmt == null) emptyList() else (0 until fmt.length()).mapNotNull { fmt.optJSONArray(it)?.let { a -> Triple(a.optInt(0), a.optInt(1), a.optString(2)) } }
+
+    /** Текст для диктора: кожен схований шматок — одним словом-заміною. */
+    fun readable(text: String, fmt: JSONArray?, hiddenWord: String): String {
+        val hidden = parts(fmt).filter { it.third == "h" }.sortedBy { it.first }
+        if (hidden.isEmpty()) return text
+        val sb = StringBuilder(); var pos = 0
+        for ((st, en) in hidden.map { it.first to it.second }) {
+            if (en <= pos) continue
+            val s0 = maxOf(st, pos)
+            sb.append(text, pos, s0).append(hiddenWord); pos = en
+        }
+        sb.append(text.substring(minOf(pos, text.length)))
+        return sb.toString()
+    }
+
+    fun hasHidden(fmt: JSONArray?) = parts(fmt).any { it.third == "h" }
+
+    /** Речення для «Відповісти на уривок»: вибирати зручно з диктором, а не протягуванням. */
+    fun sentences(text: String): List<String> {
+        val it = java.text.BreakIterator.getSentenceInstance(); it.setText(text)
+        val out = ArrayList<String>(); var st = it.first(); var en = it.next()
+        while (en != java.text.BreakIterator.DONE) { text.substring(st, en).trim().takeIf { s -> s.isNotEmpty() }?.let(out::add); st = en; en = it.next() }
+        return out
+    }
 }

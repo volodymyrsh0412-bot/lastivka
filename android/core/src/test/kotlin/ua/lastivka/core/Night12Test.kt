@@ -82,3 +82,31 @@ class Night12Test {
         assertEquals("", a.personNote("u1"))
     }
 }
+
+class TextFormatTest {
+    @Test fun cleanAndReadable() {
+        val f = org.json.JSONArray().put(org.json.JSONArray().put(0).put(4).put("b")).put(org.json.JSONArray().put(10).put(15).put("h"))
+            .put(org.json.JSONArray().put(3).put(99).put("b")).put(org.json.JSONArray().put(1).put(2).put("x"))
+        val c = TextFormat.clean(f, 20)!!
+        assertEquals(2, c.length())
+        assertEquals("Привіт, я схований текст. Кінець", TextFormat.readable("Привіт, я тайна1. Кінець", org.json.JSONArray().put(org.json.JSONArray().put(10).put(16).put("h")), "схований текст"))
+        assertTrue(TextFormat.hasHidden(c))
+        assertEquals(listOf("Перше речення.", "Друге? Ні.").first(), TextFormat.sentences("Перше речення. Друге? Ні.").first())
+        assertEquals(3, TextFormat.sentences("Перше речення. Друге? Ні.").size)
+    }
+
+    @Test fun formatAndQuoteTravel() {
+        val server = System.getProperty("lastivka.server").orEmpty(); if (server.isEmpty()) return
+        fun phone(n: String) = Messenger(ua.lastivka.core.store.MemoryStore(), ua.lastivka.core.net.Api(server), ua.lastivka.core.crypto.Crypto.random(32), java.nio.file.Files.createTempDirectory("l").toFile()).also { it.register(n) }
+        val a = phone("А"); val b = phone("Б")
+        val inv = a.createInvite(); b.acceptInvite(inv.code); a.sync(); b.sync(); a.refreshContacts(); b.refreshContacts(); b.sync(); a.sync()
+        val first = a.sendText(b.userId, "Перше. Друге.")
+        b.sync()
+        val fmt = org.json.JSONArray().put(org.json.JSONArray().put(0).put(3).put("b")).put(org.json.JSONArray().put(4).put(8).put("h"))
+        val r = b.sendText(a.userId, "так, тайна", replyTo = first.msgId, fmt = fmt, quote = "Друге.")
+        a.sync()
+        val got = a.store.message(b.userId, r.msgId)!!
+        assertEquals(2, got.extra.getJSONArray("fmt").length()); assertEquals("Друге.", got.extra.optString("rq"))
+        assertEquals("так, схований текст", TextFormat.readable(got.text, got.extra.optJSONArray("fmt"), "схований текст"))
+    }
+}
