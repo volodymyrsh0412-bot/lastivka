@@ -22,6 +22,7 @@ class LanguagesTest {
     /** Мова → як має звучати «%d день» для кожного з nums. */
     private val days = linkedMapOf(
         "be" to listOf("0 дзён", "1 дзень", "2 дні", "5 дзён", "11 дзён", "21 дзень", "22 дні", "101 дзень"),
+        "lt" to listOf("0 dienų", "1 diena", "2 dienos", "5 dienos", "11 dienų", "21 diena", "22 dienos", "101 diena"),
     )
 
     @After fun back() { Lang.set(app(), Lang.UK) }

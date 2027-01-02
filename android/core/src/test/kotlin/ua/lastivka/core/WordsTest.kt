@@ -46,6 +46,7 @@ class WordsTest {
      */
     private val NEW = linkedMapOf(
         "be" to listOf("many", "one", "few", "many", "many", "one", "few", "one"),
+        "lt" to listOf("other", "one", "few", "few", "other", "one", "few", "one"),
     )
     private val nums = listOf(0, 1, 2, 5, 11, 21, 22, 101)
 
@@ -68,6 +69,16 @@ class WordsTest {
         assertEquals("1 студзеня", Phrase.date(at1420, now, false))
         assertEquals("Учора", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
         assertEquals("А 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
+    }
+
+    @Test fun lithuanian() {
+        Words.lang = "lt"
+        assertEquals("prieš 22 minutes", wn("min_ago", 22))
+        assertEquals("prieš 11 minučių", wn("min_ago", 11))
+        assertEquals("prieš 21 minutę", wn("min_ago", 21))
+        assertEquals("sausio 1", Phrase.date(at1420, now, false))
+        assertEquals("Vakar", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
+        assertEquals("14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
     }
 
     @Test fun missingLanguageOrKeyFallsBackToEnglish() {

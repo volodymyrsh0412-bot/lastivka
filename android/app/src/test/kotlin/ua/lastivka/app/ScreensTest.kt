@@ -421,6 +421,7 @@ class ScreensTest {
 
     // 13: нові мови — ті самі екрани, що й для німецької.
     @Test fun belarusianLanguage() = languageScreens(Lang.BE, "be", "Чаты")
+    @Test fun lithuanianLanguage() = languageScreens(Lang.LT, "lt", "Pokalbiai")
 
     private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)
