@@ -440,6 +440,8 @@ class ScreensTest {
     }
 
     private fun languageScreens(lang: String, code: String, firstTab: String) {
+        // 13: плеєр, що лишився від попереднього тесту в тому самому процесі, показував би старий напис.
+        VoicePlayer.close()
         demoData(false)
         val cut = ArrayList<String>()
         try {
