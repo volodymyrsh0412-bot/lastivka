@@ -40,15 +40,15 @@ class MigrationTest {
             a.setMasterPassword(password, "квітка")
             val g = a.createGroup("Стара група", listOf(b.userId))
             val inbox = api(b.store.get("token")!!).get("/v1/inbox").getJSONArray("messages")
-            // Вхід на новому телефоні на старому сервері: питання «Це ви?» ще не відповіли.
-            val n = phone(); n.login(a.handle, null, password, "Новий до оновлення")
             // 14: кімната «Вітальні» старого сервера (є з 12) з оголошенням — має стати першою кімнатою коридору.
             val oldRoom = runCatching {
                 val ra = api(a.store.get("token")!!)
                 val rid = ra.post("/v1/rooms", JSONObject().put("name", "Стара кімната").put("nick", "Аня")).getString("room")
                 ra.post("/v1/rooms/$rid/board", JSONObject().put("op", "add").put("text", "оголошення до оновлення"))
                 rid
-            }.getOrDefault("")
+            }.onFailure { File("/tmp/lastivka-mig-oldroom.txt").writeText(it.toString()) }.getOrDefault("")
+            // Вхід на новому телефоні на старому сервері: питання «Це ви?» ще не відповіли.
+            val n = phone(); n.login(a.handle, null, password, "Новий до оновлення")
             stateFile.writeText(JSONObject().put("old_room", oldRoom)
                 .put("a", a.userId).put("a_token", a.store.get("token")).put("a_handle", a.handle)
                 .put("b", b.userId).put("b_token", b.store.get("token"))
