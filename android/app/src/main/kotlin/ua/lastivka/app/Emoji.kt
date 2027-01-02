@@ -38,7 +38,7 @@ import ua.lastivka.core.Messenger
 class EmojiEntry(val e: String, val cat: Int, val tone: Boolean, val names: Array<String>, val words: Array<String>)
 
 object EmojiData {
-    private val LANGS = listOf("uk", "ru", "en", "pl", "de")
+    private val LANGS = listOf("uk", "ru", "en", "pl", "de", "be", "lt", "lv", "et", "cs", "sk", "sl", "hr", "mk")
     val TONES = listOf("\uD83C\uDFFB", "\uD83C\uDFFC", "\uD83C\uDFFD", "\uD83C\uDFFE", "\uD83C\uDFFF")
     const val CATEGORIES = 10
     @Volatile private var all: List<EmojiEntry>? = null
@@ -51,9 +51,9 @@ object EmojiData {
         val out = ArrayList<EmojiEntry>(2000)
         ctx.assets.open("emoji/emoji.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (ln in lines) {
-                val c = ln.split('\t'); if (c.size < 13) continue
+                val c = ln.split('\t'); if (c.size < 3 + 2 * LANGS.size) continue
                 if (!canDraw(c[0])) continue
-                out.add(EmojiEntry(c[0], c[1].toInt(), c[2] == "1", Array(5) { c[3 + it * 2] }, Array(5) { c[4 + it * 2] }))
+                out.add(EmojiEntry(c[0], c[1].toInt(), c[2] == "1", Array(LANGS.size) { c[3 + it * 2] }, Array(LANGS.size) { c[4 + it * 2] }))
             }
         }
         byKey = out.associateBy { key(it.e) }
@@ -89,12 +89,12 @@ object EmojiData {
 
     private fun norm(s: String) = s.lowercase().replace('\'', '’').replace('ʼ', '’').replace('ё', 'е')
 
-    /** Пошук словом будь-якою з п'яти мов. Спершу ті, чия назва мовою програми починається з цього слова. */
+    /** Пошук словом будь-якою з мов програми (з 13 — чотирнадцяти). Спершу ті, чия назва мовою програми починається з цього слова. */
     fun search(ctx: Context, q: String): List<EmojiEntry> {
         val w = norm(q.trim()); if (w.isEmpty()) return emptyList()
         val l = lang(ctx)
         val list = all ?: return emptyList()
-        val hits = list.filter { x -> (0 until 5).any { i -> norm(x.names[i]).contains(w) || norm(x.words[i]).split(' ').any { it.startsWith(w) } } }
+        val hits = list.filter { x -> x.names.indices.any { i -> norm(x.names[i]).contains(w) || norm(x.words[i]).split(' ').any { it.startsWith(w) } } }
         return hits.sortedWith(compareBy({ if (norm(it.names[l]).startsWith(w)) 0 else if (norm(it.names[l]).contains(w)) 1 else 2 }, { it.names[l].length }))
     }
 

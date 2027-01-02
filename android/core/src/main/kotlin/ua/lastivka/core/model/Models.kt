@@ -68,8 +68,11 @@ data class Chat(
         .put("mu", mutedUntil).put("snd", sound).put("ttl", ttl).put("pins", pins).put("fold", folder).put("arch", archived)
 
     companion object {
+        /** 13: чернетка лише з пробілів і порожніх рядків — не чернетка (і та, що вже збереглася на телефоні). */
+        fun cleanDraft(d: String): String = if (d.isBlank()) "" else d
+
         fun fromJson(o: JSONObject) = Chat(o.getString("id"), o.optString("kind", ChatKind.DIRECT), o.optString("title"), o.optString("lt"),
-            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), o.optString("draft"), o.optBoolean("lo"),
+            o.optString("lk"), o.optLong("ts"), o.optInt("unread"), o.optBoolean("pinned"), o.optBoolean("muted"), cleanDraft(o.optString("draft")), o.optBoolean("lo"),
             o.optLong("mu"), o.optString("snd"), o.optLong("ttl"), o.optString("pins"), o.optString("fold"), o.optBoolean("arch"))
     }
 }

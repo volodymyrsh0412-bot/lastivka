@@ -411,7 +411,7 @@ class SettingsActivity : BaseActivity() {
     private fun language() {
         // Зб. 11, пункт 6: українська, російська, English або як у телефоні.
         val now = Lang.code(this)
-        val opts = listOf(Lang.UK to R.string.lang_uk, Lang.RU to R.string.lang_ru, Lang.EN to R.string.lang_en, Lang.PL to R.string.lang_pl, Lang.DE to R.string.lang_de, Lang.SYSTEM to R.string.lang_system)
+        val opts = Lang.CHOICES + (Lang.SYSTEM to R.string.lang_system)
         body.addView(RadioGroup(this).apply {
             for ((c, label) in opts) addView(StateRadio(context).apply {
                 text = getString(label); isChecked = c == now; textSize = 17f; setTextColor(p.text); minHeight = ui.dp(48)

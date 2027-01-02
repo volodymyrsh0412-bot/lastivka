@@ -479,7 +479,7 @@ class Messenger(
     /** Вимкнути звук чату до часу until (мс). 0 — увімкнути, Long.MAX_VALUE — назавжди. */
     fun muteUntil(chatId: String, until: Long) { store.chat(chatId)?.let { it.muted = false; it.mutedUntil = until; store.saveChat(it); emit(Event.ChatsChanged) } }
     fun setChatSound(chatId: String, sound: String) { store.chat(chatId)?.let { it.sound = sound; store.saveChat(it); emit(Event.ChatsChanged) } }
-    fun setDraft(chatId: String, draft: String) { store.chat(chatId)?.let { if (it.draft != draft) { it.draft = draft; store.saveChat(it) } } }
+    fun setDraft(chatId: String, draft: String) { val d = Chat.cleanDraft(draft); store.chat(chatId)?.let { if (it.draft != d) { it.draft = d; store.saveChat(it) } } }
 
     fun clearChat(chatId: String) {
         store.clearChat(chatId)

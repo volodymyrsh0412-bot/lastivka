@@ -5,7 +5,8 @@
   CLDR annotations   https://github.com/unicode-org/cldr-json (cldr-annotations-full, cldr-annotations-derived-full)
 Запуск: python3 tools/make_emoji.py ПАПКА_З_ЗАВАНТАЖЕНИМИ_ФАЙЛАМИ
 Результат: android/app/src/main/assets/emoji/emoji.tsv
-Рядок: емодзі \t розділ \t чи буває колір шкіри (1/0) \t назва uk \t слова uk \t назва ru \t слова ru \t ... (uk ru en pl de)
+Рядок: емодзі \t розділ \t чи буває колір шкіри (1/0) \t назва uk \t слова uk \t назва ru \t слова ru \t ... (uk ru en pl de be lt lv et cs sk sl hr mk)
+Якщо для мови в CLDR назви немає, береться англійська (з 13 — і для слів пошуку теж додаються англійські).
 Колір шкіри не йде окремими рядками: програма дописує його до емодзі сама (лише для простих, з однією людиною).
 """
 import json, os, sys
@@ -13,7 +14,7 @@ import json, os, sys
 SRC = sys.argv[1]
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "android", "app", "src", "main", "assets", "emoji", "emoji.tsv")
-LANGS = ["uk", "ru", "en", "pl", "de"]
+LANGS = ["uk", "ru", "en", "pl", "de", "be", "lt", "lv", "et", "cs", "sk", "sl", "hr", "mk"]  # 13: ще дев'ять мов
 TONES = ["\U0001F3FB", "\U0001F3FC", "\U0001F3FD", "\U0001F3FE", "\U0001F3FF"]
 
 # Розділи панелі (номер → назва в рядках програми emoji_cat_N). 0 — «Недавні», їх рахує програма.
@@ -63,6 +64,8 @@ for ln in lines:
     # Колір шкіри: простий емодзі з однією людиною, де варіант = перший символ + тон (+ решта).
     base = e.replace("\ufe0f", "")
     tone = 1 if (base[0] + TONES[2] + base[1:]) in all_fq and "\u200d" not in e else 0
+    # Нова мова без назви в CLDR: і назва, і слова пошуку — англійські (старі п'ять мов як були).
+    n = [p if p[0] or i < 5 else n[2] for i, p in enumerate(n)]
     rows.append([e, str(c), str(tone)] + [x for pair in n for x in (pair[0] or n[2][0], pair[1])])
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
