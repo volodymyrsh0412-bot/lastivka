@@ -207,7 +207,7 @@ class ScreensTest {
         val head = findByDesc(main.window.decorView, "Ніка, ваш коридор")!!
         assertTrue(head.isAccessibilityHeading)
         // Запит на вхід — одразу під назвою коридору, з «Дозволити» й «Відхилити»; оголошення — останнє, з датою.
-        assertTrue(textOnScreen(main, "Оля, у Ластівці Олена хоче зайти"))
+        assertTrue(textOnScreen(main, "Оля (у Ластівці Олена) хоче зайти"))
         assertTrue(textOnScreen(main, "Дозволити")); assertTrue(textOnScreen(main, "Відхилити"))
         val tv = ArrayList<String>(); fun t(v: View) { if (v is TextView && v.visibility == View.VISIBLE) tv.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) t(v.getChildAt(i)) }
         t(main.window.decorView)
