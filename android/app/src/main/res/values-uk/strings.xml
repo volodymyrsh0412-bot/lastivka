@@ -1856,6 +1856,7 @@
     <string name="room_password_none">Немає</string>
     <string name="room_password_on">Є</string>
     <string name="room_password_explain">Хто знає пароль, той зайде. Хто вже в кімнаті, лишається; наступного разу знадобиться новий пароль. Адміністратор коридору й той, хто створив кімнату, заходять без пароля.</string>
+    <string name="hall_which_account">Яким акаунтом приєднатися?</string>
     <plurals name="room_full_n">
         <item quantity="one">У кімнаті вже %d людина</item>
         <item quantity="few">У кімнаті вже %d людини</item>

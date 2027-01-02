@@ -107,6 +107,28 @@ class MainActivity : BaseActivity() {
         return t
     }
 
+    /**
+     * 14: посилання в коридор. Кілька акаунтів — спершу спитати, яким приєднатися. Уже прийнятий — одразу в цей коридор,
+     * фокус на його назві; інакше екран «Приєднатися».
+     */
+    private fun hallInvite(code: String, info: org.json.JSONObject) {
+        val ready = app.readyMessengers()
+        val go = { mm: ua.lastivka.core.Messenger ->
+            val hid = info.optString("room")
+            if (hid.isNotEmpty() && mm.rooms.hall(hid) != null) {
+                Invites.clear(this)
+                if (tab != 1) showTab(1)
+                lounge?.focusHall = hid; lounge?.update()
+            } else RoomFlows.join(this, code, info)
+        }
+        if (ready.size <= 1) { go(m); return }
+        choose(getString(R.string.hall_which_account), ready.map { it.second.myName.ifEmpty { it.second.handle } }) { n ->
+            val (slot, mm) = ready[n]
+            app.switchAccount(slot)
+            go(mm)
+        }
+    }
+
     private fun handleIntent(i: Intent) {
         // 14: зі сповіщення («хоче зайти», «вас прийняли», оголошення) або з посилання — «Вітальня», цей коридор.
         i.getStringExtra("hall")?.let { h -> i.removeExtra("hall"); if (tab != 1) showTab(1); lounge?.focusHall = h; lounge?.update() }
@@ -115,7 +137,7 @@ class MainActivity : BaseActivity() {
             val code = Invites.pending(this) ?: return
             task({ m.inviteInfo(code) }, { info ->
                 if (!info.optBoolean("valid")) { Invites.clear(this); return@task }
-                if (info.optString("kind") == "room") { RoomFlows.join(this, code, info); return@task }
+                if (info.optString("kind") == "room") { hallInvite(code, info); return@task }
                 val text = if (info.optString("kind") == "group") getString(R.string.invite_found_group, info.optString("inviter_name"), info.optString("name"))
                 else getString(R.string.invite_found, info.optString("inviter_name"))
                 confirm(getString(R.string.invite_title), text, getString(R.string.accept)) {
