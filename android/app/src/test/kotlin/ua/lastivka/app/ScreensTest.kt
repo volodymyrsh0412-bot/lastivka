@@ -425,6 +425,7 @@ class ScreensTest {
     @Test fun latvianLanguage() = languageScreens(Lang.LV, "lv", "Sarunas")
     @Test fun estonianLanguage() = languageScreens(Lang.ET, "et", "Vestlused")
     @Test fun czechLanguage() = languageScreens(Lang.CS, "cs", "Chaty")
+    @Test fun slovakLanguage() = languageScreens(Lang.SK, "sk", "Chaty")
 
     private fun languageScreens(lang: String, code: String, firstTab: String) {
         demoData(false)

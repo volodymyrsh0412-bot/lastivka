@@ -8,8 +8,8 @@
   й не показується (і та, що вже лежить на телефоні).
 - Основа: зроблено. tools/strings_more.py пише XML нових мов; tools/check_strings.py перевіряє всі 14 мов;
   Lang.CHOICES — одне місце зі списком мов у виборі; назви мов lang_* в усіх мовах; емодзі 14 мовами (CLDR).
-- Мови готові: be, lt, lv, et, cs (по 1762 написи, 6 множин, слова ядра Words<Код>, тести WordsTest, LanguagesTest, ScreensTest.<мова>Language).
-  Далі: sk.
+- Мови готові: be, lt, lv, et, cs, sk (по 1762 написи, 6 множин, слова ядра Words<Код>, тести WordsTest, LanguagesTest, ScreensTest.<мова>Language).
+  Далі: sl.
 
 ## Зроблено
 - Версія 1 (кроки 1–15), збірка 1, файл `lastivka-1.apk`.

@@ -50,6 +50,7 @@ class WordsTest {
         "lv" to listOf("zero", "one", "other", "other", "zero", "one", "other", "one"),
         "et" to listOf("other", "one", "other", "other", "other", "other", "other", "other"),
         "cs" to listOf("other", "one", "few", "other", "other", "other", "other", "other"),
+        "sk" to listOf("other", "one", "few", "other", "other", "other", "other", "other"),
     )
     private val nums = listOf(0, 1, 2, 5, 11, 21, 22, 101)
 
@@ -113,6 +114,17 @@ class WordsTest {
         assertEquals("1. ledna", Phrase.date(at1420, now, false))
         assertEquals("Včera", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
         assertEquals("V 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
+    }
+
+    @Test fun slovak() {
+        Words.lang = "sk"
+        assertEquals("pred 22 minútami", wn("min_ago", 22))
+        assertEquals("pred 1 minútou", wn("min_ago", 1))
+        assertEquals("3 týždne", wn("ttl_weeks", 3))
+        assertEquals("5 týždňov", wn("ttl_weeks", 5))
+        assertEquals("1. januára", Phrase.date(at1420, now, false))
+        assertEquals("Včera", Phrase.compose(ReadOrder(listOf("date" to true)), TimeStyle(), vals, at1420 - 24 * 3600_000L, now))
+        assertEquals("O 14:20", Phrase.compose(ReadOrder(listOf("time" to true)), TimeStyle(), vals, at1420, now))
     }
 
     @Test fun missingLanguageOrKeyFallsBackToEnglish() {
