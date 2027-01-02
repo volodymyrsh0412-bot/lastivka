@@ -1180,6 +1180,8 @@ class ChatActivity : BaseActivity() {
                     task({ m.setPostComments(chatId, msg.msgId, on) }, { announce(getString(if (on) R.string.comments_opened else R.string.comments_closed)) })
                 })
             }
+            // 12 (ніч), розділ 22.1: нагадати про повідомлення (і в «Збереженому» — про записане собі).
+            a.add((Reminders.forMessage(this, app.current, chatId, msg.msgId)?.let { getString(R.string.rem_existing, Reminders.whenText(this, it.at)) } ?: getString(R.string.rem_action)) to { Reminders.ask(this, app.current, msg) })
             a.add(getString(R.string.reply) to { setReply(msg) })
             if (msg.text.isNotEmpty()) a.add(getString(R.string.copy) to { copy(msg.text) })
             if ((msg.outgoing || !msg.extra.optBoolean("nofwd")) && gg?.memberMay(m.userId, "share") != false) {
