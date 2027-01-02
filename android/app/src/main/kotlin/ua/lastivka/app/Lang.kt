@@ -22,6 +22,7 @@ object Lang {
         UK to R.string.lang_uk, RU to R.string.lang_ru, EN to R.string.lang_en, PL to R.string.lang_pl, DE to R.string.lang_de,
         BE to R.string.lang_be, LT to R.string.lang_lt, LV to R.string.lang_lv, ET to R.string.lang_et,
         CS to R.string.lang_cs, SK to R.string.lang_sk, SL to R.string.lang_sl,
+        HR to R.string.lang_hr,
     )
 
     fun code(ctx: Context): String = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", UK) ?: UK

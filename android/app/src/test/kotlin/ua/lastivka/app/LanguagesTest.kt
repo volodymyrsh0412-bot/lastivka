@@ -28,6 +28,7 @@ class LanguagesTest {
         "cs" to listOf("0 dní", "1 den", "2 dny", "5 dní", "11 dní", "21 dní", "22 dní", "101 dní"),
         "sk" to listOf("0 dní", "1 deň", "2 dni", "5 dní", "11 dní", "21 dní", "22 dní", "101 dní"),
         "sl" to listOf("0 dni", "1 dan", "2 dneva", "5 dni", "11 dni", "21 dni", "22 dni", "101 dan"),
+        "hr" to listOf("0 dana", "1 dan", "2 dana", "5 dana", "11 dana", "21 dan", "22 dana", "101 dan"),
     )
 
     @After fun back() { Lang.set(app(), Lang.UK) }
