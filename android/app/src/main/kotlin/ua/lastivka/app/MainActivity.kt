@@ -326,7 +326,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
     fun reload() {
         val mm = a.app.messenger
         // 11.6: «Збережене» в чатах лише тоді, коли в ньому щось є (або чернетка); інакше воно лише в «Моєму профілі».
-        val shown = mm.chatList().filter { if (it.id == ChatKind.SAVED_ID) it.draft.isNotEmpty() || mm.savedHasContent() else it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotEmpty() }
+        val shown = mm.chatList().filter { if (it.id == ChatKind.SAVED_ID) it.draft.isNotBlank() || mm.savedHasContent() else it.lastTs > 0 || it.kind == ChatKind.GROUP || it.draft.isNotBlank() }
         val all = shown.filter {
             when (folder) {
                 "archive" -> it.archived
@@ -357,7 +357,7 @@ class ChatAdapter(private val a: BaseActivity, private val empty: View) : BaseAd
         mid.addView(top)
         val bottom = ui.horizontal()
         val preview = when {
-            c.draft.isNotEmpty() -> a.getString(R.string.draft_prefix, c.draft)
+            c.draft.isNotBlank() -> a.getString(R.string.draft_prefix, c.draft)
             c.lastOutgoing && c.lastText.isNotEmpty() -> a.getString(R.string.you_prefix, c.lastText)
             else -> c.lastText
         }
