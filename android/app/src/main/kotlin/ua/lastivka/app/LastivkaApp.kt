@@ -209,8 +209,12 @@ class LastivkaApp : Application() {
                 main.post { try { VoicePlayer.onDeleted(e.chatId, e.msgId) } catch (x: Exception) { } }
                 if (e.wasUnread) try { notifier.afterDelete(e.chatId, slot) } catch (x: Exception) { }
             }
-            is Event.RoomRequest, is Event.RoomCall, is Event.RoomBoard, is Event.RoomPresence, is Event.RoomAdded, is Event.RoomDeleted ->
+            is Event.RoomRequest, is Event.RoomCall, is Event.RoomBoard, is Event.RoomPresence, is Event.RoomDeleted ->
                 if (notifyOn) try { RoomNotify.onEvent(this, slot, messengerFor(slot), e) } catch (x: Exception) { }
+            // 14: щойно дозволили — коридор відкривається сам, якщо програма відкрита; інакше сповіщення «Вас прийняли».
+            is Event.RoomAdded -> if (inForeground && slot == current) main.post { RoomMoves.openHall(this, slot, e.room) }
+                else if (notifyOn) try { RoomNotify.onEvent(this, slot, messengerFor(slot), e) } catch (x: Exception) { }
+            is Event.RoomMove -> main.post { RoomMoves.onMove(this, slot, e) }
             is Event.LoginAlert -> notifier.loginAlert(e.deviceName, e.deviceId)
             is Event.FriendRequest -> notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_request, e.name), getString(R.string.notif_open_friends))
             is Event.FriendAdded -> if (e.via == "invite") notifier.simple(e.user.hashCode(), getString(R.string.notif_friend_added, e.name), getString(R.string.notif_can_decline))

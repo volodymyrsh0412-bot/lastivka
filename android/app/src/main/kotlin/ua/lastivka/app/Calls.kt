@@ -188,20 +188,23 @@ object Calls {
 
     private fun ensureFactory(ctx: Context): PeerConnectionFactory {
         factory?.let { return it }
-        if (!rtcInit) { PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()); rtcInit = true }
+        initRtc(ctx)
         try { egl?.release() } catch (ex: Exception) { }
         val e = EglBase.create()
         egl = e
         val a = JavaAudioDeviceModule.builder(ctx.applicationContext)
             .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true)
-            // 12: «Мікрофон від голосу» в кімнаті — рівень звуку з мікрофона (лише число гучності, нікуди не йде).
-            .setSamplesReadyCallback { s -> RoomVoice.onSamples(s.data) }
             .createAudioDeviceModule()
         adm = a
         return PeerConnectionFactory.builder().setAudioDeviceModule(a)
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(e.eglBaseContext))
             .createPeerConnectionFactory().also { factory = it }
+    }
+
+    /** 14: WebRTC готується один раз на процес; кімната має свою фабрику (RoomAudio), але той самий початок. */
+    fun initRtc(ctx: Context) = synchronized(rtcLock) {
+        if (!rtcInit) { PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()); rtcInit = true }
     }
 
     /** Чи йде зараз звичайна телефонна розмова: тоді наш дзвінок не дзвонить, а відповідає «зайнято». */
@@ -870,7 +873,7 @@ object Calls {
 
     /** Закрити модуль звуку WebRTC (його AudioTrack і AudioRecord) і фабрику. Наступний дзвінок створить нові. */
     fun releaseRtc() = synchronized(rtcLock) {
-        if (cur != null || other != null || RoomVoice.active) return@synchronized
+        if (cur != null || other != null) return@synchronized
         stopCamera()
         try { factory?.dispose() } catch (e: Exception) { }
         factory = null

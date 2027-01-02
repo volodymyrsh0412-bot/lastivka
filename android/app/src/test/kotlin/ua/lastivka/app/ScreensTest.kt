@@ -41,6 +41,12 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "w400dp-h820dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreensTest {
+    companion object {
+        const val KAMIN = "roomkaminvitalnj"
+        const val MUSIC = "roomkaminvitalnj0muzykaaa"
+        const val HELP = "roomkaminvitalnj0dopomoga"
+    }
+
     private val shots = File(System.getProperty("lastivka.shots") ?: "build/znimky").also { it.mkdirs() }
     private val problems = ArrayList<String>()
 
@@ -104,32 +110,42 @@ class ScreensTest {
         demoRooms(now)
     }
 
-    /** 12: дві кімнати «Вітальні»: своя (я адміністратор, грає радіо, є запит і оголошення) і чужа (нікого немає). */
+    /**
+     * 14: два коридори «Вітальні». Свій «Ніка» (я адміністратор): «Розмови» (грає радіо, двоє), «Музика» (порожня, на 4),
+     * «Допомога» (з паролем); є запит на вхід і оголошення. Чужий «Софт» з однією кімнатою, де нікого немає.
+     */
     private fun demoRooms(now: Long) {
         val s = app().messenger.store
-        val mine = ua.lastivka.core.Rooms.Room("roomkamin", "Вітальня з каміном", owner = "demo1234", admin = true, nick = "Володя").apply {
-            members = mutableListOf(
-                ua.lastivka.core.Rooms.Member("demo1234", "Володя", "owner", true, "Володимир", "volodymyr4821"),
-                ua.lastivka.core.Rooms.Member("irynaaaa", "Сонечко", "member", true, "Ірина", "iryna"),
-                ua.lastivka.core.Rooms.Member("petroooo", "Ігор", "member", false, "Петро", "petro"))
-            hereCount = 2
-            playing = org.json.JSONObject().put("type", "radio").put("title", "Радіо Софт").put("url", "https://radio.example/soft.mp3")
-            board = mutableListOf(ua.lastivka.core.Rooms.BoardEntry("b1", now - 3_600_000, "Щосуботи о восьмій вечора слухаємо радіоп’єсу."),
-                ua.lastivka.core.Rooms.BoardEntry("b2", now - 86_400_000, "Хто має гарну станцію з джазом, напишіть у чат."))
-            requests = mutableListOf(ua.lastivka.core.Rooms.Member("olenaaaa", "Оля", "member", false, "Олена", "olena"))
-            removed = mutableListOf(ua.lastivka.core.Rooms.Member("stranger", "Гість", "member", false, "Степан", "stepan"))
+        fun member(u: String, nick: String, role: String, room: String?, name: String = "", handle: String = "") = org.json.JSONObject()
+            .put("user", u).put("nick", nick).put("role", role).put("room", room ?: org.json.JSONObject.NULL).put("here", room != null).put("maker", false).put("name", name).put("handle", handle)
+        fun room(id: String, name: String, cap: Int, creator: String, here: List<String>, locked: Boolean = false, access: Boolean = true, manage: Boolean = false, playing: org.json.JSONObject? = null, all: List<String>) = org.json.JSONObject()
+            .put("id", id).put("name", name).put("cap", cap).put("creator", creator).put("locked", locked).put("access", access).put("manage", manage)
+            .put("here", org.json.JSONArray(here)).put("keygen", 0).put("playing", playing ?: org.json.JSONObject.NULL).put("access_list", org.json.JSONArray(if (access) all else emptyList()))
+        val people = listOf("demo1234", "irynaaaa", "petroooo")
+        val limits = org.json.JSONObject().put("rooms", 10).put("people", 6).put("caps", org.json.JSONArray(listOf(2, 3, 4, 5, 6)))
+        val mine = org.json.JSONObject().put("id", KAMIN).put("name", "Ніка").put("owner", "demo1234").put("admin", true).put("nick", "Володя").put("maker", true)
+            .put("members", org.json.JSONArray(listOf(member("demo1234", "Володя", "owner", KAMIN, "Володимир", "volodymyr4821"), member("irynaaaa", "Сонечко", "member", KAMIN, "Ірина", "iryna"), member("petroooo", "Ігор", "member", null, "Петро", "petro"))))
+            .put("rooms", org.json.JSONArray(listOf(
+                room(KAMIN, "Вітальня з каміном", 6, "demo1234", listOf("demo1234", "irynaaaa"), manage = true, playing = org.json.JSONObject().put("type", "radio").put("title", "Радіо Софт").put("url", "https://radio.example/soft.mp3"), all = people),
+                room(MUSIC, "Музика", 4, "demo1234", emptyList(), manage = true, all = people),
+                room(HELP, "Допомога", 6, "demo1234", emptyList(), locked = true, access = false, manage = true, all = listOf("demo1234")))))
+            .put("board", org.json.JSONArray(listOf(org.json.JSONObject().put("id", "b1").put("ts", now - 3_600_000).put("text", "Щосуботи о восьмій вечора слухаємо радіоп’єсу."),
+                org.json.JSONObject().put("id", "b2").put("ts", now - 86_400_000).put("text", "Хто має гарну станцію з джазом, напишіть у чат."))))
+            .put("requests", org.json.JSONArray(listOf(member("olenaaaa", "Оля", "member", null, "Олена", "olena"))))
+            .put("removed", org.json.JSONArray(listOf(member("stranger", "Гість", "member", null, "Степан", "stepan"))))
+            .put("limits", limits)
+        val other = org.json.JSONObject().put("id", "roomsoft").put("name", "Софт").put("owner", "irynaaaa").put("admin", false).put("nick", "Володя").put("maker", false)
+            .put("members", org.json.JSONArray(listOf(member("irynaaaa", "Сонечко", "owner", null), member("demo1234", "Володя", "member", null))))
+            .put("rooms", org.json.JSONArray(listOf(room("roomsoft", "Софт", 6, "irynaaaa", emptyList(), all = listOf("irynaaaa", "demo1234")))))
+            .put("board", org.json.JSONArray()).put("limits", limits)
+        s.put("halls", "$KAMIN,roomsoft")
+        s.put("hall_$KAMIN", mine.toString()); s.put("hall_roomsoft", other.toString())
+        for ((id, name, members) in listOf(Triple(KAMIN, "Вітальня з каміном", people), Triple(MUSIC, "Музика", people), Triple("roomsoft", "Софт", listOf("irynaaaa", "demo1234")))) {
+            val g = GroupInfo(id, name); g.members.addAll(members.map { GroupMember(it, it, "member") }); s.saveGroup(g)
+            s.saveChat(Chat(id, ua.lastivka.core.Rooms.KIND_ROOM, name, "", MsgKind.TEXT, now - 600_000, 0))
         }
-        val other = ua.lastivka.core.Rooms.Room("roomsoft", "Софт", owner = "irynaaaa", admin = false, nick = "Володя").apply {
-            members = mutableListOf(ua.lastivka.core.Rooms.Member("irynaaaa", "Сонечко", "owner", false), ua.lastivka.core.Rooms.Member("demo1234", "Володя", "member", false))
-        }
-        s.put("rooms", "roomkamin,roomsoft")
-        for (r in listOf(mine, other)) {
-            s.put("room_${r.id}", r.toJson().toString())
-            val g = GroupInfo(r.id, r.name); g.members.addAll(r.members.map { GroupMember(it.id, it.nick, if (it.isOwner) "owner" else "member") }); s.saveGroup(g)
-            s.saveChat(Chat(r.id, ua.lastivka.core.Rooms.KIND_ROOM, r.name, "", MsgKind.TEXT, now - 600_000, 0))
-        }
-        s.addMessage(Message(chatId = "roomkamin", msgId = "rm1", sender = "irynaaaa", ts = now - 10 * 60_000, kind = MsgKind.TEXT, text = "Добрий вечір! Увімкніть, будь ласка, джаз.", status = MsgStatus.RECEIVED, readAt = now))
-        s.addMessage(Message(chatId = "roomkamin", msgId = "rm2", sender = "demo1234", ts = now - 8 * 60_000, kind = MsgKind.TEXT, text = "Зараз знайду станцію.", status = MsgStatus.READ, outgoing = true))
+        s.addMessage(Message(chatId = KAMIN, msgId = "rm1", sender = "irynaaaa", ts = now - 10 * 60_000, kind = MsgKind.TEXT, text = "Добрий вечір! Увімкніть, будь ласка, джаз.", status = MsgStatus.RECEIVED, readAt = now))
+        s.addMessage(Message(chatId = KAMIN, msgId = "rm2", sender = "demo1234", ts = now - 8 * 60_000, kind = MsgKind.TEXT, text = "Зараз знайду станцію.", status = MsgStatus.READ, outgoing = true))
     }
 
     /** 12: екрани «Вітальні»: вкладка, своя кімната, чужа кімната, налаштування обох, «Приєднатися», журнал дзвінків. */
@@ -137,15 +153,40 @@ class ScreensTest {
         fun s(a: Activity, name: String, what: String) { shot(a, p + name); cut?.addAll(cutTexts(a, what)) }
         val main = open(MainActivity::class.java)
         clickAnyTab(main, 1); s(main, "60-vitalnia", "вітальня")
-        s(open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")), "61-kimnata-moia", "своя кімната")
+        s(open(RoomActivity::class.java, Intent().putExtra("room", KAMIN)), "61-kimnata-moia", "своя кімната")
         s(open(RoomActivity::class.java, Intent().putExtra("room", "roomsoft")), "62-kimnata-chuzha", "чужа кімната")
-        s(open(RoomSettingsActivity::class.java, Intent().putExtra("room", "roomkamin")), "63-nalashtuvannia-kimnaty-admin", "налаштування кімнати адміністратора")
+        s(open(RoomSettingsActivity::class.java, Intent().putExtra("room", KAMIN)), "63-nalashtuvannia-kimnaty-admin", "налаштування кімнати адміністратора")
         s(open(RoomSettingsActivity::class.java, Intent().putExtra("room", "roomsoft")), "64-nalashtuvannia-kimnaty", "налаштування кімнати")
+        // 14: налаштування коридору, «Інші кімнати», пароль.
+        s(open(RoomSettingsActivity::class.java, Intent().putExtra("hall", KAMIN)), "63a-nalashtuvannia-korydoru", "налаштування коридору")
+        val other = open(RoomActivity::class.java, Intent().putExtra("room", KAMIN))
+        var before = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val ob = findByText(other.window.decorView, other.getString(R.string.room_other_rooms)); assertTrue("немає кнопки «Інші кімнати» ($p)", ob != null); ob!!.performClick(); idle()
+        dialogShot(p + "61a-inshi-kimnaty", "інші кімнати", cut, before)
+        val lounge = open(MainActivity::class.java)
+        clickAnyTab(lounge, 1)
+        before = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        RoomFlows.open(lounge as BaseActivity, HELP); idle()
+        dialogShot(p + "60a-parol", "пароль", cut, before)
         s(open(JoinRoomActivity::class.java, Intent().putExtra("code", "c".repeat(32)).putExtra("name", "Вітальня з каміном").putExtra("inviter", "Катерина")), "65-pryiednatysia", "приєднатися")
         s(open(CallLogActivity::class.java), "66-zhurnal-dzvinkiv", "журнал дзвінків")
         // Доповнення 1: «Пам'ять і копії» з двома повзунками і «Звільнити місце».
         s(open(BackupActivity::class.java), "67-pamiat-i-kopii", "пам'ять і копії")
         s(open(FreeSpaceActivity::class.java), "68-zvilnyty-mistse", "звільнити місце")
+    }
+
+    /** Знімок відкритого вікна (діалогу) поверх екрана; обрізані написи — у cut. */
+    private fun dialogShot(name: String, what: String, cut: MutableList<String>?, before: android.app.AlertDialog? = null) {
+        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue("вікно «$what» не відкрилося ($name)", d != null && d !== before && d.isShowing)
+        d!!
+        val v = d.window!!.decorView
+        val bmp = Bitmap.createBitmap(maxOf(1, v.width), maxOf(1, v.height), Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        File(shots, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        checkAccessibility(v, name)
+        cut?.addAll(cutTextsView(v, what))
+        d.dismiss(); idle()
     }
 
     /** 12: «Вітальня» — кожна кнопка має назву, у рядку кімнати одне речення, знизу справа наліво «Говорити», «Трансляція», гучності. */
@@ -157,10 +198,26 @@ class ScreensTest {
         fun walk(v: View) { if (v.isClickable && v.contentDescription?.toString()?.startsWith("Вітальня з каміном") == true) rows.add(v); if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
         walk(main.window.decorView)
         assertEquals(1, rows.size)
-        assertEquals("Вітальня з каміном, 2 людини, грає радіо, ваша кімната, запитів: 1", rows[0].contentDescription.toString())
-        // Своя кімната є — кнопки «Створити кімнату» не видно.
-        assertTrue(!textOnScreen(main, "Створити кімнату") || findByText(main.window.decorView, "Створити кімнату")?.visibility != View.VISIBLE)
-        val room = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin"))
+        // 14: кімната одним реченням; з паролем; місць немає; назва коридору — заголовок.
+        assertEquals("Вітальня з каміном, 2 з 6, грає радіо", rows[0].contentDescription.toString())
+        val descs = ArrayList<String>(); fun d(v: View) { v.contentDescription?.let { descs.add(it.toString()) }; if (v is ViewGroup) for (i in 0 until v.childCount) d(v.getChildAt(i)) }
+        d(main.window.decorView)
+        assertTrue(descs.toString(), descs.contains("Допомога, з паролем, нікого немає"))
+        assertTrue(descs.toString(), descs.contains("Ніка, ваш коридор"))
+        val head = findByDesc(main.window.decorView, "Ніка, ваш коридор")!!
+        assertTrue(head.isAccessibilityHeading)
+        // Запит на вхід — одразу під назвою коридору, з «Дозволити» й «Відхилити»; оголошення — останнє, з датою.
+        assertTrue(textOnScreen(main, "Оля (у Ластівці Олена) хоче зайти"))
+        assertTrue(textOnScreen(main, "Дозволити")); assertTrue(textOnScreen(main, "Відхилити"))
+        val tv = ArrayList<String>(); fun t(v: View) { if (v is TextView && v.visibility == View.VISIBLE) tv.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) t(v.getChildAt(i)) }
+        t(main.window.decorView)
+        assertTrue(tv.toString(), tv.any { it.startsWith("Оголошення, ") && it.endsWith(": Щосуботи о восьмій вечора слухаємо радіоп’єсу.") })
+        // Свій коридор є — «Створити коридор» не видно; «Створити кімнату» є.
+        assertTrue(!textOnScreen(main, "Створити коридор") || findByText(main.window.decorView, "Створити коридор")?.visibility != View.VISIBLE)
+        assertEquals(View.VISIBLE, findByText(main.window.decorView, "Створити кімнату")?.visibility)
+        // Чужий коридор: без запитів і без «Створити кімнату».
+        assertTrue(descs.toString(), descs.contains("Софт, нікого немає"))
+        val room = open(RoomActivity::class.java, Intent().putExtra("room", KAMIN))
         val texts = ArrayList<String>()
         fun all(v: View) { if (v is TextView && v.visibility == View.VISIBLE) texts.add(v.text.toString()); if (v is ViewGroup) for (i in 0 until v.childCount) all(v.getChildAt(i)) }
         all(room.window.decorView)
@@ -452,7 +509,7 @@ class ScreensTest {
             RuntimeEnvironment.setFontScale(2.0f)
             appFontScale(2.0f)
             val big = open(MainActivity::class.java); assertTrue("найбільший шрифт не ввімкнувся ($code)", big.resources.configuration.fontScale > 1.5f); shot(big, "mova-$code-6-naibilshyi-shryft"); cut += cutTexts(big, "найбільший шрифт")
-            val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", "roomkamin")); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
+            val bigRoom = open(RoomActivity::class.java, Intent().putExtra("room", KAMIN)); shot(bigRoom, "mova-$code-6-naibilshyi-shryft-kimnata"); cut += cutTexts(bigRoom, "кімната, найбільший шрифт")
             Calls.preview(Calls.State.CONNECTED, "irynaaaa", false, app())
             // Кнопки розмови на найбільшому шрифті лише знімаємо: чотири кнопки в ряд не вміщують слово з 8 літер навіть українською
             // («Мікрофон»), це будова екрана, а не переклад (завдання 13 її не міняє).
@@ -503,8 +560,9 @@ class ScreensTest {
     }
 
     /** Написи, які не влазять: обрізані трьома крапками, мають більше рядків, ніж дозволено, або слово ширше за місце. */
-    private fun cutTexts(a: Activity, screen: String): List<String> {
-        idle()
+    private fun cutTexts(a: Activity, screen: String): List<String> { idle(); return cutTextsView(a.window.decorView, screen) }
+
+    private fun cutTextsView(root: View, screen: String): List<String> {
         val out = ArrayList<String>()
         fun walk(v: View) {
             if (v.visibility != View.VISIBLE) return
@@ -528,7 +586,7 @@ class ScreensTest {
             }
             if (v is ViewGroup) for (k in 0 until v.childCount) walk(v.getChildAt(k))
         }
-        walk(a.window.decorView)
+        walk(root)
         return out
     }
 

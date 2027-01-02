@@ -42,8 +42,9 @@ import java.nio.ByteBuffer
  * Сигнали з'єднання йдуть зашифрованими (Olm) через кімнату; сервер перевіряє, що обидва в ній.
  * Пропозицію надсилає той, у кого менший id.
  *
- * Звук: спільна з дзвінками фабрика WebRTC. Режим «розмова» (MODE_IN_COMMUNICATION) НЕ вмикається: телефон лишається
- * у звичайному режимі, тому диктор і музика звучать як завжди. Відлуння прибирає програмний фільтр WebRTC.
+ * Звук (14, розділ 13): своя фабрика WebRTC (RoomAudio), голоси людей — звичайний звук, мікрофон — звичайне джерело.
+ * Режим «розмова» (MODE_IN_COMMUNICATION) НЕ вмикається (виняток — мікрофон навушників Bluetooth, поки він працює),
+ * тому диктор, радіо й музика звучать як завжди, скільки б людей не зайшло. Відлуння прибирає програмний фільтр WebRTC.
  * Поки мікрофон вимкнено, запис узагалі зупинено (setAudioRecording(false)), тож мікрофон не зайнятий.
  */
 object RoomVoice {
@@ -103,7 +104,8 @@ object RoomVoice {
     fun enter(ctx: Context, mm: Messenger, id: String) {
         if (!::app.isInitialized) app = ctx.applicationContext as LastivkaApp
         if (roomId == id && m === mm) { changed(); return }
-        if (active) leave(ctx)
+        // 14: перехід з кімнати в кімнату — сервер уже пересадив людину, тож «вийти в коридор» не надсилаємо.
+        if (active) leave(ctx, toCorridor = false)
         roomId = id; m = mm
         micOpen = false; holding = false; broadcast = false; away = false; interrupted = false
         RoomSpeech.begin(mm)
@@ -113,7 +115,7 @@ object RoomVoice {
         RoomService.start(app)
         app.bg {
             try {
-                val f = Calls.sharedFactory(app)
+                val f = RoomAudio.factory(app)
                 synchronized(this) {
                     if (roomId != id) return@synchronized
                     source = f.createAudioSource(MediaConstraints())
@@ -132,8 +134,11 @@ object RoomVoice {
         changed()
     }
 
-    /** Вийти в коридор. Звук телефона повертається тим самим кодом, що й після дзвінка. */
-    fun leave(ctx: Context) {
+    /**
+     * Вийти в коридор. Звук телефона повертається тим самим кодом, що й після дзвінка.
+     * toCorridor = false — людина переходить в іншу кімнату (або сервер уже вивів її сам): серверу нічого не кажемо.
+     */
+    fun leave(ctx: Context, toCorridor: Boolean = true) {
         val id = roomId ?: return
         val mm = m
         Nika.event(app, "room_talk", false)
@@ -152,11 +157,12 @@ object RoomVoice {
                 try { source?.dispose() } catch (e: Exception) { }
                 local = null; source = null
             }
-            Calls.releaseRtc()
-            try { mm?.rooms?.here(id, false) } catch (e: Exception) { }
+            RoomAudio.release()
+            if (toCorridor) try { mm?.rooms?.here(id, false) } catch (e: Exception) { }
         }
         RoomPrefs.setLastRoom(app, "")
         Nika.event(app, "room", false)
+        app.getSystemService(AudioManager::class.java)?.let { RoomAudio.backToNormal(it) }
         // 12.6: той самий ланцюжок, що й після дзвінка (звичайний режим → чекаємо → диктору повертаємо звук).
         if (!Calls.active) Calls.restoreAudio(app)
         RoomService.stop(app)
@@ -205,8 +211,11 @@ object RoomVoice {
                 }
                 changed()
             }
-            is Event.RoomRemoved -> if (e.room == id) { leave(app); RoomUi.gone(app, R.string.room_you_removed) }
-            is Event.RoomDeleted -> if (e.room == id) { leave(app); RoomUi.gone(app, R.string.room_was_deleted) }
+            is Event.RoomRemoved -> if (e.room == mm.rooms.hallOf(id)) { leave(app, toCorridor = false); RoomUi.gone(app, R.string.room_you_removed) }
+            is Event.RoomDeleted -> if (e.room == mm.rooms.hallOf(id)) { leave(app, toCorridor = false); RoomUi.gone(app, R.string.room_was_deleted) }
+            // 14: кімнату видалили або людину вивели — вона в коридорі, і їй про це кажуть.
+            is Event.RoomGone -> if (e.sub == id) { leave(app, toCorridor = false); Speak.say(app, app.getString(R.string.room_gone_you, e.name)) }
+            is Event.RoomOut -> if (e.sub == id) { leave(app, toCorridor = false); Speak.say(app, app.getString(R.string.room_out_you, e.name)) }
             is Event.RoomChanged -> if (e.room == id) { RoomMusic.onRoomChanged(app, mm, id); changed() }
             is Event.Incoming -> if (e.chat.id == id && !e.message.silent && e.message.sender != mm.userId) {
                 when (RoomPrefs.messages(mm, id)) {
@@ -323,7 +332,7 @@ object RoomVoice {
         if (servers.isEmpty()) servers.add(PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer())
         synchronized(this) {
             if (!active || p.gen != gen) return null
-            val f = Calls.sharedFactory(app)
+            val f = RoomAudio.factory(app)
             val cfg = PeerConnection.RTCConfiguration(servers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
@@ -545,9 +554,14 @@ object RoomVoice {
     }
 
     private fun applyRecording(pc: PeerConnection? = null) {
-        val on = wantRecording() || interrupted   // під час дзвінка запис віддаємо дзвінку (звичайний стан WebRTC)
+        // 14: у кімнати свій модуль звуку, тож під час дзвінка її запис просто вимкнений (дзвінок пише своїм модулем).
+        val on = wantRecording()
         try { (pc ?: peers.values.firstNotNullOfOrNull { it.pc })?.setAudioRecording(on) } catch (e: Exception) { }
+        RoomAudio.apply(app, micOpen && !interrupted, peers.size + 1)
     }
+
+    /** Поміняли «Мікрофон» (телефона чи навушників) посеред розмови: без виходу з кімнати. */
+    fun micRouteChanged() { if (active) main.post { applyRecording() } }
 
     /** Почали утримувати «Говорити». */
     fun holdStart() {
@@ -645,8 +659,8 @@ object RoomVoice {
         if (!on) { devCb?.let { am.unregisterAudioDeviceCallback(it) }; devCb = null; return }
         // Під'єднали чи від'єднали навушники: звук не обривається і мікрофон сам не вмикається — лише перевіряємо стан.
         val cb = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { changed() }
-            override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { if (broadcast || micOpen) changed() }
+            override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>?) { applyRecording(); changed() }
+            override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) { applyRecording(); if (broadcast || micOpen) changed() }
         }
         devCb = cb; am.registerAudioDeviceCallback(cb, main)
     }
@@ -811,7 +825,7 @@ class RoomReceiver : BroadcastReceiver() {
                 app.bg {
                     try {
                         val r = app.messengerFor(slot).rooms.answer(room, user, i.action == "allow")
-                        if (i.action == "allow" && r.members.none { it.id == user }) app.main.post { android.widget.Toast.makeText(app, R.string.room_full, android.widget.Toast.LENGTH_LONG).show() }
+                        if (i.action == "allow" && r.members.none { it.id == user }) app.main.post { android.widget.Toast.makeText(app, R.string.hall_full_join, android.widget.Toast.LENGTH_LONG).show() }
                     } catch (e: Exception) { }
                     pr.finish()
                 }
@@ -829,9 +843,11 @@ object RoomNotify {
         RoomService.channel(app)
         when (e) {
             is Event.RoomRequest -> {
-                // «Олена хоче зайти у „…“» — обидва імені: псевдонім і ім'я в Ластівці.
+                // 14: адміністратор у кімнаті цього коридору чи у «Вітальні» — запит уже видно там, сповіщення не потрібне.
+                if (app.inForeground && slot == app.current && ((RoomVoice.roomId?.let { m.rooms.hallOf(it) } == e.room) || LoungeView.showing)) return
+                // «Олена хоче зайти у „…“» — обидва імені: псевдонім і ім'я в Ластівці. Натиснути — «Вітальня», свій коридор, фокус на запиті.
                 val who = if (e.name.isNotEmpty() && e.name != e.nick) app.getString(R.string.room_request_who, e.nick, e.name) else e.nick
-                val open = PendingIntent.getActivity(app, requestId(e.room, e.user), Intent(app, RoomActivity::class.java).putExtra("room", e.room).putExtra("slot", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+                val open = PendingIntent.getActivity(app, requestId(e.room, e.user), Intent(app, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", e.room).putExtra("slot", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
                 fun act(a: String, label: Int, code: Int) = Notification.Action.Builder(null, app.getString(label),
                     PendingIntent.getBroadcast(app, requestId(e.room, e.user) + code, Intent(app, RoomReceiver::class.java).setAction(a).putExtra("room", e.room).putExtra("user", e.user).putExtra("slot", slot), PendingIntent.FLAG_IMMUTABLE)).build()
                 nm.notify(requestId(e.room, e.user), Notification.Builder(app, Notifier.CH_ALERTS).setSmallIcon(R.drawable.ic_notify)
@@ -840,16 +856,25 @@ object RoomNotify {
             }
             is Event.RoomCall -> {
                 if (RoomVoice.roomId == e.room) return
-                if (!RoomPrefs.notifyCall(m, e.room)) return
+                if (!RoomPrefs.notifyCall(m, m.rooms.hallOf(e.room))) return
                 val open = PendingIntent.getActivity(app, ("call" + e.room).hashCode(), Intent(app, RoomActivity::class.java).putExtra("room", e.room).putExtra("slot", slot).putExtra("enter", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
                 nm.notify(("call" + e.room).hashCode(), Notification.Builder(app, Notifier.CH_ALERTS).setSmallIcon(R.drawable.ic_notify)
                     .setContentTitle(app.getString(R.string.room_call_note, e.nick.ifEmpty { e.name }, m.rooms.room(e.room)?.name ?: ""))
                     .setContentIntent(open).setAutoCancel(true).addAction(Notification.Action.Builder(null, app.getString(R.string.room_enter), open).build()).build())
             }
-            is Event.RoomBoard -> if (RoomVoice.roomId != e.room && RoomPrefs.notifyBoard(m, e.room)) simple(app, nm, slot, e.room, app.getString(R.string.room_board_note, m.rooms.room(e.room)?.name ?: ""), e.text)
-            is Event.RoomPresence -> if (e.event == "enter" && e.user != m.userId && RoomVoice.roomId != e.room && RoomPrefs.notifyEnter(m, e.room))
+            is Event.RoomBoard -> if (RoomPrefs.notifyBoard(m, e.room)) {
+                // 14: оголошення одне на коридор; сповіщення веде у «Вітальню», до цього коридору.
+                val open = PendingIntent.getActivity(app, ("board" + e.room).hashCode(), Intent(app, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", e.room).putExtra("slot", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+                nm.notify(("board" + e.room).hashCode(), Notification.Builder(app, Notifier.CH_ALERTS).setSmallIcon(R.drawable.ic_notify)
+                    .setContentTitle(app.getString(R.string.room_board_note, m.rooms.hall(e.room)?.name ?: "")).setContentText(e.text).setContentIntent(open).setAutoCancel(true).build())
+            }
+            is Event.RoomPresence -> if (e.event == "enter" && e.user != m.userId && RoomVoice.roomId != e.room && RoomPrefs.notifyEnter(m, m.rooms.hallOf(e.room)))
                 simple(app, nm, slot, e.room, app.getString(R.string.room_someone_entered, e.nick, m.rooms.room(e.room)?.name ?: ""), "")
-            is Event.RoomAdded -> simple(app, nm, slot, e.room, app.getString(R.string.room_added_note, e.name), "")
+            is Event.RoomAdded -> {
+                val open = PendingIntent.getActivity(app, ("acc" + e.room).hashCode(), Intent(app, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", e.room).putExtra("slot", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+                nm.notify(("acc" + e.room).hashCode(), Notification.Builder(app, Notifier.CH_ALERTS).setSmallIcon(R.drawable.ic_notify)
+                    .setContentTitle(app.getString(R.string.hall_accepted_note, e.name)).setContentIntent(open).setAutoCancel(true).build())
+            }
             is Event.RoomDeleted -> if (RoomVoice.roomId != e.room) simple(app, nm, slot, "", app.getString(R.string.room_deleted_note, e.name), "")
             is Event.Incoming -> if (RoomVoice.roomId != e.chat.id && RoomPrefs.notifyMessage(m, e.chat.id) && e.message.sender != m.userId)
                 simple(app, nm, slot, e.chat.id, app.getString(R.string.room_message_note, e.chat.title), m.rooms.room(e.chat.id)?.nickOf(e.message.sender) ?: "")
@@ -871,5 +896,38 @@ object RoomUi {
     fun gone(ctx: Context, text: Int) {
         android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
         Speak.say(ctx, ctx.getString(text))
+    }
+}
+
+/** 14: переведення адміністратором і відкриття коридору, куди щойно прийняли. */
+object RoomMoves {
+    fun openHall(app: LastivkaApp, slot: Int, hall: String) {
+        app.startActivity(Intent(app, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", hall).putExtra("slot", slot)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
+
+    /** «Адміністратор перевів вас у „Музика“». Мікрофон вимикається; пароль на цей раз не потрібен. */
+    fun onMove(app: LastivkaApp, slot: Int, e: Event.RoomMove) {
+        val m = try { app.messengerFor(slot) } catch (x: Exception) { return }
+        val text = app.getString(R.string.room_moved_you, e.name)
+        val inHall = RoomVoice.roomId?.let { m.rooms.hallOf(it) } == e.room
+        if (!inHall && !app.inForeground) {
+            // Людини немає в кімнатах коридору: лише сповіщення, яке веде в ту кімнату.
+            val nm = app.getSystemService(NotificationManager::class.java) ?: return
+            val open = PendingIntent.getActivity(app, ("mv" + e.sub).hashCode(), Intent(app, MainActivity::class.java).putExtra("tab", 1).putExtra("lounge", true).putExtra("hall", e.room).putExtra("slot", slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+            nm.notify(("mv" + e.sub).hashCode(), Notification.Builder(app, Notifier.CH_ALERTS).setSmallIcon(R.drawable.ic_notify).setContentTitle(text).setContentIntent(open).setAutoCancel(true).build())
+            return
+        }
+        RoomVoice.micOff()
+        app.bg {
+            val r = try { m.rooms.enter(e.sub, null) } catch (x: Exception) { null }
+            app.main.post {
+                if (r?.result != "ok") return@post
+                Speak.say(app, text)
+                if (app.inForeground) app.startActivity(Intent(app, RoomActivity::class.java).putExtra("room", e.sub).putExtra("enter", true).putExtra("slot", slot)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                else RoomVoice.enter(app, m, e.sub)
+            }
+        }
     }
 }

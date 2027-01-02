@@ -142,21 +142,91 @@ object Updates {
             }.setNegativeButton(R.string.later, null).show()
     }
 
-    /** Встановлює поверх поточної програми через PackageInstaller. Android сам спитає «Оновити?». */
-    fun install(ctx: Context, f: File) {
+    /** Сповіщення «Оновлення не встановилося». Прибирається після вдалого оновлення і коли стоїть найновіша версія. */
+    const val NOTE_FAILED = 13
+    /** Скільки чекати відповіді Android, перш ніж вважати незавершений сеанс забутим (вікно закрили без відповіді). */
+    private const val SESSION_STALE = 10 * 60_000L
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("updates", 0)
+
+    fun clearFailed(ctx: Context) { ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTE_FAILED) }
+
+    /** Версія, яка зараз стоїть (за Android, а не за цим процесом: після оновлення тут може бути ще старий код). */
+    fun installedVersion(ctx: Context): Long = try {
+        val p = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong()
+    } catch (e: Exception) { BuildInfo.BUILD.toLong() }
+
+    /** Встановлення вже йде (сеанс створено і Android ще не відповів) — другого вікна не відкриваємо. */
+    fun installing(ctx: Context): Boolean {
+        val id = prefs(ctx).getInt("session", -1)
+        if (id < 0) return false
+        val at = prefs(ctx).getLong("session_at", 0)
+        val alive = try { ctx.packageManager.packageInstaller.getSessionInfo(id) != null } catch (e: Exception) { false }
+        if (alive && System.currentTimeMillis() - at < SESSION_STALE) return true
+        prefs(ctx).edit().remove("session").apply()
+        return false
+    }
+
+    /** Відповідь Android прийшла (успіх, відмова, помилка): можна пробувати знову. */
+    fun sessionFinished(ctx: Context) { prefs(ctx).edit().remove("session").apply() }
+
+    /**
+     * Встановлює поверх поточної програми через PackageInstaller. Android сам спитає «Оновити?».
+     * 14: один сеанс за раз — друге натискання, поки вікно Android відкрите, нового сеансу не створює;
+     * старі незавершені сеанси своєї програми закриваються перед новим. Повертає false, якщо встановлення вже йде.
+     */
+    fun install(ctx: Context, f: File, version: Int = 0): Boolean {
+        if (installing(ctx)) return false
         val pi = ctx.packageManager.packageInstaller
+        for (old in try { pi.mySessions } catch (e: Exception) { emptyList() }) try { pi.abandonSession(old.sessionId) } catch (e: Exception) { }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(ctx.packageName)
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = pi.createSession(params)
-        pi.openSession(id).use { s ->
-            f.inputStream().use { input -> s.openWrite("lastivka.apk", 0, f.length()).use { out -> input.copyTo(out); s.fsync(out) } }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val pending = PendingIntent.getBroadcast(ctx, 11, Intent(ctx, UpdateReceiver::class.java).setAction("installed"), flags)
-            s.commit(pending.intentSender)
+        prefs(ctx).edit().putInt("session", id).putLong("session_at", System.currentTimeMillis()).putInt("want", version).apply()
+        clearFailed(ctx)
+        try {
+            pi.openSession(id).use { s ->
+                f.inputStream().use { input -> s.openWrite("lastivka.apk", 0, f.length()).use { out -> input.copyTo(out); s.fsync(out) } }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val pending = PendingIntent.getBroadcast(ctx, 11, Intent(ctx, UpdateReceiver::class.java).setAction("installed"), flags)
+                s.commit(pending.intentSender)
+            }
+        } catch (e: Exception) {
+            try { pi.abandonSession(id) } catch (x: Exception) { }
+            sessionFinished(ctx)
+            throw e
         }
+        return true
     }
+
+    /** Зрозумілий текст замість англійського тексту Android. Технічний текст іде лише в журнал програми. */
+    fun failureText(ctx: Context, status: Int): Int = when (status) {
+        PackageInstaller.STATUS_FAILURE_ABORTED -> R.string.upd_failed_aborted
+        PackageInstaller.STATUS_FAILURE_STORAGE -> R.string.upd_failed_space
+        PackageInstaller.STATUS_FAILURE_INVALID -> R.string.upd_failed_broken
+        else -> R.string.upd_failed_other
+    }
+
+    /** Android сказав «не встановлено». Якщо ця версія вже стоїть — нічого не показуємо. */
+    fun onFailure(ctx: Context, status: Int, technical: String) {
+        sessionFinished(ctx)
+        android.util.Log.w("LastivkaUpdate", "install status $status: $technical")
+        val want = prefs(ctx).getInt("want", 0)
+        if (want > 0 && installedVersion(ctx) >= want) { clearFailed(ctx); return }
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(CH_UPDATES, ctx.getString(R.string.ch_updates), NotificationManager.IMPORTANCE_DEFAULT))
+        // Натискання відкриває вікно оновлення в Ластівці.
+        val open = PendingIntent.getActivity(ctx, NOTE_FAILED, Intent(ctx, SettingsActivity::class.java).putExtra("section", 9).putExtra("check_update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(NOTE_FAILED, Notification.Builder(ctx, CH_UPDATES).setSmallIcon(R.drawable.ic_system_update)
+            .setContentTitle(ctx.getString(R.string.upd_failed)).setContentText(ctx.getString(failureText(ctx, status)))
+            .setStyle(Notification.BigTextStyle().bigText(ctx.getString(failureText(ctx, status))))
+            .setContentIntent(open).setAutoCancel(true).build())
+    }
+
+    fun onSuccess(ctx: Context) { sessionFinished(ctx); clearFailed(ctx); apkFile(ctx).delete() }
 
     fun onWifi(ctx: Context): Boolean {
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -184,7 +254,7 @@ object Updates {
         val app = ctx.applicationContext as LastivkaApp
         val m = app.messenger
         val i = check() ?: return
-        if (!isNewer(i)) return
+        if (!isNewer(i)) { clearFailed(ctx); return }
         val auto = m.settingBool("upd_auto", true)
         val wifiOnly = m.settingBool("upd_wifi", true)
         var ready = false
@@ -203,6 +273,8 @@ object Updates {
     fun done(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)!!
         nm.cancel(12)
+        nm.cancel(NOTE_FAILED)
+        sessionFinished(ctx)
         nm.createNotificationChannel(NotificationChannel(CH_UPDATES, ctx.getString(R.string.ch_updates), NotificationManager.IMPORTANCE_DEFAULT))
         nm.notify(12, Notification.Builder(ctx, CH_UPDATES).setSmallIcon(R.drawable.ic_system_update).setContentTitle(ctx.getString(R.string.upd_done))
             .setContentText(ctx.getString(R.string.about_build, BuildInfo.BUILD)).setAutoCancel(true)
@@ -220,6 +292,8 @@ object Updates {
     }
 
     fun start(a: BaseActivity, i: Info) {
+        // Вікно Android уже відкрите — другого не відкриваємо.
+        if (installing(a)) { a.info(a.getString(R.string.upd_dialog_title), a.getString(R.string.upd_already)); return }
         if (busy()) { a.info(a.getString(R.string.upd_dialog_title), a.getString(R.string.upd_busy)); return }
         if (!canInstall(a)) { askInstallPermission(a); return }
         @Suppress("DEPRECATION")
@@ -227,7 +301,7 @@ object Updates {
         a.task({ download(a, i) { done, total -> if (total > 0) a.runOnUiThread { pd.progress = (done * 100 / total).toInt() } } }, { f ->
             pd.dismiss()
             if (busy()) { a.info(a.getString(R.string.upd_dialog_title), a.getString(R.string.upd_busy)); return@task }
-            try { install(a, f) } catch (e: Exception) { a.showError(e) }
+            try { if (!install(a, f, i.version)) a.toast(a.getString(R.string.upd_already)) } catch (e: Exception) { a.showError(e) }
         }, { pd.dismiss(); a.showError(it) })
     }
 
@@ -236,7 +310,7 @@ object Updates {
         a.task({ check() }, { i ->
             when {
                 i == null -> a.info(a.getString(R.string.upd_check), a.getString(R.string.upd_check_failed))
-                !isNewer(i) -> a.info(a.getString(R.string.upd_check), a.getString(R.string.upd_latest, BuildInfo.BUILD))
+                !isNewer(i) -> { clearFailed(a); a.info(a.getString(R.string.upd_check), a.getString(R.string.upd_latest, BuildInfo.BUILD)) }
                 else -> showDialog(a, i)
             }
         })
@@ -260,11 +334,8 @@ class UpdateReceiver : BroadcastReceiver() {
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 confirm?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
-            PackageInstaller.STATUS_SUCCESS -> { Updates.apkFile(ctx).delete() }
-            else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                Notifier(ctx).simple(13, ctx.getString(R.string.upd_failed), msg.take(200))
-            }
+            PackageInstaller.STATUS_SUCCESS -> Updates.onSuccess(ctx)
+            else -> Updates.onFailure(ctx, intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE), intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty())
         }
     }
 }

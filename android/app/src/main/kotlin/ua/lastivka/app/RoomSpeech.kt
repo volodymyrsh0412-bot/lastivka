@@ -200,8 +200,8 @@ object TtsVoices {
         var t: TextToSpeech? = null
         val l = TextToSpeech.OnInitListener { st -> done(st == TextToSpeech.SUCCESS) }
         t = if (engine.isEmpty()) TextToSpeech(ctx.applicationContext, l) else TextToSpeech(ctx.applicationContext, l, engine)
-        // Голос кімнати йде тим самим шляхом, що й голоси людей у кімнаті: телефон прибирає його з мікрофона, як луну співрозмовника.
-        t.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        // 14: голос кімнати — звичайний звук, як і голоси людей: «розмова» перемикала Samsung у режим дзвінка.
+        t.setAudioAttributes(RoomAudio.playbackAttributes())
         return t
     }
 
@@ -237,6 +237,12 @@ object RoomSpeechSettings {
 
     fun build(a: BaseActivity, body: LinearLayout, refill: () -> Unit) {
         val m = a.m
+        // 14, розділ 14: з якого мікрофона говорити в кімнатах. Міняється й посеред розмови.
+        val micOpts = listOf(RoomAudio.MIC_PHONE to a.getString(R.string.room_mic_phone), RoomAudio.MIC_HEADSET to a.getString(R.string.room_mic_headset))
+        body.addView(a.ui.row(a.getString(R.string.room_mic_from), micOpts.firstOrNull { it.first == RoomAudio.micChoice(a) }?.second ?: micOpts[0].second) {
+            a.choose(a.getString(R.string.room_mic_from), micOpts.map { it.second }) { i -> RoomAudio.setMicChoice(a, micOpts[i].first); refill() }
+        })
+        body.addView(a.ui.text(a.getString(R.string.room_mic_explain), 15, a.p.text2))
         body.addView(a.ui.title(a.getString(R.string.room_tts_title), 20))
         body.addView(a.ui.text(a.getString(R.string.room_tts_explain), 15, a.p.text2))
         val engines = TtsVoices.engines(a)
